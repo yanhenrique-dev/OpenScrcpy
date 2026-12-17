@@ -2,18 +2,24 @@
 //! (ports `AppBehavior.svelte`, `SessionBehavior.svelte`,
 //! `ShortcutsPanel.svelte`).
 
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::*;
 
 use crate::app::AppView;
 use crate::theme::Tokens;
 use crate::widgets::{
-    caption_text, card, inset, label_text, section_header, select_row, switch_row,
+    caption_text, card, inset, label_text, section_header_with_icon, select_caption_row, switch_row,
 };
 
 pub fn render_app_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     let mut card = card(t).p_3().gap_2();
-    card = card.child(section_header(view.tr("appBehavior.title"), t));
+    card = card.child(section_header_with_icon(
+        IconName::Settings2,
+        view.tr("appBehavior.title"),
+        t,
+    ));
     card = card.child(switch_row(
         "background-mode",
         view.tr("appBehavior.keepInBackground"),
@@ -44,7 +50,11 @@ pub fn render_session_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppV
         return div();
     }
     let mut card = card(t).p_3().gap_2();
-    card = card.child(section_header(view.tr("sessionBehavior.title"), t));
+    card = card.child(section_header_with_icon(
+        IconName::Settings2,
+        view.tr("sessionBehavior.title"),
+        t,
+    ));
 
     let mode = view.config.session_mode.as_str();
     if mode == "mirror" || mode == "desktop" {
@@ -125,7 +135,7 @@ pub fn render_session_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppV
             .find(|(v, _)| *v == codec_value)
             .map(|(_, l)| l.clone())
             .unwrap_or_else(|| "Automatic".into());
-        card = card.child(div().pl_4().child(select_row(
+        card = card.child(div().pl_4().child(select_caption_row(
             "audio-codec-select",
             view.tr("sessionBehavior.audioCodec"),
             codec_label,
@@ -193,7 +203,7 @@ pub fn render_session_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppV
                 .find(|(v, _)| *v == source_value)
                 .map(|(_, l)| l.clone())
                 .unwrap_or_else(|| "Device output (default)".into());
-            card = card.child(div().pl_4().child(select_row(
+            card = card.child(div().pl_4().child(select_caption_row(
                 "audio-source-select",
                 view.tr("sessionBehavior.audioSource"),
                 source_label,
@@ -364,21 +374,26 @@ pub fn render_session_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppV
 
 pub fn render_shortcuts(view: &AppView, t: &Tokens, _cx: &mut Context<AppView>) -> Div {
     let items = [
-        ("shortcuts.full", "F"),
-        ("shortcuts.home", "H"),
-        ("shortcuts.back", "B"),
-        ("shortcuts.recents", "S"),
-        ("shortcuts.power", "P"),
-        ("shortcuts.rotate", "R"),
-        ("shortcuts.paste", "V"),
-        ("shortcuts.off", "O"),
+        ("shortcuts.full", "F", IconName::Maximize),
+        ("shortcuts.home", "H", IconName::House),
+        ("shortcuts.back", "B", IconName::ChevronLeft),
+        ("shortcuts.recents", "S", IconName::List),
+        ("shortcuts.power", "P", IconName::Power),
+        ("shortcuts.rotate", "R", IconName::RotateCw),
+        ("shortcuts.paste", "V", IconName::Clipboard),
+        ("shortcuts.off", "O", IconName::MonitorOff),
     ];
     let mut card = card(t).p_3().gap_2();
-    card = card.child(section_header(view.tr("shortcuts.title"), t));
+    card = card.child(section_header_with_icon(
+        IconName::Keyboard,
+        view.tr("shortcuts.title"),
+        t,
+    ));
     let mut grid = div().flex().flex_col().gap_2();
     for chunk in items.chunks(4) {
         let mut row = div().flex().gap_2().w_full();
-        for &(label_key, key) in chunk {
+        for &(label_key, key, icon) in chunk {
+            let label = view.tr(label_key);
             row = row.child(
                 inset(t)
                     .id(ElementId::Name(format!("shortcut-{key}").into()))
@@ -390,10 +405,17 @@ pub fn render_shortcuts(view: &AppView, t: &Tokens, _cx: &mut Context<AppView>) 
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .gap(px(2.))
+                    .gap_1()
                     .role(Role::Group)
-                    .aria_label(format!("{} {}", view.tr(label_key), key))
-                    .child(caption_text(view.tr(label_key), t))
+                    .aria_label(format!("{label} ({key})"))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .h(px(16.))
+                            .child(Icon::new(icon).size(px(13.)).text_color(t.text_muted)),
+                    )
                     .child(
                         div()
                             .px_2()
@@ -402,6 +424,7 @@ pub fn render_shortcuts(view: &AppView, t: &Tokens, _cx: &mut Context<AppView>) 
                             .border_1()
                             .border_color(t.border_base)
                             .text_size(px(11.))
+                            .line_height(px(13.))
                             .text_color(t.text_base)
                             .child(key),
                     ),

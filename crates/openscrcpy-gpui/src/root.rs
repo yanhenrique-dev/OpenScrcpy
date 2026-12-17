@@ -50,6 +50,7 @@ impl Render for AppView {
             .min_w(px(250.))
             .flex_none()
             .overflow_y_scroll()
+            .pr_1()
             .child(
                 div()
                     .flex()

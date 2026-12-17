@@ -236,6 +236,9 @@ pub struct AppView {
     pub background_color_input: Entity<InputState>,
     pub bitrate_slider: Entity<SliderState>,
     pub zoom_slider: Entity<SliderState>,
+    pub vd_width_slider: Entity<SliderState>,
+    pub vd_height_slider: Entity<SliderState>,
+    pub vd_dpi_slider: Entity<SliderState>,
     pub focus_handle: FocusHandle,
     pub window_handle: Option<AnyWindowHandle>,
     pub window_active: bool,
@@ -354,6 +357,27 @@ impl AppView {
                 .step(0.1)
                 .default_value(config.camera_zoom.unwrap_or(1.0).clamp(1.0, 5.0))
         });
+        let vd_width_slider = cx.new(|_| {
+            SliderState::new()
+                .min(480.)
+                .max(3840.)
+                .step(1.)
+                .default_value(config.vd_width.unwrap_or(1920).clamp(480, 3840) as f32)
+        });
+        let vd_height_slider = cx.new(|_| {
+            SliderState::new()
+                .min(360.)
+                .max(2160.)
+                .step(1.)
+                .default_value(config.vd_height.unwrap_or(1080).clamp(360, 2160) as f32)
+        });
+        let vd_dpi_slider = cx.new(|_| {
+            SliderState::new()
+                .min(120.)
+                .max(640.)
+                .step(1.)
+                .default_value(config.vd_dpi.unwrap_or(420).clamp(120, 640) as f32)
+        });
 
         let (tray_tx, mut tray_rx) = unbounded_channel::<TrayEvent>();
         {
@@ -467,6 +491,9 @@ impl AppView {
             background_color_input,
             bitrate_slider,
             zoom_slider,
+            vd_width_slider,
+            vd_height_slider,
+            vd_dpi_slider,
             focus_handle,
             window_handle: None,
             window_active: true,
@@ -565,6 +592,61 @@ impl AppView {
                 }
             }),
         );
+        subs.push(
+            cx.subscribe(&view.vd_width_slider, |this, _, event: &SliderEvent, cx| {
+                let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
+                if let SliderValue::Single(v) = value {
+                    let width = v.round().clamp(480.0, 3840.0) as u32;
+                    if this.config.vd_width != Some(width) {
+                        let old_width = this.config.vd_width.unwrap_or(1920).max(1) as f32;
+                        let old_height = this.config.vd_height.unwrap_or(1080) as f32;
+                        let ratio = old_height / old_width;
+                        this.update_config(|c| {
+                            c.vd_width = Some(width);
+                            if c.aspect_ratio_lock.unwrap_or(true) {
+                                c.vd_height =
+                                    Some(((width as f32 * ratio).round() as u32).clamp(360, 2160));
+                            }
+                        });
+                        cx.notify();
+                    }
+                }
+            }),
+        );
+        subs.push(cx.subscribe(
+            &view.vd_height_slider,
+            |this, _, event: &SliderEvent, cx| {
+                let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
+                if let SliderValue::Single(v) = value {
+                    let height = v.round().clamp(360.0, 2160.0) as u32;
+                    if this.config.vd_height != Some(height) {
+                        let old_width = this.config.vd_width.unwrap_or(1920).max(1) as f32;
+                        let old_height = this.config.vd_height.unwrap_or(1080).max(1) as f32;
+                        let ratio = old_width / old_height;
+                        this.update_config(|c| {
+                            c.vd_height = Some(height);
+                            if c.aspect_ratio_lock.unwrap_or(true) {
+                                c.vd_width =
+                                    Some(((height as f32 * ratio).round() as u32).clamp(480, 3840));
+                            }
+                        });
+                        cx.notify();
+                    }
+                }
+            },
+        ));
+        subs.push(
+            cx.subscribe(&view.vd_dpi_slider, |this, _, event: &SliderEvent, cx| {
+                let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
+                if let SliderValue::Single(v) = value {
+                    let dpi = v.round().clamp(120.0, 640.0) as u32;
+                    if this.config.vd_dpi != Some(dpi) {
+                        this.update_config(|c| c.vd_dpi = Some(dpi));
+                        cx.notify();
+                    }
+                }
+            }),
+        );
         subs.push(cx.on_app_quit(|this, _cx| {
             let state = this.state.clone();
             async move {
@@ -632,8 +714,30 @@ impl AppView {
         .detach();
     }
 
+    /// Keeps the virtual-display sliders in sync when the dimensions change
+    /// from the quick presets or another control.
+    fn sync_vd_sliders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let width = self.config.vd_width.unwrap_or(1920).clamp(480, 3840) as f32;
+        let height = self.config.vd_height.unwrap_or(1080).clamp(360, 2160) as f32;
+        let dpi = self.config.vd_dpi.unwrap_or(420).clamp(120, 640) as f32;
+        for (slider, target) in [
+            (&self.vd_width_slider, width),
+            (&self.vd_height_slider, height),
+            (&self.vd_dpi_slider, dpi),
+        ] {
+            let current = match slider.read(cx).value() {
+                SliderValue::Single(value) => value,
+                _ => continue,
+            };
+            if (current - target).abs() > 0.01 {
+                slider.update(cx, |state, cx| state.set_value(target, window, cx));
+            }
+        }
+    }
+
     pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.window_active = window.is_window_active();
+        self.sync_vd_sliders(window, cx);
         if self
             .single_instance
             .as_ref()
@@ -728,6 +832,19 @@ impl AppView {
                 None
             },
         );
+    }
+
+    /// Handles the custom title bar close button: minimizes to the tray when
+    /// background mode is enabled, otherwise persists state and closes.
+    pub fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.background_mode {
+            window.minimize_window();
+            return;
+        }
+        self.persist_config();
+        crate::save_main_window_geometry(&self.store, window);
+        window.remove_window();
+        cx.quit();
     }
 
     pub fn set_color_mode(&mut self, mode: ColorMode, cx: &mut Context<Self>) {

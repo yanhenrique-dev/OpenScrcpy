@@ -257,3 +257,67 @@ fn config_changes_are_persisted_to_the_file_store(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn desktop_panel_controls_and_all_capture_modes_render(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.config.session_mode = "desktop".into();
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("vd-preset-select").is_some());
+        window.click("flex-display-btn", cx);
+        assert_eq!(view.read(cx).config.flex_display, Some(true));
+        window.render_frame(cx);
+        window.click("ratio-lock-btn", cx);
+        assert_eq!(view.read(cx).config.aspect_ratio_lock, Some(false));
+        window.render_frame(cx);
+        window.click("vd-preset-select", cx);
+        window.render_frame(cx);
+        window.click("menu-option-1440p", cx);
+        assert_eq!(view.read(cx).config.vd_width, Some(2560));
+        assert_eq!(view.read(cx).config.vd_height, Some(1440));
+    })
+    .unwrap();
+    cx.update(|cx| {
+        view.update(cx, |view, _| view.persist_config());
+    });
+    for (mode, marker) in [
+        ("camera", "refresh-lenses-btn"),
+        ("mic", "mic-source-select"),
+        ("mirror", "res-select"),
+    ] {
+        cx.update(|cx| {
+            view.update(cx, |view, cx| {
+                view.config.session_mode = mode.into();
+                cx.notify();
+            });
+        });
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window.try_find(marker).is_some(),
+                "missing {marker} in {mode} mode"
+            );
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn saving_main_window_geometry_persists_bounds(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update_window(handle, |_, window, cx| {
+        let store = view.read(cx).store.clone();
+        crate::save_main_window_geometry(store.as_ref(), window);
+        let state = openscrcpy_core::storage::load_main_window_state(store.as_ref())
+            .expect("persisted window geometry");
+        assert!(state.width >= 960.0);
+        assert!(state.height >= 640.0);
+    })
+    .unwrap();
+}

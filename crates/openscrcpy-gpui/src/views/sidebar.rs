@@ -1,10 +1,14 @@
 //! Sidebar: device hub (ports `Sidebar.svelte`, `DeviceList.svelte`,
 //! `WirelessPanel.svelte`, `FileDropCard.svelte`).
 
+use gpui_kit::assets::IconName;
+use gpui_kit::base::LayoutDirection;
 use gpui_kit::component::Disableable as _;
+use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use openscrcpy_core::models::is_wireless_serial;
 
@@ -19,32 +23,45 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
 
     // ── Device hub card ─────────────────────────────────────────────────
     let mut hub = card(t).gap_3();
-    let hub_header = div()
+    let hub_title = div()
         .flex()
         .items_center()
         .gap_2()
-        .pb_2()
-        .border_b_1()
-        .border_color(t.border_base)
+        .flex_none()
+        .child(
+            Icon::new(IconName::Smartphone)
+                .size(px(14.))
+                .text_color(t.text_muted),
+        )
         .child(
             div()
                 .text_size(px(13.))
+                .line_height(px(16.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t.text_muted)
                 .child(view.tr("sidebar.deviceHub")),
-        )
-        .child(div().flex_1())
+        );
+    let rtl = LayoutDirection::global(cx).is_rtl();
+    let hub_actions = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .when(rtl, |this| this.mr_auto())
+        .when(!rtl, |this| this.ml_auto())
         .child(
             Button::new("sidebar-kill-adb")
                 .ghost()
                 .compact()
+                .icon(Icon::new(IconName::Zap))
                 .label(view.tr("sidebar.killAdb"))
+                .tooltip(view.tr("sidebar.killAdbTitle"))
                 .on_click(cx.listener(|this, _, _, cx| this.kill_adb(cx))),
         )
         .child(
             Button::new("sidebar-refresh")
                 .ghost()
                 .compact()
+                .icon(Icon::new(IconName::RefreshCw))
                 .label(if view.is_refreshing {
                     view.tr("sidebar.syncing")
                 } else {
@@ -55,6 +72,16 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                     this.refresh_devices(cx, true, false);
                 })),
         );
+    let hub_header = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .pb_2()
+        .border_b_1()
+        .border_color(t.border_base)
+        .child(hub_title)
+        .child(hub_actions);
     hub = hub.child(hub_header);
 
     // Device list.
@@ -63,6 +90,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             panel(t)
                 .p_4()
                 .items_center()
+                .border_dashed()
                 .child(caption_text(view.tr("sidebar.noDevicesDetected"), t)),
         );
     } else {

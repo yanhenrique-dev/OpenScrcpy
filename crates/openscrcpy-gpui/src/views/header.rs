@@ -1,7 +1,10 @@
-//! Application header: branding, update badge, color mode, language and the
-//! scrcpy engine menu trigger (ports `Header.svelte`).
+//! Application header and custom title bar: branding, update badge, color
+//! mode, language and the scrcpy engine menu trigger (ports `Header.svelte`
+//! and `WindowButtons.svelte` into a single client-side decorated bar).
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{Icon, TitleBar};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use openscrcpy_core::ColorMode;
@@ -9,11 +12,11 @@ use openscrcpy_core::ColorMode;
 use crate::app::AppView;
 use crate::theme::Tokens;
 
-fn color_mode_icon(mode: ColorMode) -> &'static str {
+fn color_mode_icon(mode: ColorMode) -> IconName {
     match mode {
-        ColorMode::Light => "☀",
-        ColorMode::Dark => "☾",
-        ColorMode::System => "◐",
+        ColorMode::Light => IconName::Sun,
+        ColorMode::Dark => IconName::Moon,
+        ColorMode::System => IconName::Monitor,
     }
 }
 
@@ -25,23 +28,22 @@ fn color_mode_key(mode: ColorMode) -> &'static str {
     }
 }
 
-pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
+pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> TitleBar {
     let mut row = div()
         .flex()
         .items_center()
         .gap_3()
-        .px_4()
-        .py_2()
-        .bg(t.bg_surface)
-        .border_b_1()
-        .border_color(t.border_base)
-        .flex_none();
+        .px_1()
+        .h_full()
+        .flex_1()
+        .min_w_0();
 
     row = row.child(
         div()
             .flex()
             .items_center()
             .gap_2()
+            .flex_none()
             .child(
                 div()
                     .text_size(px(17.))
@@ -113,7 +115,8 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         };
         color_tabs = color_tabs.child(
             Button::new(id)
-                .label(color_mode_icon(mode))
+                .icon(Icon::new(color_mode_icon(mode)))
+                .compact()
                 .accessibility_label(label)
                 .when(selected, |b| b.primary())
                 .when(!selected, |b| b.ghost())
@@ -130,7 +133,9 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     row = row.child(
         Button::new("language-btn")
             .ghost()
-            .label(format!("{} ▾", locale_code))
+            .compact()
+            .icon(Icon::new(IconName::Globe))
+            .label(locale_code.clone())
             .accessibility_label(format!("{lang_label}: {locale_code}"))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.show_lang_menu = !this.show_lang_menu;
@@ -154,15 +159,9 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     row = row.child(
         Button::new("engine-btn")
             .ghost()
-            .label(format!(
-                "{} {}",
-                if view.scrcpy_status.found {
-                    "●"
-                } else {
-                    "○"
-                },
-                view.tr("header.scrcpyEngine")
-            ))
+            .compact()
+            .icon(Icon::new(IconName::Cpu))
+            .label(view.tr("header.scrcpyEngine"))
             .accessibility_label(engine_aria)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.show_engine_menu = !this.show_engine_menu;
@@ -171,7 +170,17 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             })),
     );
 
-    row
+    let entity = cx.entity().downgrade();
+    TitleBar::new()
+        .h(px(46.))
+        .bg(t.bg_surface)
+        .border_color(t.border_base)
+        .on_close_window(move |_, window, cx| {
+            if let Some(entity) = entity.upgrade() {
+                entity.update(cx, |view, cx| view.request_close(window, cx));
+            }
+        })
+        .child(row)
 }
 
 pub fn localized_status_message(view: &AppView) -> String {

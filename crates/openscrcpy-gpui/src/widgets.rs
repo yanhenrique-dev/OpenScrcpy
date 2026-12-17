@@ -1,6 +1,8 @@
 //! Small reusable building blocks shared by the migrated views.
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
+use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -57,7 +59,10 @@ pub fn caption_text(text: impl Into<SharedString>, t: &Tokens) -> Div {
         .child(text.into())
 }
 
-pub fn section_header(title: impl Into<SharedString>, t: &Tokens) -> Div {
+/// Section header with a leading muted icon (matches the card headers in
+/// `AppBehavior.svelte`, `SessionBehavior.svelte`, `ShortcutsPanel.svelte` and
+/// `DesktopPanel.svelte`).
+pub fn section_header_with_icon(icon: IconName, title: impl Into<SharedString>, t: &Tokens) -> Div {
     div()
         .flex()
         .items_center()
@@ -65,11 +70,13 @@ pub fn section_header(title: impl Into<SharedString>, t: &Tokens) -> Div {
         .pb_2()
         .border_b_1()
         .border_color(t.border_base)
+        .child(Icon::new(icon).size(px(12.)).text_color(t.text_muted))
         .child(
             div()
                 .text_size(px(13.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(t.text_muted)
+                .line_height(px(16.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.text_base)
                 .child(title.into()),
         )
 }
@@ -204,21 +211,66 @@ pub fn select_trigger(
 ) -> Div {
     let value_text: SharedString = value_text.into();
     let accessible_label = label.clone().unwrap_or_else(|| value_text.to_string());
-    let mut column = div().flex().flex_col().gap(px(3.)).min_w_0().flex_1();
+    select_trigger_with_aria(
+        id,
+        label,
+        accessible_label,
+        value_text,
+        t,
+        disabled,
+        on_open,
+    )
+}
+
+/// Same as [`select_trigger`], with an explicit accessible label (used when
+/// the visible label lives in a separate header row).
+pub fn select_trigger_with_aria(
+    id: &'static str,
+    label: Option<String>,
+    aria_label: impl Into<SharedString>,
+    value_text: impl Into<SharedString>,
+    t: &Tokens,
+    disabled: bool,
+    on_open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    let mut column = div().flex().flex_col().gap(px(4.)).min_w_0().flex_1();
     if let Some(label) = label {
         column = column.child(
             div()
-                .text_size(px(11.))
-                .line_height(px(14.))
-                .text_color(t.text_muted)
+                .text_size(px(13.))
+                .line_height(px(16.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.text_base)
+                .overflow_hidden()
+                .whitespace_nowrap()
                 .child(label),
         );
     }
+    column.child(select_box(
+        id,
+        aria_label.into(),
+        value_text,
+        t,
+        disabled,
+        on_open,
+    ))
+}
+
+/// Bare select trigger without a label.
+fn select_box(
+    id: &'static str,
+    aria_label: SharedString,
+    value_text: impl Into<SharedString>,
+    t: &Tokens,
+    disabled: bool,
+    on_open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let value_text: SharedString = value_text.into();
     let trigger = div()
         .id(id)
         .test_support()
         .role(Role::ComboBox)
-        .aria_label(accessible_label)
+        .aria_label(aria_label)
         .aria_expanded(false)
         .flex()
         .items_center()
@@ -231,6 +283,7 @@ pub fn select_trigger(
         .border_1()
         .border_color(t.border_base)
         .text_size(px(13.))
+        .line_height(px(18.))
         .text_color(t.text_base)
         .when(!disabled, |this| {
             this.hover(|s| s.border_color(t.primary)).cursor_pointer()
@@ -238,21 +291,40 @@ pub fn select_trigger(
         .when(disabled, |this| this.opacity(0.5))
         .child(
             div()
+                .min_w_0()
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .child(value_text),
         )
-        .child(div().text_size(px(10.)).text_color(t.text_muted).child("v"));
-    let trigger = if disabled {
+        .child(
+            Icon::new(IconName::ChevronDown)
+                .size(px(12.))
+                .text_color(t.text_muted),
+        );
+    if disabled {
         trigger
     } else {
         trigger.on_click(on_open)
-    };
-    column.child(trigger)
+    }
 }
 
-/// Generic inline select with visible label above (or inline when `label` is
-/// None). Rendered as a button-like trigger in the shared popup overlay.
+/// Small caption-labeled select used for nested session settings (matches the
+/// compact `ds-caption` + `sb-select` rows in `SessionBehavior.svelte`).
+pub fn select_caption_row(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    value_text: impl Into<SharedString>,
+    t: &Tokens,
+    disabled: bool,
+    on_open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    let label: SharedString = label.into();
+    let mut column = div().flex().flex_col().gap(px(3.)).min_w_0().flex_1();
+    column = column.child(caption_text(label.clone(), t));
+    column.child(select_box(id, label, value_text, t, disabled, on_open))
+}
+
+/// Generic inline select with visible label above.
 pub fn select_row(
     id: &'static str,
     label: impl Into<SharedString>,

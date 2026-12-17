@@ -2,16 +2,20 @@
 //! bitrate/zoom sliders and the start/stop action (ports `ControlPanel.svelte`
 //! and its child panels).
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
+use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::slider::Slider;
+use gpui_kit::component::slider::{Slider, SliderState};
 use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::AppView;
 use crate::theme::Tokens;
 use crate::widgets::{
-    caption_text, card, label_text, panel, select_row, select_trigger, switch_row, switch_row_state,
+    caption_text, card, label_text, neutral_badge, panel, select_row, select_trigger,
+    select_trigger_with_aria, switch_row, switch_row_state,
 };
 
 fn render_options(view: &AppView) -> Vec<(String, String)> {
@@ -104,12 +108,13 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             this.mark_config_dirty();
             cx.notify();
         }));
-    main = main.child(
-        card(t)
-            .p_3()
-            .child(caption_text(view.tr("controlPanel.captureSource"), t))
-            .child(tabs),
-    );
+    let capture_label = div()
+        .text_size(px(13.))
+        .line_height(px(16.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(t.text_secondary)
+        .child(view.tr("controlPanel.captureSource"));
+    main = main.child(card(t).p_3().gap_2().child(capture_label).child(tabs));
 
     // ── Engine configuration card ───────────────────────────────────────
     let is_running = view.session_running();
@@ -215,64 +220,79 @@ fn render_mirror(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
 
     let mut input_panel = panel(t).p_3().gap_2();
     input_panel = input_panel
-        .child(label_text(view.tr("controlPanel.inputEnhancements"), t))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    Icon::new(IconName::Keyboard)
+                        .size(px(12.))
+                        .text_color(t.text_muted),
+                )
+                .child(label_text(view.tr("controlPanel.inputEnhancements"), t)),
+        )
         .child(caption_text(
             view.tr("controlPanel.inputEnhancementsDescription"),
             t,
         ));
-    input_panel = input_panel.child(
-        div()
-            .flex()
-            .items_center()
-            .gap_3()
-            .child(div().flex_1().child(switch_row(
-                "hid-keyboard",
-                view.tr("controlPanel.hidKeyboard"),
-                Some(view.tr("controlPanel.hidKeyboardTooltip")),
-                None,
-                view.config.hid_keyboard.unwrap_or(false),
-                t,
-                cx.listener(|this, checked, _, cx| {
-                    this.update_config(|c| {
-                        c.hid_keyboard = Some(*checked);
-                        if !c.hid_keyboard.unwrap_or(false) && !c.hid_mouse.unwrap_or(false) {
-                            c.otg_pure = Some(false);
-                        }
-                    });
-                    cx.notify();
-                }),
-            )))
-            .child(div().flex_1().child(switch_row(
-                "hid-mouse",
-                view.tr("controlPanel.hidMouse"),
-                Some(view.tr("controlPanel.hidMouseTooltip")),
-                None,
-                view.config.hid_mouse.unwrap_or(false),
-                t,
-                cx.listener(|this, checked, _, cx| {
-                    this.update_config(|c| {
-                        c.hid_mouse = Some(*checked);
-                        if !c.hid_keyboard.unwrap_or(false) && !c.hid_mouse.unwrap_or(false) {
-                            c.otg_pure = Some(false);
-                        }
-                    });
-                    cx.notify();
-                }),
-            ))),
-    );
-    if view.config.hid_keyboard.unwrap_or(false) || view.config.hid_mouse.unwrap_or(false) {
-        input_panel = input_panel.child(switch_row(
-            "otg-pure",
-            view.tr("controlPanel.pureHid"),
-            Some(view.tr("controlPanel.pureHidTooltip")),
+    let mut hid_row = div().flex().items_start().gap_3();
+    hid_row = hid_row
+        .child(div().flex_1().min_w_0().child(switch_row(
+            "hid-keyboard",
+            view.tr("controlPanel.hidKeyboard"),
+            Some(view.tr("controlPanel.hidKeyboardTooltip")),
             None,
-            view.config.otg_pure.unwrap_or(false),
+            view.config.hid_keyboard.unwrap_or(false),
             t,
             cx.listener(|this, checked, _, cx| {
-                this.update_config(|c| c.otg_pure = Some(*checked));
+                this.update_config(|c| {
+                    c.hid_keyboard = Some(*checked);
+                    if !c.hid_keyboard.unwrap_or(false) && !c.hid_mouse.unwrap_or(false) {
+                        c.otg_pure = Some(false);
+                    }
+                });
                 cx.notify();
             }),
-        ));
+        )))
+        .child(div().flex_1().min_w_0().child(switch_row(
+            "hid-mouse",
+            view.tr("controlPanel.hidMouse"),
+            Some(view.tr("controlPanel.hidMouseTooltip")),
+            None,
+            view.config.hid_mouse.unwrap_or(false),
+            t,
+            cx.listener(|this, checked, _, cx| {
+                this.update_config(|c| {
+                    c.hid_mouse = Some(*checked);
+                    if !c.hid_keyboard.unwrap_or(false) && !c.hid_mouse.unwrap_or(false) {
+                        c.otg_pure = Some(false);
+                    }
+                });
+                cx.notify();
+            }),
+        )));
+    input_panel = input_panel.child(hid_row);
+    if view.config.hid_keyboard.unwrap_or(false) || view.config.hid_mouse.unwrap_or(false) {
+        input_panel = input_panel.child(
+            div()
+                .flex()
+                .items_start()
+                .gap_3()
+                .child(div().flex_1().min_w_0().child(switch_row(
+                    "otg-pure",
+                    view.tr("controlPanel.pureHid"),
+                    Some(view.tr("controlPanel.pureHidTooltip")),
+                    None,
+                    view.config.otg_pure.unwrap_or(false),
+                    t,
+                    cx.listener(|this, checked, _, cx| {
+                        this.update_config(|c| c.otg_pure = Some(*checked));
+                        cx.notify();
+                    }),
+                )))
+                .child(div().flex_1()),
+        );
     }
     section = section.child(input_panel);
 
@@ -290,77 +310,119 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     let mut section = div().flex().flex_col().gap_3();
 
     // Webcam pro tip.
-    let mut tip = panel(t).p_3().gap_1();
-    tip = tip.child(
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(label_text(view.tr("controlPanel.webcamProTip"), t))
-            .child(
-                Button::new("get-obs-btn")
-                    .link()
-                    .text_color(t.primary)
-                    .label(view.tr("controlPanel.getObs"))
-                    .on_click(cx.listener(|this, _, _, _| {
-                        let _ = openscrcpy_platform::binaries::open_external_url(
-                            "https://obsproject.com/",
-                        );
-                        let _ = this;
-                    })),
-            ),
+    let tip_description = format!(
+        "{} {} {} {} {}",
+        view.tr("controlPanel.webcamProTipTextBefore"),
+        view.tr("controlPanel.webcamProTipObs"),
+        view.tr("controlPanel.webcamProTipAndStart"),
+        view.tr("controlPanel.webcamProTipVirtualCamera"),
+        view.tr("controlPanel.webcamProTipTextAfter"),
     );
-    tip = tip.child(caption_text(
-        format!(
-            "{} {} {} {} {}",
-            view.tr("controlPanel.webcamProTipTextBefore"),
-            view.tr("controlPanel.webcamProTipObs"),
-            view.tr("controlPanel.webcamProTipAndStart"),
-            view.tr("controlPanel.webcamProTipVirtualCamera"),
-            view.tr("controlPanel.webcamProTipTextAfter"),
-        ),
-        t,
-    ));
+    let tip = panel(t)
+        .p_3()
+        .flex_row()
+        .items_center()
+        .gap_3()
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(34.))
+                .rounded(px(4.))
+                .bg(t.bg_input)
+                .border_1()
+                .border_color(t.border_base)
+                .child(
+                    Icon::new(IconName::Video)
+                        .size(px(15.))
+                        .text_color(t.primary),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(label_text(view.tr("controlPanel.webcamProTip"), t))
+                        .child(
+                            Button::new("get-obs-btn")
+                                .link()
+                                .text_color(t.primary)
+                                .label(view.tr("controlPanel.getObs"))
+                                .on_click(cx.listener(|this, _, _, _| {
+                                    let _ = openscrcpy_platform::binaries::open_external_url(
+                                        "https://obsproject.com/",
+                                    );
+                                    let _ = this;
+                                })),
+                        ),
+                )
+                .child(caption_text(tip_description, t)),
+        );
     section = section.child(tip);
 
     // Camera device + refresh lenses.
     let mut cameras = vec![("".to_string(), view.tr("controlPanel.autoSelect"))];
     cameras.extend(view.active_cameras());
     let camera_id_value = view.config.camera_id.clone().unwrap_or_default();
+    let camera_label = view.tr("controlPanel.cameraDevice");
+    let camera_select = select_trigger_with_aria(
+        "camera-device-select",
+        None,
+        camera_label.clone(),
+        option_label(&cameras, &camera_id_value),
+        t,
+        false,
+        cx.listener(|this, _, _, cx| {
+            let cameras = this.active_cameras();
+            let mut options = vec![("".to_string(), this.tr("controlPanel.autoSelect"))];
+            options.extend(cameras);
+            let selected = this.config.camera_id.clone().unwrap_or_default();
+            this.open_config_select(
+                "cameraId",
+                this.tr("controlPanel.cameraDevice"),
+                options,
+                selected,
+            );
+            cx.notify();
+        }),
+    );
     section = section.child(
         div()
             .flex()
-            .items_end()
+            .flex_col()
             .gap_2()
-            .child(div().flex_1().min_w_0().child(select_row(
-                "camera-device-select",
-                view.tr("controlPanel.cameraDevice"),
-                option_label(&cameras, &camera_id_value),
-                t,
-                false,
-                cx.listener(|this, _, _, cx| {
-                    let cameras = this.active_cameras();
-                    let mut options = vec![("".to_string(), this.tr("controlPanel.autoSelect"))];
-                    options.extend(cameras);
-                    let selected = this.config.camera_id.clone().unwrap_or_default();
-                    this.open_config_select(
-                        "cameraId",
-                        this.tr("controlPanel.cameraDevice"),
-                        options,
-                        selected,
-                    );
-                    cx.notify();
-                }),
-            )))
             .child(
-                Button::new("refresh-lenses-btn")
-                    .secondary()
-                    .label(view.tr("controlPanel.refreshLenses"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let device = this.active_device.clone();
-                        this.list_scrcpy_options(device, "--list-cameras".into(), cx);
-                    })),
-            ),
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(label_text(camera_label, t))
+                    .child(
+                        Button::new("refresh-lenses-btn")
+                            .ghost()
+                            .compact()
+                            .icon(Icon::new(IconName::RefreshCw))
+                            .label(view.tr("controlPanel.refreshLenses"))
+                            .tooltip(view.tr("controlPanel.refreshLensesTooltip"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let device = this.active_device.clone();
+                                this.list_scrcpy_options(device, "--list-cameras".into(), cx);
+                            })),
+                    ),
+            )
+            .child(camera_select),
     );
 
     // Codec + aspect.
@@ -417,7 +479,14 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
 
     // Camera controls: torch + zoom.
     let mut controls = panel(t).p_3().gap_2();
-    controls = controls.child(caption_text(view.tr("controlPanel.cameraControls"), t));
+    controls = controls.child(
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(caption_text(view.tr("controlPanel.cameraControls"), t))
+            .child(neutral_badge(view.tr("controlPanel.badgeNew"), t)),
+    );
     controls = controls.child(switch_row(
         "camera-torch",
         view.tr("controlPanel.cameraTorch"),
@@ -441,10 +510,10 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                     .items_center()
                     .justify_between()
                     .child(label_text(view.tr("controlPanel.cameraZoom"), t))
-                    .child(caption_text(
-                        format!("{:.1}x", view.config.camera_zoom.unwrap_or(1.0)),
-                        t,
-                    )),
+                    .child(
+                        caption_text(format!("{:.1}x", view.config.camera_zoom.unwrap_or(1.0)), t)
+                            .text_color(t.primary),
+                    ),
             )
             .child(Slider::new(&view.zoom_slider)),
     );
@@ -485,112 +554,122 @@ fn vd_preset(view: &AppView) -> &'static str {
     }
 }
 
+fn vd_slider_row(label: String, value: String, slider: &Entity<SliderState>, t: &Tokens) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(label_text(label, t))
+                .child(caption_text(value, t).text_color(t.primary)),
+        )
+        .child(Slider::new(slider))
+}
+
 fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     let mut section = div().flex().flex_col().gap_3();
     let mut engine = panel(t).p_3().gap_3();
 
-    let mut header = div()
+    let flex_on = view.config.flex_display.unwrap_or(false);
+    let lock_on = view.config.aspect_ratio_lock.unwrap_or(true);
+    let flex_toggle = div()
+        .id("flex-display-btn")
+        .test_support()
+        .role(Role::Button)
+        .aria_label(view.tr("controlPanel.flexDisplay"))
+        .aria_toggled(if flex_on {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
+        .cursor_pointer()
+        .px_2()
+        .py(px(3.))
+        .rounded(px(9999.))
+        .border_1()
+        .border_color(if flex_on { t.primary } else { t.border_base })
+        .bg(t.bg_input)
+        .text_size(px(11.))
+        .line_height(px(13.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(if flex_on { t.primary } else { t.text_secondary })
+        .hover(|s| s.border_color(t.primary))
+        .child(view.tr("controlPanel.flexDisplay"))
+        .on_click(cx.listener(|this, _, _, cx| {
+            let next = !this.config.flex_display.unwrap_or(false);
+            this.update_config(|c| c.flex_display = Some(next));
+            cx.notify();
+        }));
+    let ratio_lock = Button::new("ratio-lock-btn")
+        .ghost()
+        .compact()
+        .icon(if lock_on {
+            Icon::new(IconName::Lock)
+        } else {
+            Icon::new(IconName::LockOpen)
+        })
+        .label(view.tr("controlPanel.ratioLock"))
+        .tooltip(view.tr("controlPanel.ratioLockTitle"))
+        .when(lock_on, |b| b.text_color(t.primary))
+        .on_click(cx.listener(|this, _, _, cx| {
+            let next = !this.config.aspect_ratio_lock.unwrap_or(true);
+            this.update_config(|c| c.aspect_ratio_lock = Some(next));
+            cx.notify();
+        }));
+    let header = div()
         .flex()
         .items_center()
         .justify_between()
+        .gap_2()
         .pb_2()
         .border_b_1()
-        .border_color(t.border_base);
-    header = header
-        .child(label_text(view.tr("controlPanel.virtualDisplayEngine"), t))
+        .border_color(t.border_base)
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap_2()
                 .child(
-                    Button::new("flex-display-btn")
-                        .ghost()
-                        .label(view.tr("controlPanel.flexDisplay"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let next = !this.config.flex_display.unwrap_or(false);
-                            this.update_config(|c| c.flex_display = Some(next));
-                            cx.notify();
-                        })),
+                    Icon::new(IconName::Settings2)
+                        .size(px(12.))
+                        .text_color(t.text_muted),
                 )
-                .child(
-                    Button::new("ratio-lock-btn")
-                        .ghost()
-                        .label(view.tr("controlPanel.ratioLock"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let next = !this.config.aspect_ratio_lock.unwrap_or(true);
-                            this.update_config(|c| c.aspect_ratio_lock = Some(next));
-                            cx.notify();
-                        })),
-                ),
+                .child(label_text(view.tr("controlPanel.virtualDisplayEngine"), t)),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(flex_toggle)
+                .child(ratio_lock),
         );
     engine = engine.child(header);
 
-    // Width / height / DPI rows.
-    let ratio = view.config.vd_height.unwrap_or(1080) as f32
-        / view.config.vd_width.unwrap_or(1920).max(1) as f32;
-    let inv_ratio = 1.0 / ratio;
-    engine = engine.child(
-        div()
-            .flex()
-            .gap_3()
-            .child(div().flex_1().child(stepper_row(
-                "vd-width",
-                view.tr("controlPanel.width"),
-                format!("{}px", view.config.vd_width.unwrap_or(1920)),
-                cx.listener(move |this, step: &i32, _, cx| {
-                    let current = this.config.vd_width.unwrap_or(1920) as i32;
-                    let next = (current + step * 80).clamp(480, 3840);
-                    let current_h = this.config.vd_height.unwrap_or(1080);
-                    this.update_config(|c| {
-                        c.vd_width = Some(next as u32);
-                        if c.aspect_ratio_lock.unwrap_or(true) {
-                            c.vd_height =
-                                Some(((next as f32 * ratio).round() as u32).clamp(360, 2160));
-                        } else {
-                            c.vd_height = Some(current_h);
-                        }
-                    });
-                    cx.notify();
-                }),
-                t,
-            )))
-            .child(div().flex_1().child(stepper_row(
-                "vd-height",
-                view.tr("controlPanel.height"),
-                format!("{}px", view.config.vd_height.unwrap_or(1080)),
-                cx.listener(move |this, step: &i32, _, cx| {
-                    let current = this.config.vd_height.unwrap_or(1080) as i32;
-                    let next = (current + step * 60).clamp(360, 2160);
-                    let current_w = this.config.vd_width.unwrap_or(1920);
-                    this.update_config(|c| {
-                        c.vd_height = Some(next as u32);
-                        if c.aspect_ratio_lock.unwrap_or(true) {
-                            c.vd_width =
-                                Some(((next as f32 * inv_ratio).round() as u32).clamp(480, 3840));
-                        } else {
-                            c.vd_width = Some(current_w);
-                        }
-                    });
-                    cx.notify();
-                }),
-                t,
-            )))
-            .child(div().flex_1().child(stepper_row(
-                "vd-dpi",
-                view.tr("controlPanel.uiScaling"),
-                format!("{} DPI", view.config.vd_dpi.unwrap_or(420)),
-                cx.listener(|this, step: &i32, _, cx| {
-                    let current = this.config.vd_dpi.unwrap_or(420) as i32;
-                    let next = (current + step * 40).clamp(120, 640);
-                    this.update_config(|c| c.vd_dpi = Some(next as u32));
-                    cx.notify();
-                }),
-                t,
-            ))),
+    // Width / height on the first row, UI scaling + quick presets on the
+    // second (mirrors the 2-column grid in `DesktopPanel.svelte`).
+    let width_row = vd_slider_row(
+        view.tr("controlPanel.width"),
+        format!("{}px", view.config.vd_width.unwrap_or(1920)),
+        &view.vd_width_slider,
+        t,
     );
-
-    // Presets.
+    let height_row = vd_slider_row(
+        view.tr("controlPanel.height"),
+        format!("{}px", view.config.vd_height.unwrap_or(1080)),
+        &view.vd_height_slider,
+        t,
+    );
+    let dpi_row = vd_slider_row(
+        view.tr("controlPanel.uiScaling"),
+        format!("{} DPI", view.config.vd_dpi.unwrap_or(420)),
+        &view.vd_dpi_slider,
+        t,
+    );
     let preset_options = vec![
         ("1080p".to_string(), view.tr("controlPanel.preset1080p")),
         ("1440p".to_string(), view.tr("controlPanel.preset1440p")),
@@ -601,7 +680,7 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
         ),
     ];
     let current_preset = vd_preset(view);
-    engine = engine.child(select_row(
+    let preset_select = select_row(
         "vd-preset-select",
         view.tr("controlPanel.quickPresets"),
         option_label(&preset_options, current_preset),
@@ -625,7 +704,29 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
             );
             cx.notify();
         }),
-    ));
+    );
+    engine = engine.child(
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap_4()
+                    .child(div().flex_1().min_w_0().child(width_row))
+                    .child(div().flex_1().min_w_0().child(height_row)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap_4()
+                    .child(div().flex_1().min_w_0().child(dpi_row))
+                    .child(div().flex_1().min_w_0().child(preset_select)),
+            ),
+    );
 
     // Display name.
     engine = engine.child(
@@ -641,7 +742,7 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
             ),
     );
     section = section.child(engine);
-    section = section.child(performance_grid(view, t, cx, true, true, false));
+    section = section.child(performance_grid(view, t, cx, false, true, false));
     section = section.child(bitrate_slider(view, t, cx, false));
 
     // Background color.
@@ -708,51 +809,6 @@ fn parse_hex_color(value: &str) -> Option<Hsla> {
     Some(rgb(rgb_value).into())
 }
 
-fn stepper_row(
-    id: &'static str,
-    label: String,
-    value: String,
-    on_step: impl Fn(&i32, &mut Window, &mut App) + 'static,
-    t: &Tokens,
-) -> Div {
-    use std::rc::Rc;
-    let on_step = Rc::new(on_step);
-    let minus = on_step.clone();
-    let plus = on_step;
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(3.))
-        .child(caption_text(label, t))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(
-                    Button::new(ElementId::Name(format!("{id}-minus").into()))
-                        .secondary()
-                        .label("−")
-                        .on_click(move |_: &ClickEvent, window, cx| minus(&-1, window, cx)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .justify_center()
-                        .text_size(px(12.))
-                        .text_color(t.text_base)
-                        .child(value),
-                )
-                .child(
-                    Button::new(ElementId::Name(format!("{id}-plus").into()))
-                        .secondary()
-                        .label("+")
-                        .on_click(move |_: &ClickEvent, window, cx| plus(&1, window, cx)),
-                ),
-        )
-}
-
 fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     let is_running = view.session_running();
     let mut section = div().flex().flex_col().gap_3();
@@ -765,6 +821,11 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         .pb_2()
         .border_b_1()
         .border_color(t.border_base)
+        .child(
+            Icon::new(IconName::Mic)
+                .size(px(12.))
+                .text_color(t.text_muted),
+        )
         .child(label_text(view.tr("controlPanel.micBridgeTitle"), t));
     if is_running {
         title_row =
@@ -1001,11 +1062,11 @@ fn performance_grid(
 ) -> Div {
     let mut grid = div().flex().flex_col().gap_2();
 
-    let mut selects = div().flex().items_start().gap_2();
+    let mut fields: Vec<Div> = Vec::new();
     if show_resolution {
         let options = resolution_options(view);
         let value = view.config.res.clone().unwrap_or_else(|| "0".into());
-        selects = selects.child(div().flex_1().min_w_0().child(select_trigger(
+        fields.push(div().flex_1().min_w_0().child(select_trigger(
             "res-select",
             Some(view.tr("controlPanel.resolution")),
             option_label(&options, &value),
@@ -1036,7 +1097,7 @@ fn performance_grid(
     if show_codec {
         let options = codec_options();
         let value = view.config.codec.clone().unwrap_or_else(|| "h264".into());
-        selects = selects.child(div().flex_1().min_w_0().child(select_trigger(
+        fields.push(div().flex_1().min_w_0().child(select_trigger(
             "codec-select",
             Some(view.tr("controlPanel.codec")),
             option_label(&options, &value),
@@ -1055,7 +1116,7 @@ fn performance_grid(
     }
     let fps = fps_options(view);
     let fps_value = view.config.fps.map(|v| v.to_string()).unwrap_or_default();
-    selects = selects.child(div().flex_1().min_w_0().child(select_trigger(
+    fields.push(div().flex_1().min_w_0().child(select_trigger(
         "fps-select",
         Some(view.tr("controlPanel.fps")),
         option_label(&fps, &fps_value),
@@ -1076,7 +1137,7 @@ fn performance_grid(
     )));
     let rotations = rotation_options();
     let rotation_value = view.config.rotation.clone().unwrap_or_else(|| "0".into());
-    selects = selects.child(div().flex_1().min_w_0().child(select_trigger(
+    fields.push(div().flex_1().min_w_0().child(select_trigger(
         "rotation-select",
         Some(view.tr("controlPanel.rotation")),
         option_label(&rotations, &rotation_value),
@@ -1105,7 +1166,7 @@ fn performance_grid(
         .render_driver
         .clone()
         .unwrap_or_else(|| "auto".into());
-    selects = selects.child(div().flex_1().min_w_0().child(select_trigger(
+    fields.push(div().flex_1().min_w_0().child(select_trigger(
         "renderer-select",
         Some(view.tr("controlPanel.graphicsRenderer")),
         option_label(&drivers, &driver_value),
@@ -1127,7 +1188,18 @@ fn performance_grid(
             cx.notify();
         }),
     )));
-    grid = grid.child(selects);
+    let columns: usize = if show_resolution { 3 } else { 2 };
+    let mut rows = div().flex().flex_col().gap_2();
+    let mut iter = fields.into_iter().peekable();
+    while iter.peek().is_some() {
+        let mut row = div().flex().items_start().gap_2();
+        for _ in 0..columns {
+            let cell = iter.next().unwrap_or_else(|| div().flex_1());
+            row = row.child(cell);
+        }
+        rows = rows.child(row);
+    }
+    grid = grid.child(rows);
 
     grid = grid.child(
         div()
@@ -1189,7 +1261,7 @@ fn bitrate_slider(view: &AppView, t: &Tokens, _cx: &mut Context<AppView>, disabl
                 .items_center()
                 .justify_between()
                 .child(label_text(view.tr("controlPanel.bitrate"), t))
-                .child(caption_text(format!("{value}M"), t)),
+                .child(caption_text(format!("{value}M"), t).text_color(t.primary)),
         )
         .child(Slider::new(&view.bitrate_slider).disabled(disabled))
 }

@@ -52,14 +52,19 @@ the workspace build stays independent.
 
 Validated in the Rust 1.98.0 toolchain on Linux:
 
-- `cargo test --workspace`: **135 tests passing**
-  (105 core + 22 platform + 8 GPUI UI/unit tests).
+- `cargo test --workspace`: **137 tests passing**
+  (105 core + 22 platform + 10 GPUI UI/unit tests).
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 - `cargo check -p openscrcpy-gpui` (without test-support) and
   `cargo build -p openscrcpy-gpui`: compile cleanly.
-- A real window could not be launched in the migration environment (no
-  `DISPLAY`/`WAYLAND_DISPLAY`); live Linux visual/interaction verification is
-  the next step.
+- Headless visual/interaction validation on Linux: X11 under Xvfb
+  (`xdotool` + screenshots), native Wayland under Sway headless (pixman +
+  `grim`), and KWin Wayland headless (`kwin_wayland --virtual`, `spectacle`,
+  `org.kde.KWin.ScreenShot2` permission bypass). Verified mirror, camera,
+  desktop and microphone modes, light/dark themes, pt-BR and RTL Arabic,
+  custom client-side title bar (no native decoration in KWin), the KWin
+  `dev.yanhenrique.openscrcpy.WindowPositions` D-Bus service, config
+  debounce persistence, and the desktop sliders/preset flow.
 
 ### Core (`crates/openscrcpy-core`)
 
@@ -143,7 +148,7 @@ gaps listed in the notes, **Todo** = not started.
 | Component | Reference | GPUI module | Status | Notes |
 | --- | --- | --- | --- | --- |
 | App shell | `src/App.svelte` | `root.rs`, `app.rs` | Done | Config persistence debounce (250 ms), drag/drop, polling, tray sync, modal hosts |
-| Header | `src/components/Header.svelte` | `views/header.rs`, `views/overlays.rs` | Partial | Branding/version/update badge, color mode (accessible buttons), language menu popup, engine popup (status/download/select folder/reset/help/about). Uses native window decorations (no custom `WindowButtons`) |
+| Header + title bar | `src/components/Header.svelte`, `WindowButtons.svelte` | `views/header.rs`, `views/overlays.rs`, `main.rs` | Done | Branding/version/update badge, color mode (accessible buttons), language menu popup, engine popup (status/download/select folder/reset/help/about) integrated into a GPUI Kit `TitleBar` with client-side decorations (drag, double-click maximize, minimize/maximize/close), falling back to server decorations when the compositor does not support CSD |
 | Sidebar | `src/components/Sidebar.svelte` | `views/sidebar.rs` | Done | Kill ADB, refresh, USB/wireless TabBar |
 | DeviceList | `src/components/Sidebar/DeviceList.svelte` | `views/sidebar.rs`, `app.rs` | Done | Friendly names/backoff, model fallback, transport selection, Go Wireless, unavailable states |
 | WirelessPanel | `src/components/Sidebar/WirelessPanel.svelte` | `views/sidebar.rs` | Done | IP connect, mDNS discovery + pairing modal, history, pair form |
@@ -151,13 +156,13 @@ gaps listed in the notes, **Todo** = not started.
 | ControlPanel | `src/components/ControlPanel.svelte` | `views/control_panel.rs` | Done | Mode TabBar, audio badge, OTG badge, start/stop labels |
 | MirrorPanel | `src/components/ControlPanel/MirrorPanel.svelte` | `views/control_panel.rs` | Done | HID switches, pure-HID disables dependent controls |
 | CameraPanel | `src/components/ControlPanel/CameraPanel.svelte` | `views/control_panel.rs` | Done | Lens scan/select, codec/aspect, torch/zoom, Linux virtual mic, performance/bitrate |
-| DesktopPanel | `src/components/ControlPanel/DesktopPanel.svelte` | `views/control_panel.rs` | Partial | Ratio lock, preset select, name/background inputs, perf/bitrate; width/height/DPI use steppers instead of sliders |
+| DesktopPanel | `src/components/ControlPanel/DesktopPanel.svelte` | `views/control_panel.rs`, `app.rs` | Done | 2-column grid with GPUI Kit sliders for width/height/UI scaling (ratio-lock coupling + preset sync), quick presets, name/background inputs, flex-display/lock toggles, perf/bitrate |
 | MicPanel + MicMeter | `src/components/ControlPanel/MicPanel.svelte`, `MicMeter.svelte` | `views/control_panel.rs`, `app.rs` | Done | Source/bitrate/codec/denoise/default-source, destination + dB meter from bus events |
 | PerformanceGrid + selects + BitrateSlider | `src/components/ControlPanel/*` | `views/control_panel.rs` | Done | Shared dropdown picker (`OpenMenu` + overlay) |
 | LogPanel | `src/components/LogPanel.svelte` | `views/log_panel.rs` | Done | Console, report export (redacted), copy, clear, expand, terminal input |
 | AppBehavior + SessionBehavior | `src/components/AppBehavior.svelte`, `SessionBehavior.svelte` | `views/behavior.rs` | Done | Background mode (tray error reverts + alert), notifications, session/audio/window/record switches, folder picker |
 | ShortcutsPanel | `src/components/ShortcutsPanel.svelte` | `views/behavior.rs` | Done | 8 shortcut tiles with accessible labels |
-| WindowResizeEdges / WindowButtons | `src/components/*` | native decorations | Partial | Native OS titlebar/resize replaces custom frameless chrome |
+| WindowResizeEdges / WindowButtons | `src/components/*` | GPUI Kit `TitleBar` (CSD) | Partial | Custom title bar renders window controls on client-side decorated Wayland sessions; edge resize relies on GPUI/compositor rather than explicit resize grips |
 | OnboardingModal | `src/components/OnboardingModal.svelte` | `views/overlays.rs` | Done | Download/progress/error, manual fallback link, continue when ready |
 | AlertHost | `src/components/AlertHost.svelte` | `views/overlays.rs` | Done | Title/eyebrow/message/kind colors, progress, primary/secondary/cancel actions |
 
@@ -167,7 +172,7 @@ gaps listed in the notes, **Todo** = not started.
 | --- | --- | --- | --- |
 | Modal / ThemedModal / SheetModal | `Modal.svelte`, `ThemedModal.svelte`, `SheetModal.svelte` | custom overlay `modal_panel` / `backdrop` | Partial — Escape/backdrop focus polish pending |
 | Select | `Select.svelte` | `select_trigger` + picker overlay (`open_config_select`) | Partial — centered picker rather than anchored menu; live keyboard nav polish pending |
-| SliderRow | `SliderRow.svelte` | GPUI Kit `Slider` for bitrate/zoom; steppers for desktop size/DPI | Partial |
+| SliderRow | `SliderRow.svelte` | GPUI Kit `Slider` (`vd_slider_row` / bitrate / zoom) | Done |
 | SwitchRow | `SwitchRow.svelte` | GPUI Kit `Switch` via `switch_row` / `switch_row_state` | Done |
 | ProgressBar | `ProgressBar.svelte` | GPUI Kit `Progress` | Done |
 | Tooltip | `Tooltip.svelte` | inline descriptions / GPUI tooltips not yet on every row | Partial |
@@ -234,21 +239,23 @@ A component may move from **Partial** to **Done** in manual sign-off only when:
   flow checks the GitHub release and opens the release page; a GPUI-specific
   download/verify/replace/restart flow must be implemented before declaring
   update parity.
-- **Window chrome**: native decorations are used instead of the custom
-  frameless Linux header/resize grips; confirm whether custom titlebar is
-  desired after visual review.
+- **Window chrome**: client-side title bar with custom header + window
+  controls is implemented via GPUI Kit `TitleBar`; GPUI falls back to server
+  decorations (and hides the custom controls) on X11 sessions without a
+  compositor. Explicit frameless resize grips (`WindowResizeEdges.svelte`) are
+  not drawn; resizing relies on GPUI/compositor edges.
 - **Custom select picker / modals**: keyboard navigation (arrow keys, Escape
   from focused controls, initial focus) needs a manual accessibility pass;
   picker is centered rather than anchored under the trigger.
-- **Desktop sliders**: width/height/DPI currently use steppers; can switch to
-  GPUI Kit sliders for exact visual parity.
 - **Error boundary**: GPUI equivalent of `ErrorBoundary.svelte` not implemented.
 - **Legacy settings**: Tauri stored settings in WebKit `localStorage`; the GPUI
   app uses `~/.local/share/openscrcpy/storage.json` (`FileStore`). Plan a
   one-time import or accept a reset at cutover.
-- **Live environment verification**: tray (ksni), global shortcuts, KWin
-  window tracking, notifications, drag-and-drop and `prompt_for_paths` could
-  not be exercised without a desktop session in this environment.
+- **Live device/desktop verification**: tray host integration (ksni), global
+  shortcuts on native Wayland, native notifications, drag-and-drop and
+  `prompt_for_paths`, and real adb/scrcpy/mic sessions still need a desktop
+  session with a connected device; the headless passes cover rendering,
+  interactions, CSD and the KWin D-Bus bridge only.
 
 ## Known risks
 
