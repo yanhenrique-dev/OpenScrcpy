@@ -1,5 +1,6 @@
 //! System console panel (ports `LogPanel.svelte`).
 
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::*;
@@ -43,6 +44,7 @@ fn log_color(entry: &LogEntry, t: &Tokens) -> Hsla {
 
 pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     let height = if view.log_expanded { 420. } else { 220. };
+    let mono_font = cx.theme().mono_font_family.clone();
     let mut panel = div()
         .flex()
         .flex_col()
@@ -93,12 +95,16 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                     .child(
                         Button::new("log-report-btn")
                             .ghost()
+                            .compact()
+                            .text_color(t.log_muted)
                             .label(view.tr("logPanel.report"))
                             .on_click(cx.listener(|this, _, _, cx| this.export_report(cx))),
                     )
                     .child(
                         Button::new("log-clear-btn")
                             .ghost()
+                            .compact()
+                            .text_color(t.log_muted)
                             .label(view.tr("logPanel.clear"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.logs.clear();
@@ -108,6 +114,8 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                     .child(
                         Button::new("log-copy-btn")
                             .ghost()
+                            .compact()
+                            .text_color(t.log_muted)
                             .label(if view.log_copied {
                                 view.tr("logPanel.copied")
                             } else {
@@ -118,6 +126,8 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                     .child(
                         Button::new("log-expand-btn")
                             .ghost()
+                            .compact()
+                            .text_color(t.log_muted)
                             .label(if view.log_expanded {
                                 view.tr("logPanel.collapse")
                             } else {
@@ -168,7 +178,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                         div()
                             .flex_none()
                             .text_size(px(11.))
-                            .font_family("monospace")
+                            .font_family(mono_font.clone())
                             .text_color(t.log_muted)
                             .child(entry.time.clone()),
                     )
@@ -178,7 +188,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                             .min_w_0()
                             .text_size(px(11.))
                             .line_height(px(15.))
-                            .font_family("monospace")
+                            .font_family(mono_font.clone())
                             .text_color(color)
                             .child(entry.text.clone()),
                     ),

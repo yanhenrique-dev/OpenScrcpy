@@ -23,7 +23,7 @@ use tokio::sync::mpsc::unbounded_channel;
 use app::AppView;
 
 fn window_bounds(saved: Option<MainWindowState>, cx: &App) -> Bounds<Pixels> {
-    let fallback = Bounds::centered(None, size(px(1220.), px(840.)), cx);
+    let fallback = Bounds::centered(None, size(px(1200.), px(890.)), cx);
     let Some(saved) = saved else {
         return fallback;
     };
@@ -85,7 +85,7 @@ fn main() {
                 saved_window.clone(),
                 cx,
             ))),
-            window_min_size: Some(size(px(860.), px(560.))),
+            window_min_size: Some(size(px(960.), px(640.))),
             ..Default::default()
         };
 

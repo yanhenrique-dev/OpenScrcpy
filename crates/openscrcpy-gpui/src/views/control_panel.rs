@@ -71,7 +71,7 @@ fn option_label(options: &[(String, String)], value: &str) -> String {
 }
 
 pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
-    let mut main = div().flex().flex_col().gap_4().flex_1().min_w_0();
+    let mut main = div().flex().flex_col().gap_4().w_full().min_w_0();
 
     // ── Capture source tabs ─────────────────────────────────────────────
     let modes = [
@@ -229,6 +229,7 @@ fn render_mirror(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 "hid-keyboard",
                 view.tr("controlPanel.hidKeyboard"),
                 Some(view.tr("controlPanel.hidKeyboardTooltip")),
+                None,
                 view.config.hid_keyboard.unwrap_or(false),
                 t,
                 cx.listener(|this, checked, _, cx| {
@@ -245,6 +246,7 @@ fn render_mirror(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 "hid-mouse",
                 view.tr("controlPanel.hidMouse"),
                 Some(view.tr("controlPanel.hidMouseTooltip")),
+                None,
                 view.config.hid_mouse.unwrap_or(false),
                 t,
                 cx.listener(|this, checked, _, cx| {
@@ -263,6 +265,7 @@ fn render_mirror(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             "otg-pure",
             view.tr("controlPanel.pureHid"),
             Some(view.tr("controlPanel.pureHidTooltip")),
+            None,
             view.config.otg_pure.unwrap_or(false),
             t,
             cx.listener(|this, checked, _, cx| {
@@ -418,6 +421,7 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         "camera-torch",
         view.tr("controlPanel.cameraTorch"),
         Some(view.tr("controlPanel.cameraTorchTooltip")),
+        None,
         view.config.camera_torch.unwrap_or(false),
         t,
         cx.listener(|this, checked, _, cx| {
@@ -451,6 +455,7 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             "camera-mic-sink",
             view.tr("controlPanel.cameraMicSink"),
             Some(view.tr("controlPanel.cameraMicSinkTooltip")),
+            None,
             view.config.camera_mic_sink.unwrap_or(false),
             t,
             cx.listener(|this, checked, _, cx| {
@@ -945,6 +950,7 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         "mic-denoise",
         view.tr("controlPanel.micDenoiseLabel"),
         Some(view.tr("controlPanel.micDenoiseTooltip")),
+        None,
         view.config.mic_denoise.unwrap_or(false),
         t,
         cx.listener(|this, checked, _, cx| {
@@ -958,6 +964,7 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             "mic-default-source",
             view.tr("controlPanel.micSetDefaultSource"),
             Some(view.tr("controlPanel.micSetDefaultSourceTooltip")),
+            None,
             view.config.mic_set_default_source.unwrap_or(false),
             t,
             cx.listener(|this, checked, _, cx| {
@@ -1128,6 +1135,7 @@ fn performance_grid(
             .child(div().flex_1().child(switch_row_state(
                 "vsync-switch",
                 view.tr("controlPanel.vsync"),
+                Some(view.tr("controlPanel.vsyncTooltip")),
                 Some(view.tr("controlPanel.vsyncHint")),
                 view.config.vsync.unwrap_or(true),
                 disabled,
@@ -1142,6 +1150,7 @@ fn performance_grid(
                     "ignore-constraints-switch",
                     view.tr("controlPanel.ignoreEncoderConstraints"),
                     Some(view.tr("controlPanel.ignoreEncoderConstraintsTooltip")),
+                    Some("v4.1".to_string()),
                     view.config
                         .ignore_video_encoder_constraints
                         .unwrap_or(false),

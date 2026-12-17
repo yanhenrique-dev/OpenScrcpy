@@ -100,68 +100,96 @@ pub fn neutral_badge(text: impl Into<SharedString>, t: &Tokens) -> Div {
         .child(text.into())
 }
 
-/// Compact description + switch row used across behavior panels.
+/// Compact switch row matching `SwitchRow.svelte` (compact variant): label,
+/// optional short hint, tooltip on the switch, and the control on the right.
+/// Clicking the label also toggles the switch.
 pub fn switch_row(
     id: &'static str,
     label: impl Into<SharedString>,
-    description: Option<String>,
+    tooltip: Option<String>,
+    hint: Option<String>,
     checked: bool,
     t: &Tokens,
     on_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
 ) -> Div {
-    switch_row_state(id, label, description, checked, false, t, on_change)
+    switch_row_state(id, label, tooltip, hint, checked, false, t, on_change)
 }
 
+type SwitchHandler = std::rc::Rc<dyn Fn(&bool, &mut Window, &mut App)>;
+
 /// Same as [`switch_row`], but optionally disabled.
+#[allow(clippy::too_many_arguments)]
 pub fn switch_row_state(
     id: &'static str,
     label: impl Into<SharedString>,
-    description: Option<String>,
+    tooltip: Option<String>,
+    hint: Option<String>,
     checked: bool,
     disabled: bool,
     t: &Tokens,
     on_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
 ) -> Div {
     let label_owned: SharedString = label.into();
-    let mut left = div()
-        .flex()
-        .flex_col()
-        .gap(px(1.))
-        .min_w_0()
-        .flex_1()
-        .child(
+    let handler: SwitchHandler = std::rc::Rc::new(on_change);
+
+    let mut label_col = div().flex().flex_col().gap(px(1.)).min_w_0().child(
+        div()
+            .text_size(px(13.))
+            .line_height(px(16.))
+            .text_color(t.text_base)
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .child(label_owned.clone()),
+    );
+    if let Some(hint) = hint {
+        label_col = label_col.child(
             div()
-                .text_size(px(13.))
-                .line_height(px(16.))
-                .text_color(t.text_base)
-                .child(label_owned.clone()),
-        );
-    if let Some(desc) = description {
-        left = left.child(
-            div()
-                .text_size(px(11.))
-                .line_height(px(14.))
-                .text_color(t.text_secondary)
-                .child(desc),
+                .text_size(px(10.5))
+                .line_height(px(13.))
+                .text_color(t.text_muted)
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .child(hint),
         );
     }
+
+    let label_handler = handler.clone();
+    let label_click = div()
+        .id(ElementId::Name(format!("{id}-label").into()))
+        .flex()
+        .items_center()
+        .gap_2()
+        .min_w_0()
+        .flex_1()
+        .when(!disabled, |this| this.cursor_pointer())
+        .child(label_col)
+        .when(!disabled, |this| {
+            this.on_click(move |_: &ClickEvent, window, cx| {
+                label_handler(&!checked, window, cx);
+            })
+        });
+
+    let switch_handler = handler;
+    let mut switch = gpui_kit::component::switch::Switch::new(id)
+        .checked(checked)
+        .disabled(disabled)
+        .accessibility_label(label_owned)
+        .on_change(move |value, window, cx| switch_handler(value, window, cx));
+    if let Some(tooltip) = tooltip {
+        switch = switch.tooltip(tooltip);
+    }
+
     div()
         .flex()
         .items_center()
         .justify_between()
         .gap_3()
         .px_2()
-        .py(px(5.))
+        .py(px(4.))
         .rounded(px(4.))
-        .hover(|style| style.bg(t.bg_input))
-        .child(left)
-        .child(
-            gpui_kit::component::switch::Switch::new(id)
-                .checked(checked)
-                .disabled(disabled)
-                .accessibility_label(label_owned)
-                .on_change(on_change),
-        )
+        .when(!disabled, |this| this.hover(|style| style.bg(t.bg_input)))
+        .child(label_click)
+        .child(switch)
 }
 
 /// Generic labeled setting row with a dropdown-style trigger. `on_open` is

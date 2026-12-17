@@ -11,41 +11,69 @@ impl Render for AppView {
         self.tick(window, cx);
         let t = theme::tokens(cx);
 
-        let sidebar_col = sidebar::render(self, &t, cx);
-        let center_col = div()
-            .flex()
-            .flex_col()
-            .gap_6()
-            .flex_1()
-            .min_w_0()
-            .child(control_panel::render(self, &t, cx))
-            .child(log_panel::render(self, &t, cx));
-        let right_col = div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .w(px(290.))
+        // Each column scrolls independently, so a tall settings panel never
+        // pushes the sidebar or the console off-screen.
+        let sidebar_col = div()
+            .id("sidebar-scroll")
+            .h_full()
+            .min_h_0()
+            .w(relative(0.24))
+            .min_w(px(250.))
             .flex_none()
-            .child(behavior::render_app_behavior(self, &t, cx))
-            .child(behavior::render_session_behavior(self, &t, cx))
-            .child(behavior::render_shortcuts(self, &t, cx));
+            .overflow_y_scroll()
+            .pr_1()
+            .child(sidebar::render(self, &t, cx));
+
+        let center_col = div()
+            .id("center-scroll")
+            .h_full()
+            .min_h_0()
+            .flex_1()
+            .min_w(px(0.))
+            .overflow_y_scroll()
+            .pr_1()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_6()
+                    .w_full()
+                    .child(control_panel::render(self, &t, cx))
+                    .child(log_panel::render(self, &t, cx)),
+            );
+
+        let right_col = div()
+            .id("right-scroll")
+            .h_full()
+            .min_h_0()
+            .w(relative(0.24))
+            .min_w(px(250.))
+            .flex_none()
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .w_full()
+                    .child(behavior::render_app_behavior(self, &t, cx))
+                    .child(behavior::render_session_behavior(self, &t, cx))
+                    .child(behavior::render_shortcuts(self, &t, cx)),
+            );
 
         let content = div()
             .id("main-content")
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
+            .flex()
+            .items_start()
+            .gap_6()
             .px_6()
             .py_4()
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap_6()
-                    .child(sidebar_col)
-                    .child(center_col)
-                    .child(right_col),
-            );
+            .overflow_hidden()
+            .child(sidebar_col)
+            .child(center_col)
+            .child(right_col);
 
         div()
             .id("app-root")

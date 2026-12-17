@@ -15,7 +15,7 @@ use crate::theme::Tokens;
 use crate::widgets::{caption_text, card, inset, label_text, panel};
 
 pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
-    let mut column = div().flex().flex_col().gap_4().w(px(290.)).flex_none();
+    let mut column = div().flex().flex_col().gap_4().w_full();
 
     // ── Device hub card ─────────────────────────────────────────────────
     let mut hub = card(t).gap_3();
@@ -37,12 +37,14 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         .child(
             Button::new("sidebar-kill-adb")
                 .ghost()
+                .compact()
                 .label(view.tr("sidebar.killAdb"))
                 .on_click(cx.listener(|this, _, _, cx| this.kill_adb(cx))),
         )
         .child(
             Button::new("sidebar-refresh")
                 .ghost()
+                .compact()
                 .label(if view.is_refreshing {
                     view.tr("sidebar.syncing")
                 } else {

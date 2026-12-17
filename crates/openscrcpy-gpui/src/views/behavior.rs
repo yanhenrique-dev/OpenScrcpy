@@ -18,6 +18,7 @@ pub fn render_app_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppView>
         "background-mode",
         view.tr("appBehavior.keepInBackground"),
         Some(view.tr("appBehavior.keepInBackgroundTooltip")),
+        None,
         view.background_mode,
         t,
         cx.listener(|this, checked, _, cx| {
@@ -28,6 +29,7 @@ pub fn render_app_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppView>
         "notifications-toggle",
         view.tr("appBehavior.notifications"),
         Some(view.tr("appBehavior.notificationsTooltip")),
+        None,
         view.notifications_enabled,
         t,
         cx.listener(|this, checked, _, cx| {
@@ -50,6 +52,7 @@ pub fn render_session_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppV
             "stay-awake",
             view.tr("sessionBehavior.stayAwake"),
             Some(view.tr("sessionBehavior.stayAwakeTooltip")),
+            None,
             view.config.stay_awake.unwrap_or(false),
             t,
             cx.listener(|this, checked, _, cx| {
@@ -61,6 +64,7 @@ pub fn render_session_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppV
             "keep-active",
             view.tr("sessionBehavior.keepActive"),
             Some(view.tr("sessionBehavior.keepActiveTooltip")),
+            None,
             view.config.keep_active.unwrap_or(false),
             t,
             cx.listener(|this, checked, _, cx| {
@@ -72,6 +76,7 @@ pub fn render_session_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppV
             "turn-off",
             view.tr("sessionBehavior.screenOff"),
             Some(view.tr("sessionBehavior.screenOffTooltip")),
+            None,
             view.config.turn_off.unwrap_or(false),
             t,
             cx.listener(|this, checked, _, cx| {
@@ -84,6 +89,7 @@ pub fn render_session_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppV
         "audio-enabled",
         view.tr("sessionBehavior.forwardAudio"),
         Some(view.tr("sessionBehavior.forwardAudioTooltip")),
+        None,
         view.config.audio_enabled.unwrap_or(false),
         t,
         cx.listener(|this, checked, _, cx| {
@@ -232,6 +238,7 @@ pub fn render_session_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppV
                     "audio-dup",
                     view.tr("sessionBehavior.audioDup"),
                     Some(view.tr("sessionBehavior.audioDupTooltip")),
+                    None,
                     view.config.audio_dup.unwrap_or(false),
                     t,
                     cx.listener(|this, checked, _, cx| {
@@ -245,6 +252,7 @@ pub fn render_session_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppV
             "require-audio",
             view.tr("sessionBehavior.requireAudio"),
             Some(view.tr("sessionBehavior.requireAudioTooltip")),
+            None,
             view.config.require_audio.unwrap_or(false),
             t,
             cx.listener(|this, checked, _, cx| {
@@ -258,6 +266,7 @@ pub fn render_session_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppV
         "always-on-top",
         view.tr("sessionBehavior.alwaysOnTop"),
         Some(view.tr("sessionBehavior.alwaysOnTopTooltip")),
+        None,
         view.config.always_on_top.unwrap_or(false),
         t,
         cx.listener(|this, checked, _, cx| {
@@ -269,6 +278,7 @@ pub fn render_session_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppV
         "fullscreen-mode",
         view.tr("sessionBehavior.fullScreen"),
         Some(view.tr("sessionBehavior.fullScreenTooltip")),
+        None,
         view.config.fullscreen.unwrap_or(false),
         t,
         cx.listener(|this, checked, _, cx| {
@@ -280,6 +290,7 @@ pub fn render_session_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppV
         "borderless-mode",
         view.tr("sessionBehavior.borderless"),
         Some(view.tr("sessionBehavior.borderlessTooltip")),
+        None,
         view.config.borderless.unwrap_or(false),
         t,
         cx.listener(|this, checked, _, cx| {
@@ -292,6 +303,7 @@ pub fn render_session_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppV
             "remember-window-position",
             view.tr("sessionBehavior.rememberWindowPosition"),
             Some(view.tr("sessionBehavior.rememberWindowPositionTooltip")),
+            None,
             view.config.remember_window_position.unwrap_or(true),
             t,
             cx.listener(|this, checked, _, cx| {
@@ -304,6 +316,7 @@ pub fn render_session_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppV
         "record-feed",
         view.tr("sessionBehavior.recordFeed"),
         Some(view.tr("sessionBehavior.recordFeedTooltip")),
+        None,
         view.config.record.unwrap_or(false),
         t,
         cx.listener(|this, checked, _, cx| {
