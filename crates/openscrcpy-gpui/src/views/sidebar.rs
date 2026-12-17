@@ -111,89 +111,84 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 .as_ref()
                 .is_some_and(|switching| ids.contains(switching));
 
-            let mut row = panel(t).p_2().gap_1();
+            let mut row = panel(t).p_2().gap_2().flex_row().items_start();
             if is_selected {
                 row = row.border_color(t.primary);
             }
-            let mut name_area = div()
+            let primary_for_click = primary.clone();
+            let mut row = row
                 .id(("device-select", index))
                 .test_support()
                 .role(Role::Button)
                 .aria_label(name.clone())
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_active_device(primary_for_click.clone(), cx);
+                }));
+
+            let icon_box = inset(t)
+                .p(px(6.))
+                .flex_none()
                 .flex()
                 .items_center()
-                .gap_2()
-                .flex_1()
-                .min_w_0()
-                .cursor_pointer()
+                .justify_center()
                 .child(
-                    inset(t)
-                        .p(px(6.))
-                        .flex_none()
-                        .text_size(px(12.))
-                        .text_color(if is_selected { t.primary } else { t.text_muted })
-                        .child("▣"),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .min_w_0()
-                        .flex_1()
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(t.text_base)
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .child(name.clone()),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(div().size(px(8.)).rounded(px(9999.)).bg(if is_running {
-                                    t.status_ok
-                                } else {
-                                    t.border_strong
-                                }))
-                                .child(caption_text(
-                                    if is_running {
-                                        view.tr("sidebar.live")
-                                    } else {
-                                        view.tr("sidebar.ready")
-                                    },
-                                    t,
-                                )),
-                        ),
+                    Icon::new(IconName::Smartphone)
+                        .size(px(14.))
+                        .text_color(if is_selected { t.primary } else { t.text_muted }),
                 );
-            let primary_for_click = primary.clone();
-            name_area = name_area.on_click(cx.listener(move |this, _, _, cx| {
-                this.set_active_device(primary_for_click.clone(), cx);
-            }));
-            row = row.child(name_area);
 
-            // Transport selection row.
-            let mut transports = div().flex().items_center().gap_1();
+            let mut meta = div().flex().items_center().flex_wrap().gap_2().child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(div().size(px(8.)).rounded(px(9999.)).bg(if is_running {
+                        t.status_ok
+                    } else {
+                        t.border_strong
+                    }))
+                    .child(
+                        div()
+                            .px_2()
+                            .py(px(2.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(if is_running { t.primary } else { t.border_base })
+                            .text_size(px(10.))
+                            .line_height(px(13.))
+                            .text_color(if is_running {
+                                t.primary
+                            } else {
+                                t.text_secondary
+                            })
+                            .child(if is_running {
+                                view.tr("sidebar.live")
+                            } else {
+                                view.tr("sidebar.ready")
+                            }),
+                    ),
+            );
             for id in &ids {
                 let selected_transport = view.active_device == *id;
-                let label = if is_wireless_serial(id) {
+                let wireless = is_wireless_serial(id);
+                let label = if wireless {
                     view.tr("sidebar.wifi")
                 } else {
                     view.tr("sidebar.usb")
                 };
                 let aria = format!("{label}: {id}");
                 let id_owned = id.clone();
-                transports = transports.child(
+                meta = meta.child(
                     div()
                         .id(ElementId::Name(format!("transport-{}", id).into()))
                         .test_support()
                         .role(Role::Button)
                         .aria_label(aria)
                         .aria_selected(selected_transport)
+                        .flex()
+                        .items_center()
+                        .gap_1()
                         .px_2()
                         .py(px(2.))
                         .rounded(px(4.))
@@ -204,31 +199,61 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                             t.border_base
                         })
                         .text_size(px(10.))
+                        .line_height(px(13.))
                         .text_color(if selected_transport {
                             t.primary
                         } else {
                             t.text_secondary
                         })
                         .cursor_pointer()
-                        .child(if is_wireless_serial(&id_owned) {
-                            format!("◈ {label}")
-                        } else {
-                            format!("▸ {label}")
-                        })
+                        .child(
+                            Icon::new(if wireless {
+                                IconName::Wifi
+                            } else {
+                                IconName::Usb
+                            })
+                            .size(px(10.))
+                            .text_color(if selected_transport {
+                                t.primary
+                            } else {
+                                t.text_muted
+                            }),
+                        )
+                        .child(label)
                         .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
                             this.set_active_device(id_owned.clone(), cx);
                         })),
                 );
             }
-            row = row.child(transports);
+
+            let mut right = div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .line_height(px(16.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(t.text_base)
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .child(name.clone()),
+                )
+                .child(meta);
 
             if let Some(usb) = usb_id
                 && !has_wireless
             {
                 let device_for_switch = usb.clone();
-                row = row.child(
+                right = right.child(
                     Button::new(ElementId::Name(format!("goto-wireless-{}", usb).into()))
                         .secondary()
+                        .compact()
+                        .icon(Icon::new(IconName::Wifi))
                         .label(if switching {
                             view.tr("sidebar.switching")
                         } else {
@@ -236,10 +261,13 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                         })
                         .disabled(view.wireless_switching.is_some())
                         .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
                             this.goto_wireless(device_for_switch.clone(), cx);
                         })),
                 );
             }
+
+            row = row.child(icon_box).child(right);
             list = list.child(row);
         }
         hub = hub.child(list);
