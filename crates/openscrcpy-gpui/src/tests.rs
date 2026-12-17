@@ -15,8 +15,8 @@ use openscrcpy_platform::{HostPaths, ScrcpyState};
 use tokio::sync::mpsc::unbounded_channel;
 
 use crate::app::{
-    AlertAction, AppView, device_groups, format_device_label, parse_cameras,
-    unique_unconnected_mdns,
+    AlertAction, AlertState, AppView, device_groups, format_device_label, parse_cameras,
+    unique_unconnected_mdns, upgrade_pairing_target,
 };
 
 fn test_view(cx: &mut TestAppContext) -> (gpui_kit::AnyWindowHandle, Entity<AppView>) {
@@ -120,6 +120,7 @@ fn alert_overlay_renders_and_closes(cx: &mut TestAppContext) {
             window.find("alert-panel").role(),
             Some(gpui_kit::Role::Dialog)
         );
+        assert!(window.try_find("alert-close").is_some());
     })
     .unwrap();
     cx.update(|cx| view.update(cx, |view, _| view.close_alert()));
@@ -469,6 +470,137 @@ fn installable_update_modal_offers_signed_install_action(cx: &mut TestAppContext
         window.render_frame(cx);
         assert!(window.try_find("alert-action").is_some());
         assert!(window.try_find("alert-secondary").is_some());
+    })
+    .unwrap();
+}
+
+#[test]
+fn pairing_target_upgrades_when_pairing_service_appears() {
+    let connect = MdnsDevice {
+        name: "adb-phone-1".into(),
+        service: "_adb-tls-connect._tcp".into(),
+        address: "192.168.0.10:37000".into(),
+    };
+    let pairing = MdnsDevice {
+        name: "adb-phone-2".into(),
+        service: "_adb-tls-pairing._tcp".into(),
+        address: "192.168.0.10:37123".into(),
+    };
+    let other = MdnsDevice {
+        name: "adb-other".into(),
+        service: "_adb-tls-pairing._tcp".into(),
+        address: "192.168.0.20:37200".into(),
+    };
+    assert_eq!(
+        upgrade_pairing_target(Some(connect.clone()), &[other.clone(), pairing.clone()]),
+        Some(pairing.clone())
+    );
+    assert_eq!(
+        upgrade_pairing_target(Some(connect.clone()), std::slice::from_ref(&other)),
+        Some(connect)
+    );
+    assert_eq!(upgrade_pairing_target(None, &[pairing]), None);
+}
+
+#[gpui_kit::test]
+fn progress_alert_blocks_escape_until_install_finishes(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.alert = AlertState {
+                open: true,
+                title: "Updating".into(),
+                message: "Downloading".into(),
+                progress: Some(0.5),
+                ..AlertState::default()
+            };
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        let handled = view.update(cx, |view, cx| view.handle_overlay_key("escape", window, cx));
+        assert!(handled);
+        assert!(view.read(cx).alert.open);
+        view.update(cx, |view, cx| {
+            view.alert.progress = None;
+            cx.notify();
+        });
+        let handled = view.update(cx, |view, cx| view.handle_overlay_key("escape", window, cx));
+        assert!(handled);
+        assert!(!view.read(cx).alert.open);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn escape_closes_onboarding(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.onboarding_open = true;
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        let handled = view.update(cx, |view, cx| view.handle_overlay_key("escape", window, cx));
+        assert!(handled);
+        assert!(!view.read(cx).onboarding_open);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn stale_device_responses_are_ignored_and_models_replaced(cx: &mut TestAppContext) {
+    use openscrcpy_core::models::DeviceListResult;
+
+    let (_handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.device_request_generation = 2;
+            let stale = DeviceListResult {
+                devices: vec!["stale-device".into()],
+                ..Default::default()
+            };
+            view.handle_devices(stale, None, false, true, 1, cx);
+            assert!(view.devices.is_empty());
+
+            let mut fresh = DeviceListResult {
+                devices: vec!["fresh-device".into()],
+                ..Default::default()
+            };
+            fresh
+                .device_models
+                .insert("fresh-device".into(), "Pixel 8".into());
+            view.handle_devices(fresh, None, false, true, 2, cx);
+            assert_eq!(view.devices, vec!["fresh-device".to_string()]);
+            assert_eq!(
+                view.device_models.get("fresh-device").map(String::as_str),
+                Some("Pixel 8")
+            );
+
+            let next = DeviceListResult {
+                devices: vec!["fresh-device".into()],
+                ..Default::default()
+            };
+            view.handle_devices(next, None, false, true, 2, cx);
+            assert!(
+                view.device_models.is_empty(),
+                "unplugged models must be pruned on the next fetch"
+            );
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn log_console_and_select_triggers_expose_semantic_roles(cx: &mut TestAppContext) {
+    let (handle, _view) = test_view(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("log-scroll").role(), Some(gpui_kit::Role::Log));
+        assert_eq!(
+            window.find("res-select").role(),
+            Some(gpui_kit::Role::ComboBox)
+        );
     })
     .unwrap();
 }

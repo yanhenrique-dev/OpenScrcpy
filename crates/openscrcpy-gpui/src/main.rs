@@ -220,9 +220,12 @@ fn main() {
                     view.window_handle = Some(handle);
                     view.initialize(cx);
                 });
+                if saved_window.as_ref().is_some_and(|state| state.maximized) {
+                    let _ = handle.update(cx, |_, window, _| window.zoom_window());
+                }
 
                 // Background mode: closing the window minimizes it instead of exiting;
-                // otherwise closing saves the geometry and runs the quit teardown
+                // otherwise closing saves the geometry/config and runs the quit teardown
                 // (`on_app_quit`).
                 let view_for_close = view.clone();
                 let _ = handle.update(cx, |_, window, cx| {
@@ -234,6 +237,7 @@ fn main() {
                         }
                         let store = view_for_close.read(cx).store.clone();
                         save_main_window_geometry(store.as_ref(), window);
+                        view_for_close.update(cx, |view, _| view.persist_config());
                         true
                     });
                 });

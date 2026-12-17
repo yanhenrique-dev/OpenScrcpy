@@ -99,7 +99,14 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             &view.device_friendly_names,
             &view.device_models,
         );
-        let mut list = div().flex().flex_col().gap_2();
+        let mut list = div()
+            .id("device-list")
+            .max_h(px(220.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .pr_1();
         for (index, (name, ids)) in groups.into_iter().enumerate() {
             let primary = ids[0].clone();
             let is_running = ids.iter().any(|id| view.running_devices.contains(id));
@@ -119,7 +126,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             let mut row = row
                 .id(("device-select", index))
                 .test_support()
-                .role(Role::Button)
+                .role(Role::Group)
                 .aria_label(name.clone())
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -169,6 +176,11 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                             }),
                     ),
             );
+            let mut chips = div()
+                .id(ElementId::Name(format!("transports-{index}").into()))
+                .flex()
+                .items_center()
+                .gap_2();
             for id in &ids {
                 let selected_transport = view.active_device == *id;
                 let wireless = is_wireless_serial(id);
@@ -179,16 +191,25 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 };
                 let aria = format!("{label}: {id}");
                 let id_owned = id.clone();
-                meta = meta.child(
-                    div()
-                        .id(ElementId::Name(format!("transport-{}", id).into()))
-                        .test_support()
-                        .role(Role::Button)
-                        .aria_label(aria)
-                        .aria_selected(selected_transport)
-                        .flex()
-                        .items_center()
-                        .gap_1()
+                chips = chips.child(
+                    Button::new(ElementId::Name(format!("transport-{}", id).into()))
+                        .ghost()
+                        .compact()
+                        .label(label)
+                        .accessibility_label(aria)
+                        .icon(
+                            Icon::new(if wireless {
+                                IconName::Wifi
+                            } else {
+                                IconName::Usb
+                            })
+                            .size(px(10.))
+                            .text_color(if selected_transport {
+                                t.primary
+                            } else {
+                                t.text_muted
+                            }),
+                        )
                         .px_2()
                         .py(px(2.))
                         .rounded(px(4.))
@@ -205,27 +226,18 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                         } else {
                             t.text_secondary
                         })
-                        .cursor_pointer()
-                        .child(
-                            Icon::new(if wireless {
-                                IconName::Wifi
-                            } else {
-                                IconName::Usb
-                            })
-                            .size(px(10.))
-                            .text_color(if selected_transport {
-                                t.primary
-                            } else {
-                                t.text_muted
-                            }),
-                        )
-                        .child(label)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.set_active_device(id_owned.clone(), cx);
                         })),
                 );
             }
+            if ids.len() > 1 {
+                chips = chips
+                    .role(Role::Group)
+                    .aria_label(view.tr("sidebar.transport"));
+            }
+            meta = meta.child(chips);
 
             let mut right = div()
                 .flex()
@@ -325,6 +337,10 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                             .child(state_label),
                     ),
             );
+            if device.state == "no permissions" {
+                unavailable =
+                    unavailable.child(caption_text(view.tr("sidebar.deviceNoPermissionsHint"), t));
+            }
         }
         hub = hub.child(unavailable);
     }
@@ -387,6 +403,8 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     column = column.child(hub);
 
     // ── File drop card ──────────────────────────────────────────────────
+    // Drops are accepted on the whole window (root.rs); the card opens the
+    // file picker via the keyboard-reachable button.
     let drop_card = panel(t)
         .p_3()
         .gap_2()
@@ -394,12 +412,6 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         .test_support()
         .role(Role::Group)
         .aria_label(view.tr("sidebar.flashPushFiles"))
-        .can_drop(|_, _, _| true)
-        .on_drop(cx.listener(|this, paths: &ExternalPaths, _window, cx| {
-            for path in paths.paths() {
-                this.handle_file_operation(path.to_string_lossy().to_string(), cx);
-            }
-        }))
         .child(label_text(view.tr("sidebar.flashPushFiles"), t))
         .child(caption_text(view.tr("sidebar.flashPushSubtitle"), t))
         .child(
@@ -464,7 +476,7 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
                     } else {
                         view.tr("sidebar.connect")
                     })
-                    .disabled(view.connecting)
+                    .disabled(view.connecting || view.is_refreshing)
                     .on_click(cx.listener(|this, _, _, cx| {
                         let ip = this.connect_ip_input.read(cx).value().trim().to_string();
                         this.connect_device(ip, cx);
@@ -592,13 +604,18 @@ pub fn render_pairing_modal(view: &AppView, t: &Tokens, cx: &mut Context<AppView
         view.tr("sidebar.pairModalNotReadyTitle")
     };
     let mut body = div().flex().flex_col().gap_2();
+    body = body.child(label_text(title, t));
     body = body.child(caption_text(
         format!("{} ({})", target.address, format_mdns_name(&target.name)),
         t,
     ));
     if is_pairing_modal {
         body = body.child(label_text(view.tr("sidebar.pairingCodePlaceholder"), t));
-        body = body.child(Input::new(&view.modal_code_input).id("sidebar-modal-code"));
+        body = body.child(
+            Input::new(&view.modal_code_input)
+                .id("sidebar-modal-code")
+                .aria_label(view.tr("sidebar.pairingCodePlaceholder")),
+        );
         if view.modal_code_error {
             body = body.child(
                 div()
@@ -655,5 +672,5 @@ pub fn render_pairing_modal(view: &AppView, t: &Tokens, cx: &mut Context<AppView
                 })),
         );
     }
-    body.child(caption_text(title, t))
+    body
 }

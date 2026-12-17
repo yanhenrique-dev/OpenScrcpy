@@ -1,7 +1,9 @@
 //! Overlays: alert host, onboarding, pairing, select picker, language/engine
 //! popups, help and about modals.
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
+use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::*;
@@ -59,10 +61,6 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
         .items_center()
         .justify_center();
 
-    if !view.devices.is_empty() && false {
-        let _ = &mut layer;
-    }
-
     // ── Language menu (anchored under the header) ───────────────────────
     if view.show_lang_menu {
         let mut menu = div()
@@ -114,7 +112,18 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
             };
             menu = menu.child(item);
         }
-        layer = layer.child(menu);
+        let outside = div()
+            .id("language-menu-outside")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .occlude()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.show_lang_menu = false;
+                cx.notify();
+            }));
+        layer = layer.child(outside).child(menu);
     }
 
     // ── Engine popup ─────────────────────────────────────────────────────
@@ -214,7 +223,18 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
                         })),
                 ),
         );
-        layer = layer.child(menu);
+        let outside = div()
+            .id("engine-menu-outside")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .occlude()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.show_engine_menu = false;
+                cx.notify();
+            }));
+        layer = layer.child(outside).child(menu);
     }
 
     // ── Select menu picker ───────────────────────────────────────────────
@@ -294,9 +314,34 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
             _ => t.status_info,
         };
         let mut panel = modal_panel("alert-panel", t, 460.).aria_label(alert.title.clone());
+        let kind_key = match alert.kind.as_str() {
+            "error" => "common.kindError",
+            "warning" => "common.kindWarning",
+            "success" => "common.kindSuccess",
+            _ => "common.kindInfo",
+        };
+        let mut header = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .w_full();
         if let Some(eyebrow) = &alert.eyebrow {
-            panel = panel.child(caption_text(eyebrow.clone(), t).text_color(t.primary));
+            header = header.child(caption_text(eyebrow.clone(), t).text_color(t.primary));
+        } else {
+            header = header.child(caption_text(view.tr(kind_key), t).text_color(color));
         }
+        if alert.progress.is_none() {
+            header = header.child(
+                Button::new("alert-close")
+                    .ghost()
+                    .compact()
+                    .icon(Icon::new(IconName::Close))
+                    .accessibility_label(view.tr("common.close"))
+                    .on_click(cx.listener(|this, _, _, _cx| this.close_alert())),
+            );
+        }
+        panel = panel.child(header);
         panel = panel
             .child(
                 div()
@@ -362,7 +407,19 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
             );
         }
         panel = panel.child(buttons);
-        layer = layer.child(backdrop().child(panel));
+        let overlay = if alert.progress.is_none() {
+            backdrop()
+                .id("alert-backdrop")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.close_alert();
+                    cx.notify();
+                }))
+                .child(panel)
+                .into_any_element()
+        } else {
+            backdrop().child(panel).into_any_element()
+        };
+        layer = layer.child(overlay);
     }
 
     // ── Onboarding ───────────────────────────────────────────────────────
@@ -383,7 +440,9 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
         if let Some(error) = &view.download_error {
             panel = panel.child(
                 panel_custom(t)
+                    .id("onboarding-error")
                     .p_3()
+                    .role(Role::Alert)
                     .child(caption_text(error.clone(), t).text_color(t.text_base)),
             );
         }
@@ -468,9 +527,26 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
     }
 
     // ── Pairing modal ────────────────────────────────────────────────────
-    if view.pairing_target.is_some() {
+    if let Some(target) = &view.pairing_target {
+        let label = if target.service.contains("_adb-tls-pairing") {
+            view.tr("sidebar.pairModalTitle")
+        } else {
+            view.tr("sidebar.pairModalNotReadyTitle")
+        };
         let body = render_pairing_modal(view, t, cx);
-        layer = layer.child(backdrop().child(modal_panel("pairing-panel", t, 380.).child(body)));
+        layer = layer.child(
+            backdrop()
+                .id("pairing-backdrop")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.pairing_target = None;
+                    cx.notify();
+                }))
+                .child(
+                    modal_panel("pairing-panel", t, 380.)
+                        .aria_label(label)
+                        .child(body),
+                ),
+        );
     }
 
     // ── Help modal ───────────────────────────────────────────────────────
@@ -614,7 +690,6 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
         layer = layer.child(backdrop().child(panel));
     }
 
-    let _ = render_pairing_modal;
     layer
 }
 

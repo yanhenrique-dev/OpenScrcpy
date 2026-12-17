@@ -3,6 +3,7 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Icon;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -256,7 +257,9 @@ pub fn select_trigger_with_aria(
     ))
 }
 
-/// Bare select trigger without a label.
+/// Bare select trigger without a label. Built on the GPUI Kit `Button` so it
+/// is a tab stop with visible focus and Enter/Space activation for keyboard
+/// and assistive-technology users.
 fn select_box(
     id: &'static str,
     aria_label: SharedString,
@@ -266,29 +269,25 @@ fn select_box(
     on_open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let value_text: SharedString = value_text.into();
-    let trigger = div()
-        .id(id)
-        .test_support()
+    let label_for_aria = aria_label.to_string();
+    Button::new(id)
         .role(Role::ComboBox)
-        .aria_label(aria_label)
-        .aria_expanded(false)
-        .flex()
-        .items_center()
+        .accessibility_label(label_for_aria)
+        .ghost()
+        .w_full()
         .justify_between()
-        .gap_2()
+        .dropdown_caret(true)
         .px_2()
         .py(px(6.))
         .rounded(px(4.))
         .bg(t.bg_input)
         .border_1()
-        .border_color(t.border_base)
+        .border_color(t.border_strong)
         .text_size(px(13.))
         .line_height(px(18.))
         .text_color(t.text_base)
-        .when(!disabled, |this| {
-            this.hover(|s| s.border_color(t.primary)).cursor_pointer()
-        })
-        .when(disabled, |this| this.opacity(0.5))
+        .disabled(disabled)
+        .when(!disabled, |button| button.on_click(on_open))
         .child(
             div()
                 .min_w_0()
@@ -296,16 +295,6 @@ fn select_box(
                 .whitespace_nowrap()
                 .child(value_text),
         )
-        .child(
-            Icon::new(IconName::ChevronDown)
-                .size(px(12.))
-                .text_color(t.text_muted),
-        );
-    if disabled {
-        trigger
-    } else {
-        trigger.on_click(on_open)
-    }
 }
 
 /// Small caption-labeled select used for nested session settings (matches the

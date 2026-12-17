@@ -3,6 +3,7 @@
 //! and `WindowButtons.svelte` into a single client-side decorated bar).
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::Selectable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Icon, TitleBar};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -115,11 +116,14 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> TitleBar
         };
         color_tabs = color_tabs.child(
             Button::new(id)
+                .role(Role::Tab)
+                .selected(selected)
                 .icon(Icon::new(color_mode_icon(mode)))
                 .compact()
                 .accessibility_label(label)
                 .when(selected, |b| b.primary())
                 .when(!selected, |b| b.ghost())
+                .tooltip(view.tr(color_mode_key(mode)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.set_color_mode(mode, cx);
                 })),
@@ -136,6 +140,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> TitleBar
             .compact()
             .icon(Icon::new(IconName::Globe))
             .label(locale_code.clone())
+            .dropdown_caret(true)
             .accessibility_label(format!("{lang_label}: {locale_code}"))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_lang_menu(cx))),
     );
@@ -158,6 +163,16 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> TitleBar
             .compact()
             .icon(Icon::new(IconName::Cpu))
             .label(view.tr("header.scrcpyEngine"))
+            .child(
+                div()
+                    .size(px(6.))
+                    .rounded(px(9999.))
+                    .bg(if view.scrcpy_status.found {
+                        t.status_ok
+                    } else {
+                        t.border_strong
+                    }),
+            )
             .accessibility_label(engine_aria)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.show_engine_menu = !this.show_engine_menu;

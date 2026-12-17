@@ -134,7 +134,7 @@ pub fn render_session_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppV
             .iter()
             .find(|(v, _)| *v == codec_value)
             .map(|(_, l)| l.clone())
-            .unwrap_or_else(|| "Automatic".into());
+            .unwrap_or_else(|| view.tr("sessionBehavior.audioCodecAuto"));
         card = card.child(div().pl_4().child(select_caption_row(
             "audio-codec-select",
             view.tr("sessionBehavior.audioCodec"),
@@ -202,7 +202,7 @@ pub fn render_session_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppV
                 .iter()
                 .find(|(v, _)| *v == source_value)
                 .map(|(_, l)| l.clone())
-                .unwrap_or_else(|| "Device output (default)".into());
+                .unwrap_or_else(|| view.tr("sessionBehavior.audioSourceOutput"));
             card = card.child(div().pl_4().child(select_caption_row(
                 "audio-source-select",
                 view.tr("sessionBehavior.audioSource"),

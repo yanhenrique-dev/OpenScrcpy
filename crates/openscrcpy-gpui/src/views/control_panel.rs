@@ -18,14 +18,6 @@ use crate::widgets::{
     select_trigger_with_aria, switch_row, switch_row_state,
 };
 
-fn render_options(view: &AppView) -> Vec<(String, String)> {
-    let mut options = vec![("auto".to_string(), view.tr("controlPanel.rendererAuto"))];
-    for driver in &view.render_driver_support.supported_drivers {
-        options.push((driver.id.clone(), driver.label.clone()));
-    }
-    options
-}
-
 fn resolution_options(view: &AppView) -> Vec<(String, String)> {
     vec![
         ("0".into(), view.tr("controlPanel.resolutionOriginal")),
@@ -198,6 +190,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             Button::new("start-session-btn")
                 .primary()
                 .label(start_label)
+                .loading(view.is_starting)
                 .disabled(view.is_starting)
                 .on_click(cx.listener(|this, _, _, cx| this.start_session(cx))),
         );
@@ -426,7 +419,7 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     );
 
     // Codec + aspect.
-    let codec_options = codec_options();
+    let codec_choices = codec_options();
     let aspect_options = vec![
         ("0".to_string(), view.tr("controlPanel.aspectDefault")),
         ("16:9".to_string(), "16:9".to_string()),
@@ -441,14 +434,14 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             .child(div().flex_1().min_w_0().child(select_row(
                 "camera-codec-select",
                 view.tr("controlPanel.codec"),
-                option_label(&codec_options, &codec_value),
+                option_label(&codec_choices, &codec_value),
                 t,
                 false,
                 cx.listener(|this, _, _, cx| {
                     this.open_config_select(
                         "codec",
                         this.tr("controlPanel.codec"),
-                        codec_options_list(),
+                        codec_options(),
                         this.config.codec.clone().unwrap_or_else(|| "h264".into()),
                     );
                     cx.notify();
@@ -515,7 +508,10 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                             .text_color(t.primary),
                     ),
             )
-            .child(Slider::new(&view.zoom_slider)),
+            .child(
+                Slider::new(&view.zoom_slider)
+                    .accessibility_label(view.tr("controlPanel.cameraZoom")),
+            ),
     );
     section = section.child(controls);
 
@@ -540,10 +536,6 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     section
 }
 
-fn codec_options_list() -> Vec<(String, String)> {
-    codec_options()
-}
-
 fn vd_preset(view: &AppView) -> &'static str {
     match (view.config.vd_width, view.config.vd_height) {
         (Some(1920), Some(1080)) => "1080p",
@@ -555,6 +547,7 @@ fn vd_preset(view: &AppView) -> &'static str {
 }
 
 fn vd_slider_row(label: String, value: String, slider: &Entity<SliderState>, t: &Tokens) -> Div {
+    let accessible_label = label.clone();
     div()
         .flex()
         .flex_col()
@@ -567,7 +560,7 @@ fn vd_slider_row(label: String, value: String, slider: &Entity<SliderState>, t: 
                 .child(label_text(label, t))
                 .child(caption_text(value, t).text_color(t.primary)),
         )
-        .child(Slider::new(slider))
+        .child(Slider::new(slider).accessibility_label(accessible_label))
 }
 
 fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
@@ -576,29 +569,13 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
 
     let flex_on = view.config.flex_display.unwrap_or(false);
     let lock_on = view.config.aspect_ratio_lock.unwrap_or(true);
-    let flex_toggle = div()
-        .id("flex-display-btn")
-        .test_support()
-        .role(Role::Button)
-        .aria_label(view.tr("controlPanel.flexDisplay"))
-        .aria_toggled(if flex_on {
-            Toggled::True
-        } else {
-            Toggled::False
-        })
-        .cursor_pointer()
-        .px_2()
-        .py(px(3.))
-        .rounded(px(9999.))
-        .border_1()
-        .border_color(if flex_on { t.primary } else { t.border_base })
-        .bg(t.bg_input)
-        .text_size(px(11.))
-        .line_height(px(13.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(if flex_on { t.primary } else { t.text_secondary })
-        .hover(|s| s.border_color(t.primary))
-        .child(view.tr("controlPanel.flexDisplay"))
+    let flex_toggle = Button::new("flex-display-btn")
+        .ghost()
+        .compact()
+        .label(view.tr("controlPanel.flexDisplay"))
+        .accessibility_label(view.tr("controlPanel.flexDisplay"))
+        .toggled(flex_on)
+        .when(flex_on, |button| button.primary())
         .on_click(cx.listener(|this, _, _, cx| {
             let next = !this.config.flex_display.unwrap_or(false);
             this.update_config(|c| c.flex_display = Some(next));
@@ -680,10 +657,15 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
         ),
     ];
     let current_preset = vd_preset(view);
+    let current_preset_label = if current_preset == "custom" {
+        view.tr("controlPanel.custom")
+    } else {
+        option_label(&preset_options, current_preset)
+    };
     let preset_select = select_row(
         "vd-preset-select",
         view.tr("controlPanel.quickPresets"),
-        option_label(&preset_options, current_preset),
+        current_preset_label,
         t,
         false,
         cx.listener(|this, _, _, cx| {
@@ -749,6 +731,7 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
     let color = view.config.background_color.clone().unwrap_or_default();
     let valid_color = color.trim().is_empty()
         || openscrcpy_core::validate::is_valid_background_color(color.trim());
+    let invalid_color = !color.trim().is_empty() && !valid_color;
     let swatch = if valid_color && !color.trim().is_empty() {
         parse_hex_color(color.trim()).unwrap_or(t.text_base)
     } else {
@@ -770,7 +753,11 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
                             .size(px(20.))
                             .rounded(px(2.))
                             .border_1()
-                            .border_color(t.border_base)
+                            .border_color(if invalid_color {
+                                t.status_err
+                            } else {
+                                t.border_base
+                            })
                             .bg(swatch),
                     )
                     .child(
@@ -793,7 +780,11 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
                                 cx.notify();
                             })),
                     ),
-            ),
+            )
+            .child(caption_text(
+                view.tr("controlPanel.backgroundColorTooltip"),
+                t,
+            )),
     );
     section
 }
@@ -929,83 +920,95 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     bridge = bridge.child(
         div()
             .flex()
+            .flex_col()
             .gap_3()
-            .child(div().flex_1().min_w_0().child(select_row(
-                "mic-source-select",
-                view.tr("controlPanel.micSourceLabel"),
-                option_label(&mic_source_options, &source_value),
-                t,
-                false,
-                cx.listener(|this, _, _, cx| {
-                    let options = vec![
-                        ("mic".to_string(), this.tr("controlPanel.micSourceMic")),
-                        (
-                            "mic-voice-communication".to_string(),
-                            this.tr("controlPanel.micSourceVoiceComm"),
-                        ),
-                    ];
-                    let selected = this
-                        .config
-                        .mic_source
-                        .clone()
-                        .unwrap_or_else(|| "mic".into());
-                    this.open_config_select(
-                        "micSource",
-                        this.tr("controlPanel.micSourceLabel"),
-                        options,
-                        selected,
-                    );
-                    cx.notify();
-                }),
-            )))
-            .child(div().flex_1().min_w_0().child(select_row(
-                "mic-bitrate-select",
-                view.tr("controlPanel.micQualityLabel"),
-                option_label(&mic_bitrate_options, &bitrate_value),
-                t,
-                false,
-                cx.listener(|this, _, _, cx| {
-                    let options = vec![
-                        ("64".to_string(), "64 kbps".to_string()),
-                        ("128".to_string(), "128 kbps".to_string()),
-                        ("192".to_string(), "192 kbps".to_string()),
-                        ("256".to_string(), "256 kbps".to_string()),
-                    ];
-                    let selected = this.config.mic_bitrate.unwrap_or(128).to_string();
-                    this.open_config_select(
-                        "micBitrate",
-                        this.tr("controlPanel.micQualityLabel"),
-                        options,
-                        selected,
-                    );
-                    cx.notify();
-                }),
-            )))
-            .child(div().flex_1().min_w_0().child(select_row(
-                "mic-codec-select",
-                view.tr("controlPanel.micCodecLabel"),
-                option_label(&mic_codec_options, &codec_value),
-                t,
-                false,
-                cx.listener(|this, _, _, cx| {
-                    let options = vec![
-                        ("opus".to_string(), "Opus".to_string()),
-                        ("aac".to_string(), "AAC".to_string()),
-                    ];
-                    let selected = this
-                        .config
-                        .mic_codec
-                        .clone()
-                        .unwrap_or_else(|| "opus".into());
-                    this.open_config_select(
-                        "micCodec",
-                        this.tr("controlPanel.micCodecLabel"),
-                        options,
-                        selected,
-                    );
-                    cx.notify();
-                }),
-            ))),
+            .child(
+                div()
+                    .flex()
+                    .gap_3()
+                    .child(div().flex_1().min_w_0().child(select_row(
+                        "mic-source-select",
+                        view.tr("controlPanel.micSourceLabel"),
+                        option_label(&mic_source_options, &source_value),
+                        t,
+                        false,
+                        cx.listener(|this, _, _, cx| {
+                            let options = vec![
+                                ("mic".to_string(), this.tr("controlPanel.micSourceMic")),
+                                (
+                                    "mic-voice-communication".to_string(),
+                                    this.tr("controlPanel.micSourceVoiceComm"),
+                                ),
+                            ];
+                            let selected = this
+                                .config
+                                .mic_source
+                                .clone()
+                                .unwrap_or_else(|| "mic".into());
+                            this.open_config_select(
+                                "micSource",
+                                this.tr("controlPanel.micSourceLabel"),
+                                options,
+                                selected,
+                            );
+                            cx.notify();
+                        }),
+                    )))
+                    .child(div().flex_1().min_w_0().child(select_row(
+                        "mic-bitrate-select",
+                        view.tr("controlPanel.micQualityLabel"),
+                        option_label(&mic_bitrate_options, &bitrate_value),
+                        t,
+                        false,
+                        cx.listener(|this, _, _, cx| {
+                            let options = vec![
+                                ("64".to_string(), "64 kbps".to_string()),
+                                ("128".to_string(), "128 kbps".to_string()),
+                                ("192".to_string(), "192 kbps".to_string()),
+                                ("256".to_string(), "256 kbps".to_string()),
+                            ];
+                            let selected = this.config.mic_bitrate.unwrap_or(128).to_string();
+                            this.open_config_select(
+                                "micBitrate",
+                                this.tr("controlPanel.micQualityLabel"),
+                                options,
+                                selected,
+                            );
+                            cx.notify();
+                        }),
+                    ))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_3()
+                    .child(div().flex_1().min_w_0().child(select_row(
+                        "mic-codec-select",
+                        view.tr("controlPanel.micCodecLabel"),
+                        option_label(&mic_codec_options, &codec_value),
+                        t,
+                        false,
+                        cx.listener(|this, _, _, cx| {
+                            let options = vec![
+                                ("opus".to_string(), "Opus".to_string()),
+                                ("aac".to_string(), "AAC".to_string()),
+                            ];
+                            let selected = this
+                                .config
+                                .mic_codec
+                                .clone()
+                                .unwrap_or_else(|| "opus".into());
+                            this.open_config_select(
+                                "micCodec",
+                                this.tr("controlPanel.micCodecLabel"),
+                                options,
+                                selected,
+                            );
+                            cx.notify();
+                        }),
+                    )))
+                    .child(div().flex_1()),
+            ),
     );
 
     bridge = bridge.child(switch_row(
@@ -1107,7 +1110,7 @@ fn performance_grid(
                 this.open_config_select(
                     "codec",
                     this.tr("controlPanel.codec"),
-                    codec_options_list(),
+                    codec_options(),
                     this.config.codec.clone().unwrap_or_else(|| "h264".into()),
                 );
                 cx.notify();
@@ -1160,7 +1163,7 @@ fn performance_grid(
             cx.notify();
         }),
     )));
-    let drivers = render_options(view);
+    let drivers = renderer_options_for(view);
     let driver_value = view
         .config
         .render_driver
@@ -1263,5 +1266,9 @@ fn bitrate_slider(view: &AppView, t: &Tokens, _cx: &mut Context<AppView>, disabl
                 .child(label_text(view.tr("controlPanel.bitrate"), t))
                 .child(caption_text(format!("{value}M"), t).text_color(t.primary)),
         )
-        .child(Slider::new(&view.bitrate_slider).disabled(disabled))
+        .child(
+            Slider::new(&view.bitrate_slider)
+                .disabled(disabled)
+                .accessibility_label(view.tr("controlPanel.bitrate")),
+        )
 }

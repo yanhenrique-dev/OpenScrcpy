@@ -23,16 +23,22 @@ fn log_color(entry: &LogEntry, t: &Tokens) -> Hsla {
     let lower = text.to_lowercase();
     if text.contains("[SYSTEM]") || text.contains("[INFO]") {
         t.log_info
-    } else if text.contains("[ERROR]")
+    } else if text.contains("[ERR")
         || lower.contains("failed")
-        || lower.contains("error")
+        || lower.contains("falha")
+        || lower.contains("erro:")
         || lower.contains("erro ")
+        || lower.contains("error")
     {
         t.log_err
     } else if text.contains("[WARN") || lower.contains("aviso") {
         t.log_warn
     } else if text.contains("[OK]")
         || lower.contains("connected")
+        || lower.contains("descobert")
+        || lower.contains("estabelecid")
+        || lower.contains("concluíd")
+        || lower.contains("pronto")
         || lower.contains("ready")
         || lower.contains("success")
     {
@@ -57,7 +63,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         .bg(t.log_bg);
 
     // Header.
-    let live = !view.logs.logs().is_empty();
+    let live = view.logs_are_live();
     panel = panel.child(
         div()
             .flex()
@@ -133,6 +139,11 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                             } else {
                                 view.tr("logPanel.expand")
                             })
+                            .accessibility_label(if view.log_expanded {
+                                view.tr("logPanel.collapse")
+                            } else {
+                                view.tr("logPanel.expand")
+                            })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.log_expanded = !this.log_expanded;
                                 cx.notify();
@@ -144,12 +155,14 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     // Log entries.
     let mut scroll = div()
         .id("log-scroll")
+        .test_support()
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
+        .track_scroll(&view.log_scroll)
         .p_4()
         .pt_2()
-        .role(Role::List)
+        .role(Role::Log)
         .aria_label(view.tr("logPanel.systemConsole"));
     if view.logs.logs().is_empty() {
         scroll = scroll.child(

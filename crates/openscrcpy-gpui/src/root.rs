@@ -115,6 +115,14 @@ impl AppView {
             .bg(t.bg_base)
             .text_color(t.text_base)
             .text_size(px(15.))
+            // Accept dropped files anywhere in the window, matching the
+            // legacy webview `tauri://drag-drop` listener.
+            .can_drop(|_, _, _| true)
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _window, cx| {
+                for path in paths.paths() {
+                    this.handle_file_operation(path.to_string_lossy().to_string(), cx);
+                }
+            }))
             .track_focus(&self.focus_handle)
             .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _window, _cx| {
                 this.last_pointer_down = Some(event.position);
