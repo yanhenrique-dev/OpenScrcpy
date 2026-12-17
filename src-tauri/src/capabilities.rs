@@ -55,7 +55,7 @@ impl Capabilities {
     #[cfg(test)]
     pub(crate) fn for_test(options: &[&str], audio_sources: &[&str]) -> Self {
         Self {
-            version: Some("5.0.1".to_string()),
+            version: Some("5.1".to_string()),
             options: options.iter().map(|option| (*option).to_string()).collect(),
             audio_sources: audio_sources
                 .iter()
@@ -227,7 +227,7 @@ mod tests {
     use super::*;
 
     const HELP: &str = concat!(
-        "scrcpy 5.0.1 <https://github.com/Genymobile/scrcpy>\r\n",
+        "scrcpy 5.1 <https://github.com/Genymobile/scrcpy>\r\n",
         "\r\n",
         "    -f, --fullscreen\r\n",
         "        Make scrcpy window fullscreen.\r\n",
@@ -235,16 +235,19 @@ mod tests {
         "        Possible values: \"output\", \"mic\", \"mic-voice-communication\".\r\n",
         "    --camera-size=<width>x<height>\r\n",
         "        Select the camera size.\r\n",
+        "    --vd-name=name\r\n",
+        "        Set the name of the virtual display created by scrcpy.\r\n",
         "    -G\r\n",
     );
 
     #[test]
     fn parses_version_options_and_audio_sources() {
         let (options, version) = parse_help(HELP);
-        assert_eq!(version.as_deref(), Some("5.0.1"));
+        assert_eq!(version.as_deref(), Some("5.1"));
         assert!(options.contains("fullscreen"));
         assert!(options.contains("audio-source"));
         assert!(options.contains("camera-size"));
+        assert!(options.contains("vd-name"));
         // A short-only option and a description mention are not long options.
         assert!(!options.contains("G"));
         assert!(!options.contains("output"));
@@ -289,9 +292,10 @@ mod tests {
             "8M".to_string(),
             "--background-color=#fff".to_string(),
             "--new-display=100x200".to_string(),
+            "--vd-name=My Display".to_string(),
         ];
         let (kept, skipped) = filter_args(args, &caps);
         assert_eq!(kept, vec!["-s", "device", "--video-bit-rate", "8M"]);
-        assert_eq!(skipped, vec!["background-color", "new-display"]);
+        assert_eq!(skipped, vec!["background-color", "new-display", "vd-name"]);
     }
 }

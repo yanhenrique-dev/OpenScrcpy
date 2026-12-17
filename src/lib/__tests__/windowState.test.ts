@@ -97,4 +97,75 @@ describe('main window state', () => {
         expect(mockWindow.setSize).not.toHaveBeenCalled();
         cleanup();
     });
+
+    it('only restores the maximized state for a real boolean true', async () => {
+        localStorage.setItem(
+            'openscrcpy_window_state',
+            JSON.stringify({ width: 1300, height: 900, x: 40, y: 60, maximized: 'false' })
+        );
+
+        const cleanup = setupMainWindowState();
+        await vi.waitFor(() => expect(mockWindow.setSize).toHaveBeenCalled());
+        await new Promise(resolve => setTimeout(resolve, 0));
+
+        expect(mockWindow.maximize).not.toHaveBeenCalled();
+        cleanup();
+
+        mockWindow.setSize.mockClear();
+        localStorage.setItem(
+            'openscrcpy_window_state',
+            JSON.stringify({ width: 1300, height: 900, x: 40, y: 60, maximized: true })
+        );
+        const cleanup2 = setupMainWindowState();
+        await vi.waitFor(() => expect(mockWindow.maximize).toHaveBeenCalled());
+        cleanup2();
+    });
+
+    it('stops restoring when disposed while awaiting the monitor list', async () => {
+        let resolveMonitors!: (
+            monitors: { position: PhysicalPosition; size: PhysicalSize }[]
+        ) => void;
+        mockWindow.availableMonitors.mockImplementationOnce(
+            () =>
+                new Promise(resolve => {
+                    resolveMonitors = resolve;
+                })
+        );
+        localStorage.setItem(
+            'openscrcpy_window_state',
+            JSON.stringify({ width: 1300, height: 900, x: 40, y: 60, maximized: false })
+        );
+
+        const cleanup = setupMainWindowState();
+        await vi.waitFor(() => expect(mockWindow.setSize).toHaveBeenCalled());
+        cleanup();
+
+        resolveMonitors([
+            { position: new PhysicalPosition(0, 0), size: new PhysicalSize(1920, 1080) }
+        ]);
+        await new Promise(resolve => setTimeout(resolve, 0));
+
+        expect(mockWindow.setPosition).not.toHaveBeenCalled();
+        expect(mockWindow.onResized).not.toHaveBeenCalled();
+    });
+
+    it('drains listeners that resolve after cleanup', async () => {
+        let resolveResize!: (unlisten: () => void) => void;
+        const unlisten = vi.fn();
+        mockWindow.onResized.mockImplementationOnce(
+            () =>
+                new Promise(resolve => {
+                    resolveResize = resolve;
+                })
+        );
+
+        const cleanup = setupMainWindowState();
+        await vi.waitFor(() => expect(resolveResize).toBeDefined());
+        cleanup();
+        resolveResize(unlisten);
+        await new Promise(resolve => setTimeout(resolve, 0));
+
+        expect(unlisten).toHaveBeenCalled();
+        expect(mockWindow.onMoved).not.toHaveBeenCalled();
+    });
 });

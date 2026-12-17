@@ -2,12 +2,25 @@
     import { Smartphone, RefreshCw, Usb, Wifi, Zap } from '@lucide/svelte';
     import { t } from '../i18n';
     import { scrcpy } from '../lib/scrcpy.svelte';
+    import { handleTabListKeydown } from '../lib/tabs';
     import DeviceList from './Sidebar/DeviceList.svelte';
     import WirelessPanel from './Sidebar/WirelessPanel.svelte';
     import FileDropCard from './Sidebar/FileDropCard.svelte';
 
     let activeTab = $state<'usb' | 'wireless'>('usb');
+    let sidebarTabsRef: HTMLDivElement;
     const isRefreshing = $derived(scrcpy.isRefreshing);
+    const sidebarTabs = ['usb', 'wireless'] as const;
+
+    function selectSidebarTab(index: number) {
+        const tab = sidebarTabs[index];
+        if (tab) activeTab = tab;
+    }
+
+    function handleSidebarTabsKeydown(e: KeyboardEvent) {
+        const index = sidebarTabs.indexOf(activeTab);
+        handleTabListKeydown(e, sidebarTabsRef, index, selectSidebarTab);
+    }
 </script>
 
 <aside class="lg:col-span-3 space-y-4">
@@ -52,11 +65,21 @@
                 onGotoWireless={(device) => void scrcpy.handleGotoWireless(device)}
             />
 
-            <div class="ds-tabs" role="tablist" aria-label={t('sidebar.deviceHub')}>
+            <div
+                class="ds-tabs"
+                role="tablist"
+                tabindex="-1"
+                aria-label={t('sidebar.deviceHub')}
+                bind:this={sidebarTabsRef}
+                onkeydown={handleSidebarTabsKeydown}
+            >
                 <button
                     type="button"
                     role="tab"
+                    id="sidebar-tab-usb"
                     aria-selected={activeTab === 'usb'}
+                    aria-controls="sidebar-tabpanel"
+                    tabindex={activeTab === 'usb' ? 0 : -1}
                     data-active={activeTab === 'usb'}
                     onclick={() => (activeTab = 'usb')}
                     class="ds-tab"
@@ -66,7 +89,10 @@
                 <button
                     type="button"
                     role="tab"
+                    id="sidebar-tab-wireless"
                     aria-selected={activeTab === 'wireless'}
+                    aria-controls="sidebar-tabpanel"
+                    tabindex={activeTab === 'wireless' ? 0 : -1}
                     data-active={activeTab === 'wireless'}
                     onclick={() => (activeTab = 'wireless')}
                     class="ds-tab"
@@ -75,28 +101,34 @@
                 </button>
             </div>
 
-            {#if activeTab === 'usb'}
-                <div class="pt-1">
-                    <div class="ds-panel p-3 space-y-1.5">
-                        <div class="flex items-center gap-2">
-                            <span class="ds-dot" data-live="false"></span>
-                            <span class="ds-label">{t('sidebar.usbSetupTip')}</span>
+            <div
+                id="sidebar-tabpanel"
+                role="tabpanel"
+                aria-labelledby="sidebar-tab-{activeTab}"
+            >
+                {#if activeTab === 'usb'}
+                    <div class="pt-1">
+                        <div class="ds-panel p-3 space-y-1.5">
+                            <div class="flex items-center gap-2">
+                                <span class="ds-dot" data-live="false"></span>
+                                <span class="ds-label">{t('sidebar.usbSetupTip')}</span>
+                            </div>
+                            <p class="ds-caption" style="color: var(--text-muted)">
+                                {t('sidebar.usbSetupTipTextBefore')}
+                                <span class="ds-strong" style="color: var(--text-base)">{t('sidebar.usbSetupTipDeveloperOptions')}</span>
+                                {t('sidebar.usbSetupTipAnd')}
+                                <span class="ds-strong" style="color: var(--text-base)">{t('sidebar.usbSetupTipUsbDebugging')}</span>
+                                {t('sidebar.usbSetupTipTextAfter')}
+                            </p>
                         </div>
-                        <p class="ds-caption" style="color: var(--text-muted)">
-                            {t('sidebar.usbSetupTipTextBefore')}
-                            <span class="ds-strong" style="color: var(--text-base)">{t('sidebar.usbSetupTipDeveloperOptions')}</span>
-                            {t('sidebar.usbSetupTipAnd')}
-                            <span class="ds-strong" style="color: var(--text-base)">{t('sidebar.usbSetupTipUsbDebugging')}</span>
-                            {t('sidebar.usbSetupTipTextAfter')}
-                        </p>
                     </div>
-                </div>
-            {/if}
+                {/if}
 
-            <!-- Keep the panel mounted so a half-typed IP or an open pairing
-                 dialog survives a tab switch. -->
-            <div class={activeTab === 'wireless' ? '' : 'hidden'}>
-                <WirelessPanel />
+                <!-- Keep the panel mounted so a half-typed IP or an open pairing
+                     dialog survives a tab switch. -->
+                <div class={activeTab === 'wireless' ? '' : 'hidden'}>
+                    <WirelessPanel />
+                </div>
             </div>
         </div>
     </div>

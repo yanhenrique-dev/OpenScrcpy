@@ -3,6 +3,8 @@
     import { getCurrentWindow } from '@tauri-apps/api/window';
     import { SUPPORTED_LOCALES, i18n, setLocale, t } from '../i18n';
     import { isLinux, isTauri } from '../lib/tauri';
+    import { externalLinkHandler } from '../lib/externalLinks';
+    import { handleTabListKeydown } from '../lib/tabs';
     import SheetModal from './SheetModal.svelte';
     import ProgressBar from './ProgressBar.svelte';
     import WindowButtons from './WindowButtons.svelte';
@@ -47,6 +49,7 @@
     let engineMenuRef: HTMLDivElement;
     let langButtonRef: HTMLButtonElement;
     let engineButtonRef: HTMLButtonElement;
+    let colorTabsRef: HTMLDivElement;
     let langOptions = $state<HTMLButtonElement[]>([]);
     let focusLangOnOpen = false;
 
@@ -140,6 +143,14 @@
         { id: 'dark' as const, Icon: Moon, label: 'header.colorModes.dark' },
         { id: 'system' as const, Icon: Monitor, label: 'header.colorModes.system' }
     ];
+
+    function handleColorTabsKeydown(e: KeyboardEvent) {
+        const index = colorModes.findIndex(mode => mode.id === colorMode);
+        handleTabListKeydown(e, colorTabsRef, index, next => {
+            const mode = colorModes[next];
+            if (mode) onColorModeChange(mode.id);
+        });
+    }
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -175,6 +186,7 @@
                         href="https://github.com/Genymobile/scrcpy/releases/latest"
                         target="_blank"
                         rel="noopener noreferrer"
+                        onclick={externalLinkHandler}
                         class="ds-link flex items-center gap-1 mt-1 ms-4"
                     >
                         {t('header.manualStep1Link')} <ExternalLink size={10} />
@@ -219,7 +231,7 @@
         <div class="flex flex-col items-center text-center gap-3">
             <div class="flex items-center gap-2">
                 <span class="ds-body ds-strong" style="font-size: 20px; color: var(--text-base)">OpenScrcpy</span>
-                <span class="ds-badge">V{version}</span>
+                {#if version}<span class="ds-badge">V{version}</span>{/if}
             </div>
             <p class="ds-body" style="color: var(--text-secondary)">{t('header.aboutDescription')}</p>
             <div class="flex gap-2 w-full">
@@ -227,6 +239,7 @@
                     href="https://github.com/yanhenrique-dev/OpenScrcpy"
                     target="_blank"
                     rel="noopener noreferrer"
+                    onclick={externalLinkHandler}
                     class="ds-btn ds-btn-secondary flex-1"
                 >
                     {t('header.aboutRepository')} <ExternalLink size={12} />
@@ -235,6 +248,7 @@
                     href="https://github.com/yanhenrique-dev/OpenScrcpy/releases"
                     target="_blank"
                     rel="noopener noreferrer"
+                    onclick={externalLinkHandler}
                     class="ds-btn ds-btn-secondary flex-1"
                 >
                     {t('header.aboutReleases')} <ExternalLink size={12} />
@@ -243,6 +257,7 @@
                     href="https://liberapay.com/mryofc/donate"
                     target="_blank"
                     rel="noopener noreferrer"
+                    onclick={externalLinkHandler}
                     class="ds-btn ds-btn-secondary flex-1"
                 >
                     <Heart size={12} /> {t('header.aboutDonate')}
@@ -259,7 +274,7 @@
 
     <div class="flex items-center gap-2 flex-shrink-0">
         <h1 class="ds-body ds-strong" style="font-size: 17px; line-height: 20px; color: var(--text-base)">OpenScrcpy</h1>
-        <span class="ds-badge">V{version}</span>
+        {#if version}<span class="ds-badge">V{version}</span>{/if}
         {#if appUpdateLatest}
             <button
                 onclick={onOpenAppUpdate}
@@ -276,16 +291,26 @@
 
     <div class="flex-1"></div>
 
-    <div class="ds-tabs flex-shrink-0" role="tablist" aria-label={t('header.colorModes.system')}>
+    <div
+        class="ds-tabs flex-shrink-0"
+        role="tablist"
+        tabindex="-1"
+        aria-label={t('header.colorModes.label')}
+        bind:this={colorTabsRef}
+        onkeydown={handleColorTabsKeydown}
+    >
         {#each colorModes as mode (mode.id)}
             {@const Icon = mode.Icon}
+            {@const selected = colorMode === mode.id}
             <button
+                type="button"
                 role="tab"
-                aria-selected={colorMode === mode.id}
+                aria-selected={selected}
+                tabindex={selected ? 0 : -1}
                 onclick={() => onColorModeChange(mode.id)}
                 title={t(mode.label)}
                 aria-label={t(mode.label)}
-                data-active={colorMode === mode.id}
+                data-active={selected}
                 class="ds-tab"
             >
                 <Icon size={14} />
@@ -353,7 +378,7 @@
                 class="ds-dot"
                 data-live={binaryStatus.found}
                 aria-hidden="true"
-                style="position: absolute; top: 2px; right: 2px"
+                style="position: absolute; top: 2px; inset-inline-end: 2px"
             ></span>
         </button>
         {#if showEngineMenu}

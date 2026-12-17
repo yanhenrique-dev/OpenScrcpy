@@ -19,10 +19,13 @@ const SESSION_MODE_LABEL_KEYS: Record<SessionMode, string> = {
 export class SessionStore {
     runningDevices = $state<string[]>([]);
     isStarting = $state(false);
-    detectedCameras = $state<{ id: string; name: string }[]>([]);
+    /** Detected camera lenses are cached per device: switching devices must
+     *  not show the previous phone's list, and a failed scan clears it. */
+    detectedCamerasByDevice = $state<Record<string, { id: string; name: string }[]>>({});
     /** Per-device audio health, updated by `scrcpy-audio-status` events. */
     audioStatusByDevice = $state<Record<string, AudioStatus>>({});
 
+    private active = true;
     private starting = false;
     private startedModeByDevice: Record<string, SessionMode> = {};
 
@@ -33,6 +36,16 @@ export class SessionStore {
         private readonly notifications: NotificationService
     ) {}
 
+    activate() {
+        this.active = true;
+    }
+
+    dispose() {
+        this.active = false;
+        this.starting = false;
+        this.isStarting = false;
+    }
+
     get sessionRunning(): boolean {
         return this.runningDevices.includes(this.devices.activeDevice);
     }
@@ -40,6 +53,26 @@ export class SessionStore {
     get recordingSupported(): boolean {
         return this.settings.config.sessionMode !== 'mic';
     }
+
+    get detectedCameras() {
+        return this.detectedCamerasByDevice[this.devices.activeDevice] ?? [];
+    }
+
+    set detectedCameras(value) {
+        this.setDetectedCameras(this.devices.activeDevice, value);
+    }
+
+    private setDetectedCameras = (device: string, cameras: { id: string; name: string }[]) => {
+        const key = device || '';
+        if (cameras.length === 0) {
+            if (!(key in this.detectedCamerasByDevice)) return;
+            const next = { ...this.detectedCamerasByDevice };
+            delete next[key];
+            this.detectedCamerasByDevice = next;
+            return;
+        }
+        this.detectedCamerasByDevice = { ...this.detectedCamerasByDevice, [key]: cameras };
+    };
 
     setAudioStatus = (device: string, status: AudioStatus) => {
         if (status === 'off') {
@@ -63,11 +96,20 @@ export class SessionStore {
                 config: { ...config, windowX: savedPos?.x, windowY: savedPos?.y }
             });
         } catch (e) {
-            this.logs.add(t('logs.failedToStartScrcpy', { error: String(e) }), 'err');
+            if (!this.active) return;
+            const error = String(e);
+            this.logs.add(t('logs.failedToStartScrcpy', { error }), 'err');
             this.notifications.sessionFailed(config.device);
+            showAlert({
+                title: t('alerts.startFailedTitle'),
+                message: t('alerts.startFailedMsg', { error }),
+                kind: 'error'
+            });
         } finally {
-            this.starting = false;
-            this.isStarting = false;
+            if (this.active) {
+                this.starting = false;
+                this.isStarting = false;
+            }
         }
     };
 
@@ -123,6 +165,7 @@ export class SessionStore {
         try {
             await invoke('stop_scrcpy', { device });
         } catch (e) {
+            if (!this.active) return;
             const message = String(e);
             this.logs.add(t('logs.failedToStopScrcpy', { error: message }), 'err');
             showAlert({
@@ -153,6 +196,7 @@ export class SessionStore {
                 arg,
                 customPath: customPath || this.settings.config.scrcpyPath
             });
+            if (!this.active) return res;
             if (res.output) {
                 const lines = res.output.split('\n');
                 this.logs.add(lines);
@@ -169,16 +213,23 @@ export class SessionStore {
                             const metadata = old[3].replace(/\r$/, '').trim();
                             cameras.push({
                                 id: old[1],
-                                name: `${old[1]}: ${metadata || 'Camera'} (${resolution})`
+                                name: `${old[1]}: ${metadata || t('controlPanel.camera')} (${resolution})`
                             });
                         }
                     });
-                    if (cameras.length > 0) this.detectedCameras = cameras;
-                    else this.logs.add(t('logs.noCamerasParsed'), 'warn');
+                    if (cameras.length > 0) this.setDetectedCameras(device, cameras);
+                    else {
+                        this.setDetectedCameras(device, []);
+                        this.logs.add(t('logs.noCamerasParsed'), 'warn');
+                    }
                 }
+            } else if (arg === '--list-cameras' && res.success === false) {
+                this.setDetectedCameras(device, []);
             }
             return res;
         } catch (e) {
+            if (!this.active) return { success: false, message: String(e) };
+            if (arg === '--list-cameras') this.setDetectedCameras(device, []);
             this.logs.add(t('logs.genericError', { error: String(e) }), 'err');
             return { success: false, message: String(e) };
         }
@@ -196,9 +247,11 @@ export class SessionStore {
                 filePath,
                 customPath: customPath || this.settings.config.scrcpyPath
             });
+            if (!this.active) return res;
             this.logs.add(t('logs.adbPrefix', { message: String(res.message) }));
             return res;
         } catch (e) {
+            if (!this.active) return { success: false, message: String(e) };
             this.logs.add(t('logs.genericError', { error: String(e) }), 'err');
             return { success: false, message: String(e) };
         }
@@ -216,9 +269,11 @@ export class SessionStore {
                 filePath,
                 customPath: customPath || this.settings.config.scrcpyPath
             });
+            if (!this.active) return res;
             this.logs.add(t('logs.adbPrefix', { message: String(res.message) }));
             return res;
         } catch (e) {
+            if (!this.active) return { success: false, message: String(e) };
             this.logs.add(t('logs.genericError', { error: String(e) }), 'err');
             return { success: false, message: String(e) };
         }
@@ -234,6 +289,7 @@ export class SessionStore {
                 cmd: command,
                 customPath: customPath || this.settings.config.scrcpyPath
             });
+            if (!this.active) return res;
             if (res.stdout) this.logs.add(res.stdout.trim().split('\n'));
             if (res.stderr) {
                 this.logs.add(
@@ -248,13 +304,14 @@ export class SessionStore {
             }
             return res;
         } catch (e) {
+            if (!this.active) return { success: false, message: String(e) };
             this.logs.add(t('logs.commandFailed', { error: String(e) }), 'err');
             return { success: false, message: String(e) };
         }
     };
 
     handleFileOperation = async (path: string) => {
-        if (!this.devices.activeDevice) return;
+        if (!this.active || !this.devices.activeDevice) return;
         if (path.toLowerCase().endsWith('.apk')) {
             await this.installApk(this.devices.activeDevice, path);
         } else {
@@ -263,18 +320,21 @@ export class SessionStore {
     };
 
     handleFileBrowse = async () => {
-        if (!this.devices.activeDevice) return;
+        if (!this.active || !this.devices.activeDevice) return;
         try {
             const selected = await open({
                 multiple: true,
                 filters: [
-                    { name: 'All Files', extensions: ['*'] },
-                    { name: 'Android App (APK)', extensions: ['apk'] }
+                    { name: t('common.allFiles'), extensions: ['*'] },
+                    { name: t('common.apkFilter'), extensions: ['apk'] }
                 ]
             });
-            if (selected) {
+            if (selected && this.active) {
                 const paths = Array.isArray(selected) ? selected : [selected];
-                for (const path of paths) await this.handleFileOperation(path);
+                for (const path of paths) {
+                    if (!this.active) return;
+                    await this.handleFileOperation(path);
+                }
             }
         } catch (e) {
             console.error(e);

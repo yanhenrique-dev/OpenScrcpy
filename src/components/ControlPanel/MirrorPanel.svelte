@@ -15,6 +15,7 @@
     }
 
     let { config, handleChange, rendererOptions }: Props = $props();
+    const pureHidActive = $derived((!!config.hidKeyboard || !!config.hidMouse) && !!config.otgPure);
 </script>
 
 <div class="space-y-2.5">
@@ -55,9 +56,9 @@
 
     <div
         class="space-y-2.5"
-        aria-disabled={!!config.otgPure}
-        inert={config.otgPure ? true : undefined}
-        style={config.otgPure ? 'opacity: 0.45' : 'opacity: 1'}
+        aria-disabled={pureHidActive}
+        inert={pureHidActive ? true : undefined}
+        style={pureHidActive ? 'opacity: 0.45' : 'opacity: 1'}
     >
         <PerformanceGrid {config} {handleChange} {rendererOptions} />
         <BitrateSlider value={config.bitrate} onChange={(v) => handleChange('bitrate', v)} />

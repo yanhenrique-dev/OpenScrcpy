@@ -4,8 +4,11 @@ import { describe, expect, it } from 'vitest';
 import {
   appSources,
   diffIpcContract,
+  emittedEvents,
   invokedCommands,
+  listenedEvents,
   registeredCommands,
+  rustSources,
 } from '../ipc-contract.mjs';
 
 function read(relative: string): string {
@@ -31,5 +34,37 @@ describe('IPC contract', () => {
     expect(
       diffIpcContract(registeredCommands(lib), invokedCommands(sources)),
     ).toEqual({ unused: ['orphan'], unregistered: ['ghost'] });
+  });
+
+  it('subscribes to every event emitted by the backend', () => {
+    const emitted = emittedEvents(rustSources());
+    const listened = listenedEvents(appSources());
+
+    expect(emitted.filter((name) => !listened.includes(name))).toEqual([]);
+    expect(emitted).toEqual(
+      expect.arrayContaining([
+        'scrcpy-status',
+        'scrcpy-log',
+        'scrcpy-audio-status',
+        'scrcpy-window-pos',
+        'mic-level',
+        'mic-route',
+      ]),
+    );
+  });
+
+  it('extracts emitted and listened event names', () => {
+    expect(
+      emittedEvents([
+        'window.emit("scrcpy-log", x); window_mon.emit(\n "mic-level", v);',
+        'emit_with_session_alive(&app_handle, &window, &device, generation, "mic-route", (display, routed));',
+      ]),
+    ).toEqual(['mic-level', 'mic-route', 'scrcpy-log']);
+    expect(
+      listenedEvents([
+        "listen<string>('scrcpy-log', cb)",
+        "listen<{ a: number }>('scrcpy-status', cb)",
+      ]),
+    ).toEqual(['scrcpy-log', 'scrcpy-status']);
   });
 });

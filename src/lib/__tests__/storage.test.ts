@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     loadStoredJSON,
     loadStoredStringArray,
+    redactDiagnosticText,
+    redactLogs,
     safeGetItem,
     safeRemoveItem,
     safeSetItem,
@@ -91,5 +93,40 @@ describe('safe storage helpers', () => {
         });
         expect(sanitizeWindowPositions(null)).toEqual({});
         expect(sanitizeWindowPositions([])).toEqual({});
+    });
+
+    it('redacts addresses, serials and personal paths from diagnostic text', () => {
+        const text =
+            'connect 192.168.0.5:5555 via adb-R5CT1234ABCD, emulator-5554, ' +
+            '[2001:db8::1]:5555, serial R5CT1234ABCD at /home/alice/Videos ' +
+            'and C:\\Users\\alice\\secret.txt';
+
+        const redacted = redactDiagnosticText(text);
+
+        expect(redacted).not.toContain('192.168.0.5');
+        expect(redacted).not.toContain('adb-R5CT1234ABCD');
+        expect(redacted).not.toContain('emulator-5554');
+        expect(redacted).not.toContain('2001:db8::1');
+        expect(redacted).not.toContain('R5CT1234ABCD');
+        expect(redacted).not.toContain('/home/alice/Videos');
+        expect(redacted).not.toContain('C:\\Users\\alice\\secret.txt');
+        expect(redacted).toContain('<redacted-ip>');
+        expect(redacted).toContain('<redacted-device>');
+        expect(redacted).toContain('<redacted-path>');
+    });
+
+    it('redacts log copies without mutating the originals', () => {
+        const entries = [
+            { time: '10:00:00', text: 'Connecting to 192.168.0.5:5555', level: 'system' as const },
+            { time: '10:00:01', text: 'ok', level: 'ok' as const }
+        ];
+
+        const redacted = redactLogs(entries);
+
+        expect(redacted[0].text).toBe('Connecting to <redacted-ip>');
+        expect(redacted[0].time).toBe('10:00:00');
+        expect(redacted[0].level).toBe('system');
+        expect(entries[0].text).toBe('Connecting to 192.168.0.5:5555');
+        expect(redacted[1].text).toBe('ok');
     });
 });

@@ -31,6 +31,10 @@ const DYNAMIC_KEYS = [
     'controlPanel.camera',
     'controlPanel.desktop',
     'controlPanel.microphone',
+    'controlPanel.audioOk',
+    'controlPanel.audioWarning',
+    'controlPanel.audioError',
+    'controlPanel.audioOff',
     'header.colorModes.light',
     'header.colorModes.dark',
     'header.colorModes.system',
@@ -38,7 +42,12 @@ const DYNAMIC_KEYS = [
     'sessionBehavior.audioCodecOpus',
     'sessionBehavior.audioCodecAac',
     'sessionBehavior.audioCodecFlac',
-    'sessionBehavior.audioCodecRaw'
+    'sessionBehavior.audioCodecRaw',
+    'sessionBehavior.audioSourceOutput',
+    'sessionBehavior.audioSourcePlayback',
+    'sessionBehavior.audioSourceMic',
+    'sessionBehavior.audioSourceVoiceCall',
+    'sessionBehavior.audioSourceVoicePerformance'
 ];
 
 /** Keys intentionally allowed to fall back to another locale or namespace.

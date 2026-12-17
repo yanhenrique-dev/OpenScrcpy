@@ -59,7 +59,7 @@
         if (!waiting) return;
         const interval = setInterval(() => {
             if (document.visibilityState === 'hidden') return;
-            void scrcpy.refreshDevices();
+            void scrcpy.pollDevices();
         }, 2000);
         return () => clearInterval(interval);
     });

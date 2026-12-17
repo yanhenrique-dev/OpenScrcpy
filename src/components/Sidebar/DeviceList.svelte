@@ -1,6 +1,7 @@
 <script lang="ts">
     import { AlertTriangle, Smartphone, Usb, Wifi } from '@lucide/svelte';
     import { t } from '../../i18n';
+    import { isWirelessSerial } from '../../lib/types';
     import type { DeviceGroup, UnavailableDevice } from '../../lib/types';
 
     interface Props {
@@ -44,8 +45,8 @@
 
         const groups: DeviceGroup[] = [];
         for (const [name, ids] of byName) {
-            const usb = ids.filter(id => !id.includes('.'));
-            const wireless = ids.filter(id => id.includes('.'));
+            const usb = ids.filter(id => !isWirelessSerial(id));
+            const wireless = ids.filter(id => isWirelessSerial(id));
             if (usb.length === 1 && wireless.length === 1) {
                 groups.push({ name, ids: [usb[0], wireless[0]] });
             } else {
@@ -68,8 +69,8 @@
                 {@const primary = ids[0]}
                 {@const isRunning = runningDevices.some(r => ids.includes(r))}
                 {@const isSelected = !!selectedDevice && ids.includes(selectedDevice)}
-                {@const usbId = ids.find(id => !id.includes('.'))}
-                {@const hasWireless = ids.some(id => id.includes('.'))}
+                {@const usbId = ids.find(id => !isWirelessSerial(id))}
+                {@const hasWireless = ids.some(id => isWirelessSerial(id))}
                 {@const switching = wirelessSwitching != null && ids.includes(wirelessSwitching)}
                 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
                 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -106,7 +107,7 @@
                                         <button
                                             type="button"
                                             aria-pressed={selectedDevice === id}
-                                            aria-label="{id.includes('.') ? t('sidebar.wifi') : t('sidebar.usb')}: {id}"
+                                            aria-label="{isWirelessSerial(id) ? t('sidebar.wifi') : t('sidebar.usb')}: {id}"
                                             class="tpx-seg"
                                             data-active={selectedDevice === id ? 'true' : 'false'}
                                             onclick={(e) => {
@@ -114,7 +115,7 @@
                                                 onSelect(id);
                                             }}
                                         >
-                                            {#if id.includes('.')}
+                                            {#if isWirelessSerial(id)}
                                                 <Wifi size={9.5} />
                                                 {t('sidebar.wifi')}
                                             {:else}
@@ -129,7 +130,7 @@
                                     <button
                                         type="button"
                                         aria-pressed={selectedDevice === id}
-                                        aria-label="{id.includes('.') ? t('sidebar.wifi') : t('sidebar.usb')}: {id}"
+                                        aria-label="{isWirelessSerial(id) ? t('sidebar.wifi') : t('sidebar.usb')}: {id}"
                                         class="ds-badge cursor-pointer"
                                         style={selectedDevice === id
                                             ? 'border-color: var(--primary); color: var(--primary)'
@@ -139,7 +140,7 @@
                                             onSelect(id);
                                         }}
                                     >
-                                        {#if id.includes('.')}
+                                        {#if isWirelessSerial(id)}
                                             <Wifi size={9.5} />
                                             {t('sidebar.wifi')}
                                         {:else}
@@ -174,7 +175,12 @@
     {#if unavailable.length > 0}
         <div class="ds-panel p-2 space-y-1.5" role="status">
             {#each unavailable as device (device.serial)}
-                <div class="flex items-center gap-2 min-w-0">
+                <div
+                    class="flex items-center gap-2 min-w-0"
+                    title={device.state === 'no permissions'
+                        ? t('sidebar.deviceNoPermissionsHint')
+                        : undefined}
+                >
                     <AlertTriangle size={12} class="shrink-0" />
                     <span class="ds-caption truncate" title={device.serial}>
                         {device.model || formatDeviceLabel(device.serial)}
@@ -184,7 +190,9 @@
                             ? t('sidebar.deviceUnauthorized')
                             : device.state === 'offline'
                               ? t('sidebar.deviceOffline')
-                              : t('sidebar.deviceUnavailable')}
+                              : device.state === 'no permissions'
+                                ? t('sidebar.deviceNoPermissions')
+                                : t('sidebar.deviceUnavailable')}
                     </span>
                 </div>
             {/each}

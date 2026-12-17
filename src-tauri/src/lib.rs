@@ -16,7 +16,7 @@ mod kwin;
 // Cross-platform global OS shortcuts (e.g. Ctrl+Alt+Shift+C to recentre the
 // active mirror window), shared with grab.rs's Windows-only drag toggle.
 mod shortcuts;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize};
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
@@ -47,12 +47,17 @@ pub struct StopRequest {
 
 pub struct ScrcpyState {
     pub sessions: Mutex<HashMap<String, SessionHandle>>,
-    /// Devices with a run_scrcpy call currently preparing a child. Keeps two
-    /// concurrent starts from both spawning before either registers.
-    pub starting_devices: Mutex<HashSet<String>>,
+    /// Devices with a run_scrcpy call currently preparing a child, mapped to
+    /// their cancellation flag. Keeps two concurrent starts from both
+    /// spawning before either registers, and lets stop_scrcpy cancel a start
+    /// that has not reached the registry yet.
+    pub starting_devices: Mutex<HashMap<String, Arc<AtomicBool>>>,
     /// Serializes the binary update swap with the "reserve a device" step of
     /// run_scrcpy, closing the check-then-start race in download_scrcpy.
     pub binary_swap: tokio::sync::Mutex<()>,
+    /// Rejects concurrent downloads: their PID-based staging paths would
+    /// otherwise overwrite/delete each other's archive and extracted tree.
+    pub download_lock: tokio::sync::Mutex<()>,
     /// Serializes virtual-sink creation/unload with the per-session user
     /// count. Without it, a stopping session could unload the sink between
     /// another session's `ensure_mic_sink` and its reservation, silently
@@ -63,6 +68,12 @@ pub struct ScrcpyState {
     /// before spawning, so the count can briefly include a session that is
     /// still preparing. The sink is unloaded when it reaches zero.
     pub mic_sink_users: AtomicUsize,
+    /// Number of microphone bridges that asked to become the system default
+    /// input. Mutated under `mic_sink_lock`; teardown reads it synchronously.
+    pub mic_default_source_users: AtomicUsize,
+    /// Default source captured before the first opt-in bridge changed it.
+    /// Restored when the last opt-in bridge stops.
+    pub mic_previous_default_source: Mutex<Option<String>>,
     /// Logical session generation per device serial, bumped by every
     /// run_scrcpy. Mic sidecar loops (route watcher, level meter) capture the
     /// value at spawn and exit once it moves past theirs: a replaced session
@@ -151,10 +162,13 @@ pub fn run() {
 
             app.manage(ScrcpyState {
                 sessions: Mutex::new(HashMap::new()),
-                starting_devices: Mutex::new(HashSet::new()),
+                starting_devices: Mutex::new(HashMap::new()),
                 binary_swap: tokio::sync::Mutex::new(()),
+                download_lock: tokio::sync::Mutex::new(()),
                 mic_sink_lock: tokio::sync::Mutex::new(()),
                 mic_sink_users: AtomicUsize::new(0),
+                mic_default_source_users: AtomicUsize::new(0),
+                mic_previous_default_source: Mutex::new(None),
                 session_generations: Mutex::new(HashMap::new()),
                 active_device: Mutex::new(None),
                 background_mode: AtomicBool::new(false),
@@ -201,6 +215,7 @@ pub fn run() {
             commands::run_terminal_command,
             commands::check_scrcpy_update,
             commands::open_app_release,
+            commands::open_external_url,
             commands::goto_wireless,
             commands::configure_background_mode
         ])

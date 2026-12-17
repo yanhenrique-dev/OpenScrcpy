@@ -33,11 +33,19 @@ function load(): MainWindowState | null {
         state.height >= MIN_HEIGHT;
     if (!valid) return null;
 
+    const normalized: MainWindowState = {
+        width: state.width,
+        height: state.height,
+        x: state.x,
+        y: state.y,
+        maximized: state.maximized === true
+    };
+
     if (legacy) {
-        safeSetItem(KEY, JSON.stringify(state));
+        safeSetItem(KEY, JSON.stringify(normalized));
         safeRemoveItem(LEGACY_KEY);
     }
-    return state;
+    return normalized;
 }
 
 /** True when the saved rectangle intersects any connected monitor. Physical
@@ -102,6 +110,7 @@ export function setupMainWindowState(): () => void {
             const saved = load();
             if (saved) {
                 await win.setSize(new PhysicalSize(saved.width, saved.height));
+                if (disposed) return;
                 // Never restore onto a monitor that is no longer connected:
                 // the window would open completely off-screen. If the monitor
                 // list cannot be read, keep Tauri's centered default position.
@@ -111,16 +120,31 @@ export function setupMainWindowState(): () => void {
                 } catch {
                     visible = false;
                 }
+                if (disposed) return;
                 if (visible) await win.setPosition(new PhysicalPosition(saved.x, saved.y));
+                if (disposed) return;
                 if (saved.maximized) await win.maximize();
             }
 
             if (disposed) return;
+            const unlisteners: (() => void)[] = [];
+            const drain = () => {
+                while (unlisteners.length > 0) unlisteners.pop()?.();
+            };
             const unlistenResize = await win.onResized(scheduleSave);
+            unlisteners.push(unlistenResize);
+            if (disposed) {
+                drain();
+                return;
+            }
             const unlistenMove = await win.onMoved(scheduleSave);
+            unlisteners.push(unlistenMove);
+            if (disposed) {
+                drain();
+                return;
+            }
             cleanup = () => {
-                unlistenResize();
-                unlistenMove();
+                drain();
                 clearTimeout(timer);
             };
         } catch {

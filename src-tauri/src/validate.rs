@@ -23,11 +23,36 @@ pub const MIRROR_AUDIO_SOURCES: &[&str] = &[
 pub const MIC_SOURCES: &[&str] = &["mic", "mic-voice-communication", "voice-communication"];
 pub const MIC_CODECS: &[&str] = &["opus", "aac"];
 pub const ROTATIONS: &[&str] = &["0", "90", "180", "270"];
+pub const CAMERA_FACINGS: &[&str] = &["front", "back", "external"];
+pub const RENDER_DRIVERS: &[&str] = &[
+    "auto",
+    "direct3d",
+    "opengl",
+    "opengles2",
+    "opengles",
+    "metal",
+    "software",
+    "vulkan",
+];
+pub const RESOLUTIONS: &[&str] = &["0", "3840", "2560", "1920", "1600", "1280", "1024", "800"];
+pub const LIST_OPTIONS: &[&str] = &[
+    "--list-cameras",
+    "--list-camera-sizes",
+    "--list-displays",
+    "--list-encoders",
+    "--list-apps",
+];
 
 // UI sliders: bitrate 1..50 Mbps, fps 30..120. The backend range is wider so
 // a config written by an older build still works.
 pub const FPS_RANGE: std::ops::RangeInclusive<u32> = 1..=240;
 pub const BITRATE_RANGE: std::ops::RangeInclusive<u32> = 1..=100;
+pub const VD_WIDTH_RANGE: std::ops::RangeInclusive<u32> = 160..=7680;
+pub const VD_HEIGHT_RANGE: std::ops::RangeInclusive<u32> = 120..=4320;
+pub const VD_DPI_RANGE: std::ops::RangeInclusive<u32> = 72..=1000;
+pub const MIC_BITRATE_RANGE: std::ops::RangeInclusive<u32> = 32..=256;
+pub const CAMERA_ZOOM_RANGE: std::ops::RangeInclusive<f32> = 1.0..=10.0;
+pub const VIRTUAL_DISPLAY_NAME_MAX_CHARS: usize = 64;
 
 fn allowlisted(field: &str, value: Option<&str>, allowed: &[&str]) -> Result<(), String> {
     let Some(value) = value else {
@@ -74,6 +99,161 @@ pub fn rotation(value: Option<&str>) -> Result<(), String> {
     allowlisted("rotation", value, ROTATIONS)
 }
 
+pub fn camera_facing(value: Option<&str>) -> Result<(), String> {
+    allowlisted("camera facing", value, CAMERA_FACINGS)
+}
+
+pub fn resolution(value: Option<&str>) -> Result<(), String> {
+    allowlisted("resolution", value, RESOLUTIONS)
+}
+
+pub fn list_option(value: &str) -> Result<(), String> {
+    allowlisted("list option", Some(value), LIST_OPTIONS)
+}
+
+pub fn render_driver(value: Option<&str>) -> Result<(), String> {
+    let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(());
+    };
+    allowlisted("render driver", Some(value), RENDER_DRIVERS)
+}
+
+/// Camera ids are numeric on most devices but some OEMs use short names.
+pub fn camera_id(value: Option<&str>) -> Result<(), String> {
+    let Some(value) = value else {
+        return Ok(());
+    };
+    if value.is_empty() {
+        return Ok(());
+    }
+    if value.len() > 128
+        || !value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':'))
+    {
+        return Err(format!("Invalid camera id: {:?}", value));
+    }
+    Ok(())
+}
+
+/// `--camera-ar` accepts "sensor", "<num>:<den>", or a decimal value.
+pub fn camera_aspect_ratio(value: Option<&str>) -> Result<(), String> {
+    let Some(value) = value else {
+        return Ok(());
+    };
+    if value == "0" || value == "sensor" || is_ratio_or_decimal(value) {
+        return Ok(());
+    }
+    Err(format!("Invalid camera aspect ratio: {:?}", value))
+}
+
+fn is_ratio_or_decimal(value: &str) -> bool {
+    if value.is_empty() || value.len() > 16 {
+        return false;
+    }
+    if let Some((num, den)) = value.split_once(':') {
+        return !num.is_empty()
+            && !den.is_empty()
+            && num.chars().all(|c| c.is_ascii_digit())
+            && den.chars().all(|c| c.is_ascii_digit())
+            && num.parse::<u32>().is_ok_and(|v| v > 0)
+            && den.parse::<u32>().is_ok_and(|v| v > 0);
+    }
+    let mut parts = value.split('.');
+    let (Some(int), Some(frac), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    !int.is_empty()
+        && !frac.is_empty()
+        && int.chars().all(|c| c.is_ascii_digit())
+        && frac.chars().all(|c| c.is_ascii_digit())
+        && value.parse::<f32>().is_ok_and(|v| v > 0.0)
+}
+
+/// scrcpy accepts `#RGB` or `#RRGGBB`.
+pub fn background_color(value: Option<&str>) -> Result<(), String> {
+    let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(());
+    };
+    let Some(hex) = value.strip_prefix('#') else {
+        return Err(format!("Invalid background color: {:?}", value));
+    };
+    if !matches!(hex.len(), 3 | 6) || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(format!("Invalid background color: {:?}", value));
+    }
+    Ok(())
+}
+
+/// Name of the virtual display created by `--new-display` (scrcpy 5.1+).
+pub fn virtual_display_name(value: Option<&str>) -> Result<(), String> {
+    let Some(value) = value else {
+        return Ok(());
+    };
+    let name = value.trim();
+    if name.is_empty() {
+        return Ok(());
+    }
+    if name.chars().count() > VIRTUAL_DISPLAY_NAME_MAX_CHARS || name.chars().any(char::is_control) {
+        return Err(format!("Invalid virtual display name: {:?}", value));
+    }
+    Ok(())
+}
+
+/// Hosts the UI is allowed to hand to the system browser. Keeping this list
+/// in Rust means a compromised webview cannot open arbitrary URLs.
+pub const EXTERNAL_URL_HOSTS: &[&str] = &["github.com", "obsproject.com", "liberapay.com"];
+
+pub fn external_url(value: &str) -> Result<(), String> {
+    let value = value.trim();
+    if value.is_empty()
+        || value.len() > 2048
+        || value.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err(format!("Invalid external URL: {:?}", value));
+    }
+    let Some(rest) = value.strip_prefix("https://") else {
+        return Err(format!("External URL must use HTTPS: {:?}", value));
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = if authority.starts_with('[') {
+        authority
+            .split_once(']')
+            .map(|(host, _)| host)
+            .unwrap_or("")
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    if host.is_empty()
+        || !EXTERNAL_URL_HOSTS
+            .iter()
+            .any(|allowed| host.eq_ignore_ascii_case(allowed))
+    {
+        return Err(format!("External URL host not allowed: {:?}", value));
+    }
+    Ok(())
+}
+
+fn in_range(
+    field: &str,
+    value: Option<u32>,
+    range: &std::ops::RangeInclusive<u32>,
+) -> Result<(), String> {
+    match value {
+        Some(value) if !range.contains(&value) => Err(format!("Invalid {}: {}", field, value)),
+        _ => Ok(()),
+    }
+}
+
+pub fn virtual_display(
+    width: Option<u32>,
+    height: Option<u32>,
+    dpi: Option<u32>,
+) -> Result<(), String> {
+    in_range("virtual display width", width, &VD_WIDTH_RANGE)?;
+    in_range("virtual display height", height, &VD_HEIGHT_RANGE)?;
+    in_range("virtual display dpi", dpi, &VD_DPI_RANGE)
+}
+
 pub fn fps(value: Option<u32>) -> Result<(), String> {
     match value {
         Some(value) if !FPS_RANGE.contains(&value) => Err(format!("Invalid fps: {}", value)),
@@ -85,6 +265,19 @@ pub fn bitrate(value: Option<u32>) -> Result<(), String> {
     match value {
         Some(value) if !BITRATE_RANGE.contains(&value) => {
             Err(format!("Invalid bitrate: {}", value))
+        }
+        _ => Ok(()),
+    }
+}
+
+pub fn mic_bitrate(value: Option<u32>) -> Result<(), String> {
+    in_range("mic bitrate", value, &MIC_BITRATE_RANGE)
+}
+
+pub fn camera_zoom(value: Option<f32>) -> Result<(), String> {
+    match value {
+        Some(value) if !value.is_finite() || !CAMERA_ZOOM_RANGE.contains(&value) => {
+            Err(format!("Invalid camera zoom: {}", value))
         }
         _ => Ok(()),
     }
@@ -251,5 +444,68 @@ mod tests {
         assert!(tray_label("a\nb").is_err());
         assert!(tray_label("a\0b").is_err());
         assert!(tray_label(&"x".repeat(65)).is_err());
+    }
+
+    #[test]
+    fn virtual_display_name_accepts_empty_unicode_and_the_limit() {
+        assert!(virtual_display_name(None).is_ok());
+        assert!(virtual_display_name(Some("")).is_ok());
+        assert!(virtual_display_name(Some("   ")).is_ok());
+        assert!(virtual_display_name(Some("Área de Trabalho")).is_ok());
+        assert!(virtual_display_name(Some(&"x".repeat(64))).is_ok());
+    }
+
+    #[test]
+    fn virtual_display_name_rejects_control_and_overlong_text() {
+        assert!(virtual_display_name(Some("a\nb")).is_err());
+        assert!(virtual_display_name(Some("a\0b")).is_err());
+        assert!(virtual_display_name(Some(&"x".repeat(65))).is_err());
+    }
+
+    #[test]
+    fn validates_new_scrcpy_argument_fields() {
+        assert!(camera_facing(Some("front")).is_ok());
+        assert!(camera_facing(Some("sideways")).is_err());
+        assert!(resolution(Some("1920")).is_ok());
+        assert!(resolution(Some("--flag")).is_err());
+        assert!(camera_aspect_ratio(Some("16:9")).is_ok());
+        assert!(camera_aspect_ratio(Some("1.6")).is_ok());
+        assert!(camera_aspect_ratio(Some("sensor")).is_ok());
+        assert!(camera_aspect_ratio(Some("16:9 --flag")).is_err());
+        assert!(render_driver(Some("opengl")).is_ok());
+        assert!(render_driver(Some("auto")).is_ok());
+        assert!(render_driver(Some("evil")).is_err());
+        assert!(render_driver(Some("")).is_ok());
+        assert!(background_color(Some("#fff")).is_ok());
+        assert!(background_color(Some("#1a1a1a")).is_ok());
+        assert!(background_color(Some("red")).is_err());
+        assert!(background_color(Some("#12345")).is_err());
+        assert!(background_color(Some("")).is_ok());
+        assert!(virtual_display(Some(1920), Some(1080), Some(420)).is_ok());
+        assert!(virtual_display(Some(0), None, None).is_err());
+        assert!(virtual_display(None, None, Some(5000)).is_err());
+        assert!(mic_bitrate(Some(128)).is_ok());
+        assert!(mic_bitrate(Some(8)).is_err());
+        assert!(camera_zoom(Some(1.5)).is_ok());
+        assert!(camera_zoom(Some(f32::NAN)).is_err());
+        assert!(camera_zoom(Some(0.5)).is_err());
+        assert!(list_option("--list-displays").is_ok());
+        assert!(list_option("--record=/tmp/x").is_err());
+    }
+
+    #[test]
+    fn external_url_allows_https_known_hosts_only() {
+        assert!(external_url("https://github.com/Genymobile/scrcpy/releases/latest").is_ok());
+        assert!(external_url("https://obsproject.com/").is_ok());
+        assert!(external_url("https://liberapay.com/mryofc/donate").is_ok());
+        assert!(external_url("https://github.com:443/path").is_ok());
+        assert!(external_url("http://github.com/").is_err());
+        assert!(external_url("https://github.com.evil.example/").is_err());
+        assert!(external_url("https://github.com@evil.example/").is_err());
+        assert!(external_url("https://evil.example/").is_err());
+        assert!(external_url("file:///etc/passwd").is_err());
+        assert!(external_url("https://github.com/a b").is_err());
+        assert!(external_url("https://github.com/a\nb").is_err());
+        assert!(external_url("").is_err());
     }
 }

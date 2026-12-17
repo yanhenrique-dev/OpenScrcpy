@@ -23,14 +23,13 @@ jobs:
     runs-on: ${{ matrix.platform }}
     env:
       PKG_CONFIG_ALLOW_CROSS: 1
-      # The updater plugin refuses unsigned bundles: sign the artifacts
-      # so latest.json + .sig files land on the release (in-app updates).
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          # Do not persist the contents:write token in .git/config while
+          # npm ci and build scripts run.
+          persist-credentials: false
 
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -64,16 +63,25 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      # The updater plugin refuses unsigned bundles: sign the artifacts so
+      # latest.json + .sig files land on the release (in-app updates). The
+      # signing key is scoped to the build steps only, never to the whole job.
       # The Linux bundle needs the linuxdeploy workarounds encoded in the
       # `build:linux` script (NO_STRIP, APPIMAGE_EXTRACT_AND_RUN and the
       # excluded Wayland libraries); a bare `tauri build` would bundle the
       # host Wayland client libraries and can fail on the runner.
       - name: Build (Linux bundles)
         if: matrix.platform == 'ubuntu-22.04'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npm run build:linux
 
       - name: Build (macOS / Windows bundles)
         if: matrix.platform != 'ubuntu-22.04'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npm run tauri build -- ${{ matrix.args }}
 
       - name: Collect artifacts
@@ -97,6 +105,7 @@ jobs:
         with:
           ref: ${{ github.ref }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

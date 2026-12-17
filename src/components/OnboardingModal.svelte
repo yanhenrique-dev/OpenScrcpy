@@ -2,6 +2,7 @@
     import { CheckCircle2, Download, Cpu, ArrowRight, X, ExternalLink, HelpCircle, RefreshCcw, AlertTriangle } from '@lucide/svelte';
     import Modal from './Modal.svelte';
     import ProgressBar from './ProgressBar.svelte';
+    import { externalLinkHandler } from '../lib/externalLinks';
     import { t } from '../i18n';
 
     interface Props {
@@ -45,7 +46,7 @@
     </div>
 
     <div class="flex flex-col md:flex-row h-full">
-        <div class="hidden md:flex md:w-1/3 p-8 flex-col justify-between relative overflow-hidden" style="background: var(--bg-input); border-right: 1px solid var(--border-base)">
+        <div class="hidden md:flex md:w-1/3 p-8 flex-col justify-between relative overflow-hidden" style="background: var(--bg-input); border-inline-end: 1px solid var(--border-base)">
             <div class="relative z-10">
                 <h2 class="ds-body ds-strong">Open<span style="color: var(--primary)">Scrcpy</span></h2>
                 <p class="ds-caption mt-2" style="color: var(--primary)">{t('onboarding.coreInitialization')}</p>
@@ -117,7 +118,7 @@
                                         <span class="ds-strong" style="color: var(--text-base)">{t('onboarding.manualSetupAdministrator')}</span>
                                         {t('onboarding.manualSetupAfter')}
                                     </p>
-                                    <a href="https://github.com/Genymobile/scrcpy/releases/latest" target="_blank" rel="noopener noreferrer" class="ds-link">
+                                    <a href="https://github.com/Genymobile/scrcpy/releases/latest" target="_blank" rel="noopener noreferrer" onclick={externalLinkHandler} class="ds-link">
                                         {t('onboarding.githubReleases')} <ExternalLink size={10} />
                                     </a>
                                 </div>

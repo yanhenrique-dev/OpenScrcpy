@@ -37,7 +37,15 @@ class ScrcpyStore {
         this.deviceStore,
         this.notifications
     );
-    readonly engineStore = new EngineStore(this.settings, this.logStore, this.notifications);
+    readonly engineStore = new EngineStore(
+        this.settings,
+        this.logStore,
+        this.notifications,
+        () => {
+            void this.deviceStore.refreshDevicesUntilSettled();
+            void this.engineStore.checkScrcpy();
+        }
+    );
 
     ready = $state(false);
 
@@ -247,8 +255,11 @@ class ScrcpyStore {
         this.initialized = true;
         this.mounted = true;
         this.deviceStore.activate();
+        this.sessionStore.activate();
+        this.engineStore.activate();
 
         this.settings.load();
+        this.settings.applyColorMode();
         this.engineStore.scrcpyStatus = { found: false, message: t('common.loading') };
 
         await this.engineStore.loadVersion();
@@ -257,7 +268,6 @@ class ScrcpyStore {
         await this.engineStore.loadDefaultRecordPath();
         if (!this.mounted) return;
 
-        this.settings.applyColorMode();
         await this.engineStore.checkScrcpy(this.settings.config.scrcpyPath);
         // The component may have unmounted while init was awaiting. Starting
         // polling or listeners after destroy() would leak them.
@@ -294,23 +304,19 @@ class ScrcpyStore {
         this.intervals = [];
         this.settings.destroy();
         this.notifications.reset();
+        this.sessionStore.dispose();
+        this.engineStore.dispose();
         this.deviceStore.dispose();
     };
 
     /** Applies one `scrcpy-status` payload; exported for tests. */
     applySessionStatus = (data: SessionStatusEvent) => {
         if (data.type === 'downloading') {
-            this.engineStore.isDownloading = true;
-            this.engineStore.downloadError = null;
-            this.engineStore.downloadProgress = 0;
+            this.engineStore.handleDownloadStarted();
         } else if (data.type === 'download-progress') {
-            this.engineStore.downloadProgress = data.percent ?? 0;
+            this.engineStore.handleDownloadProgress(data.percent ?? 0);
         } else if (data.type === 'download-complete') {
-            this.engineStore.isDownloading = false;
-            this.engineStore.downloadError = null;
-            this.engineStore.downloadProgress = 100;
-            void this.deviceStore.refreshDevicesUntilSettled();
-            void this.engineStore.checkScrcpy();
+            this.engineStore.handleDownloadComplete();
         }
         if (!data.device || typeof data.running !== 'boolean') return;
 
@@ -354,7 +360,13 @@ class ScrcpyStore {
             }
         );
 
-        void Promise.all([status, windowPos, audioStatus])
+        const logLine = listen<string>('scrcpy-log', event => {
+            if (typeof event.payload !== 'string' || event.payload.length === 0) return;
+            const lines = event.payload.split(/\r?\n/).filter(line => line.length > 0);
+            if (lines.length > 0) this.logStore.add(lines);
+        });
+
+        void Promise.all([status, windowPos, audioStatus, logLine])
             .then(fns => {
                 if (this.mounted) this.unlisteners.push(...fns);
                 else fns.forEach(fn => fn());
@@ -519,6 +531,8 @@ class ScrcpyStore {
     refreshDevicesUntilSettled = (customPath?: string, attempts?: number, delayMs?: number) =>
         this.deviceStore.refreshDevicesUntilSettled(customPath, attempts, delayMs);
 
+    pollDevices = () => this.deviceStore.poll();
+
     pairDevice = async (ip: string, code: string, customPath?: string): Promise<CommandResult> => {
         try {
             const res = await invoke<CommandResult>('adb_pair', {
@@ -544,7 +558,7 @@ class ScrcpyStore {
     };
 
     connectDevice = async (ip: string, customPath?: string): Promise<CommandResult> => {
-        this.deviceStore.isRefreshing = true;
+        const release = this.deviceStore.acquireRefreshLease();
         try {
             const target = ip.includes(':') ? ip : `${ip}:5555`;
             let res = await invoke<CommandResult>('adb_connect', {
@@ -572,9 +586,8 @@ class ScrcpyStore {
             if (res.success) {
                 this.addLogs(t('logs.connectedSuccessfully', { ip: target }), 'ok');
                 this.addToHistory(target);
-                this.deviceStore.isRefreshing = false;
                 await new Promise(r => setTimeout(r, 1000));
-                this.deviceStore.isRefreshing = false;
+                release();
                 await this.refreshDevices(customPath || this.settings.config.scrcpyPath, true);
             } else {
                 const msgs = [t('logs.connectionFailed', { message: String(res.message) })];
@@ -591,7 +604,7 @@ class ScrcpyStore {
             this.addLogs(t('logs.connectionError', { error: String(e) }), 'err');
             return { success: false, message: String(e) };
         } finally {
-            this.deviceStore.isRefreshing = false;
+            release();
         }
     };
 
@@ -697,7 +710,7 @@ class ScrcpyStore {
 
     handleAutoUpdate = () => this.engineStore.handleAutoUpdate();
 
-    checkScrcpyUpdate = () => this.engineStore.checkScrcpyUpdate();
+    checkScrcpyUpdate = (force = false) => this.engineStore.checkScrcpyUpdate(force);
 }
 
 export const scrcpy = new ScrcpyStore();

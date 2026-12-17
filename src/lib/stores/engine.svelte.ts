@@ -6,6 +6,7 @@ import { showAlert } from '../alerts.svelte';
 import { t } from '../../i18n';
 import type { DownloadStatus, RenderDriverSupport } from '../types';
 import { safeGetItem, safeSetItem } from '../storage';
+import { openExternalUrl } from '../externalLinks';
 import type { LogStore } from './logs.svelte';
 import type { NotificationService } from '../notifications';
 import type { SettingsStore } from './settings.svelte';
@@ -25,21 +26,43 @@ export class EngineStore {
         supportedDrivers: []
     });
     isOnboardingOpen = $state(false);
-    appVersion = $state('1.0.0');
+    appVersion = $state('');
     appUpdate = $state<{ latest: string; notes: string } | null>(null);
 
+    private active = true;
     private downloading = false;
+    private downloadCompleted = false;
+    private autoUpdating = false;
     private scrcpyUpdateChecked = false;
+    private scrcpyUpdateCheckedKey: string | null = null;
+    private scrcpyUpdateCheck: Promise<void> | null = null;
+    private scrcpyUpdateCheckPending = false;
 
     constructor(
         private readonly settings: SettingsStore,
         private readonly logs: LogStore,
-        private readonly notifications: NotificationService
+        private readonly notifications: NotificationService,
+        private readonly onDownloadComplete?: () => void
     ) {}
+
+    activate() {
+        this.active = true;
+    }
+
+    dispose() {
+        this.active = false;
+        this.downloading = false;
+        this.isDownloading = false;
+        this.downloadCompleted = false;
+        this.autoUpdating = false;
+        this.scrcpyUpdateCheck = null;
+        this.scrcpyUpdateCheckPending = false;
+    }
 
     async loadVersion() {
         try {
-            this.appVersion = await getVersion();
+            const version = await getVersion();
+            if (this.active) this.appVersion = version;
         } catch (e) {
             console.error('Initialization failed:', e);
         }
@@ -47,21 +70,53 @@ export class EngineStore {
 
     async loadDefaultRecordPath() {
         const path = await invoke<string>('get_videos_dir').catch(() => '');
+        if (!this.active) return;
         this.settings.defaultRecordPath = path;
         if (!this.settings.config.recordPath && path) {
             this.settings.updateConfig({ recordPath: path });
         }
     }
 
-    downloadScrcpy = async () => {
-        if (this.downloading) return;
+    /** Backend-initiated download events (`scrcpy-status`). */
+    handleDownloadStarted = () => {
+        if (!this.active) return;
+        this.downloadCompleted = false;
+        this.isDownloading = true;
+        this.downloadError = null;
+        this.downloadProgress = 0;
+    };
+
+    handleDownloadProgress = (percent: number) => {
+        if (!this.active) return;
+        this.isDownloading = true;
+        this.downloadProgress = percent;
+    };
+
+    /** Called by both the `download-complete` event and the successful
+     *  `download_scrcpy` promise so a lost event cannot skip the refresh.
+     *  Idempotent until the next download starts. */
+    handleDownloadComplete = () => {
+        if (!this.active || this.downloadCompleted) return;
+        this.downloadCompleted = true;
+        this.isDownloading = false;
+        this.downloadError = null;
+        this.downloadProgress = 100;
+        this.onDownloadComplete?.();
+    };
+
+    downloadScrcpy = async (): Promise<boolean> => {
+        if (!this.active || this.downloading) return false;
         this.downloading = true;
+        this.downloadCompleted = false;
         try {
             this.isDownloading = true;
             this.downloadError = null;
             this.downloadProgress = 0;
             await invoke('download_scrcpy');
+            if (this.active) this.handleDownloadComplete();
+            return true;
         } catch (e) {
+            if (!this.active) return false;
             this.isDownloading = false;
             // Surface the backend reason (for example "stop all sessions
             // first") instead of a generic "Download failed".
@@ -72,17 +127,32 @@ export class EngineStore {
             if (!this.isOnboardingOpen) {
                 showAlert({ title: t('alerts.downloadFailedTitle'), message, kind: 'error' });
             }
+            return false;
         } finally {
             this.downloading = false;
+            // Normally the download-complete event clears this; also clear it
+            // here so a lost event cannot leave the UI stuck on "downloading".
+            if (this.active) this.isDownloading = false;
         }
     };
 
+    private localizeBinaryStatus(res: DownloadStatus): DownloadStatus {
+        if (res.found) return res;
+        const raw = (res.message ?? '').trim();
+        let message = t('header.scrcpyNotFound');
+        if (/^Failed to start scrcpy/i.test(raw)) message = t('header.scrcpyCheckFailed');
+        else if (raw === 'Loading...' || raw === t('common.loading')) message = t('common.loading');
+        return { ...res, message };
+    }
+
     checkScrcpy = async (customPath?: string): Promise<boolean> => {
+        if (!this.active) return false;
+        const pathToCheck =
+            customPath !== undefined ? customPath : this.settings.config.scrcpyPath;
         try {
-            const pathToCheck =
-                customPath !== undefined ? customPath : this.settings.config.scrcpyPath;
             const res = await invoke<DownloadStatus>('check_scrcpy', { customPath: pathToCheck });
-            this.scrcpyStatus = res;
+            if (!this.active) return false;
+            this.scrcpyStatus = this.localizeBinaryStatus(res);
 
             if (res.found) {
                 try {
@@ -90,6 +160,7 @@ export class EngineStore {
                         'get_render_drivers',
                         { customPath: pathToCheck }
                     );
+                    if (!this.active) return false;
                     this.renderDriverSupport = {
                         hostOs: renderRes?.hostOs || 'unknown',
                         supportsRenderDriver: !!renderRes?.supportsRenderDriver,
@@ -98,6 +169,7 @@ export class EngineStore {
                             : []
                     };
                 } catch {
+                    if (!this.active) return false;
                     this.renderDriverSupport = {
                         hostOs: 'unknown',
                         supportsRenderDriver: false,
@@ -115,9 +187,12 @@ export class EngineStore {
             if (!res.found && safeGetItem('scrcpy_onboarding_done') !== 'true') {
                 this.isOnboardingOpen = true;
             }
-            if (res.found) void this.checkScrcpyUpdate();
+            // A path change or completed download must be allowed to re-check
+            // for scrcpy updates, but concurrent checks stay coalesced.
+            if (res.found) void this.checkScrcpyUpdate(true);
             return res.found;
         } catch (e) {
+            if (!this.active) return false;
             this.scrcpyStatus = {
                 found: false,
                 message: t('logs.genericError', { error: String(e) })
@@ -159,10 +234,11 @@ export class EngineStore {
     };
 
     checkForAppUpdate = async (silent: boolean) => {
-        if (!isTauri()) return null;
+        if (!this.active || !isTauri()) return null;
         try {
             const { check } = await import('@tauri-apps/plugin-updater');
             const update = await check();
+            if (!this.active) return null;
             const info = update ? { latest: update.version, notes: update.body ?? '' } : null;
             const previous = this.appUpdate?.latest;
             this.appUpdate = info;
@@ -181,7 +257,7 @@ export class EngineStore {
             }
             return info;
         } catch {
-            if (!silent) {
+            if (!silent && this.active) {
                 showAlert({
                     title: t('alerts.appCheckFailedTitle'),
                     message: t('alerts.appCheckFailedMsg'),
@@ -217,9 +293,8 @@ export class EngineStore {
                 try {
                     await invoke('open_app_release');
                 } catch {
-                    window.open(
-                        'https://github.com/yanhenrique-dev/OpenScrcpy/releases/latest',
-                        '_blank'
+                    await openExternalUrl(
+                        'https://github.com/yanhenrique-dev/OpenScrcpy/releases/latest'
                     );
                 }
             }
@@ -227,10 +302,13 @@ export class EngineStore {
     };
 
     handleAutoUpdate = async () => {
+        if (!this.active || this.autoUpdating) return;
+        this.autoUpdating = true;
         try {
             const { check } = await import('@tauri-apps/plugin-updater');
             const { relaunch } = await import('@tauri-apps/plugin-process');
             const update = await check();
+            if (!this.active) return;
             if (!update) {
                 showAlert({
                     title: t('alerts.appUpToDateTitle'),
@@ -244,6 +322,7 @@ export class EngineStore {
             let lastShownPct = -1;
             const fmtMb = (bytes: number) => (bytes / (1024 * 1024)).toFixed(1);
             await update.downloadAndInstall(event => {
+                if (!this.active) return;
                 if (event.event === 'Started') {
                     total = event.data.contentLength ?? 0;
                     if (total > 0) {
@@ -273,54 +352,93 @@ export class EngineStore {
                     }
                 }
             });
+            if (!this.active) return;
             showAlert({
                 title: t('header.autoInstalled'),
                 message: t('header.autoRestarting'),
                 kind: 'success'
             });
             await new Promise(resolve => setTimeout(resolve, 1200));
-            await relaunch();
+            if (this.active) await relaunch();
         } catch (e) {
-            showAlert({
-                title: t('header.autoFailTitle'),
-                message: `${t('header.autoFailMsg')}\n\n${t('alerts.wirelessConsoleLabel')}: ${String(e)}`,
-                kind: 'warning'
-            });
+            if (this.active) {
+                showAlert({
+                    title: t('header.autoFailTitle'),
+                    message: `${t('header.autoFailMsg')}\n\n${t('alerts.wirelessConsoleLabel')}: ${String(e)}`,
+                    kind: 'warning'
+                });
+            }
+        } finally {
+            this.autoUpdating = false;
         }
     };
 
-    checkScrcpyUpdate = async () => {
-        if (this.scrcpyUpdateChecked || !this.scrcpyStatus.found || this.isDownloading) return;
+    checkScrcpyUpdate = async (force = false): Promise<void> => {
+        if (!this.active || !this.scrcpyStatus.found || this.isDownloading) return;
+        const customPath = this.settings.config.scrcpyPath;
+        const key = customPath ?? '';
+        if (force) {
+            this.scrcpyUpdateChecked = false;
+            this.scrcpyUpdateCheckedKey = null;
+        }
+        if (this.scrcpyUpdateCheck) {
+            if (force) this.scrcpyUpdateCheckPending = true;
+            return this.scrcpyUpdateCheck;
+        }
+        if (this.scrcpyUpdateChecked && this.scrcpyUpdateCheckedKey === key) return;
         this.scrcpyUpdateChecked = true;
-        try {
-            const updateRes = await invoke<{
-                update_available?: boolean;
-                local_version?: string;
-                latest_version?: string;
-            }>('check_scrcpy_update', {
-                customPath: this.settings.config.scrcpyPath
-            });
-            if (updateRes && updateRes.update_available) {
-                showAlert({
-                    title: t('alerts.updateAvailableTitle'),
-                    message: t('alerts.updateAvailableMessage', {
-                        local: updateRes.local_version || 'unknown',
-                        latest: updateRes.latest_version || 'unknown'
-                    }),
-                    kind: 'info',
-                    actionLabel: t('alerts.updateBtn'),
-                    onAction: async () => {
-                        if (this.settings.config.scrcpyPath) {
-                            this.settings.updateConfig({ scrcpyPath: undefined });
-                        }
-                        await this.downloadScrcpy();
-                    },
-                    showCancel: true,
-                    cancelLabel: t('alerts.cancelBtn')
-                });
+        this.scrcpyUpdateCheckedKey = key;
+
+        let tracked: Promise<void>;
+        tracked = (async () => {
+            try {
+                const updateRes = await invoke<{
+                    update_available?: boolean;
+                    local_version?: string;
+                    latest_version?: string;
+                }>('check_scrcpy_update', { customPath });
+                if (!this.active) return;
+                if (updateRes && updateRes.update_available) {
+                    showAlert({
+                        title: t('alerts.updateAvailableTitle'),
+                        message: t('alerts.updateAvailableMessage', {
+                            local: updateRes.local_version || 'unknown',
+                            latest: updateRes.latest_version || 'unknown'
+                        }),
+                        kind: 'info',
+                        actionLabel: t('alerts.updateBtn'),
+                        onAction: async () => {
+                            if (!this.active || this.downloading) return;
+                            const previousPath = this.settings.config.scrcpyPath;
+                            if (previousPath) {
+                                this.settings.updateConfig({ scrcpyPath: undefined });
+                            }
+                            const succeeded = await this.downloadScrcpy();
+                            if (!succeeded && previousPath && this.active) {
+                                this.settings.updateConfig({ scrcpyPath: previousPath });
+                                void this.checkScrcpy(previousPath);
+                            }
+                        },
+                        showCancel: true,
+                        cancelLabel: t('alerts.cancelBtn')
+                    });
+                }
+            } catch (e) {
+                // Allow a later check (path change, retry) after a transient error.
+                if (this.scrcpyUpdateCheckedKey === key) {
+                    this.scrcpyUpdateChecked = false;
+                    this.scrcpyUpdateCheckedKey = null;
+                }
+                console.error('Failed to check for scrcpy updates:', e);
             }
-        } catch (e) {
-            console.error('Failed to check for scrcpy updates:', e);
+        })().finally(() => {
+            if (this.scrcpyUpdateCheck === tracked) this.scrcpyUpdateCheck = null;
+        });
+        this.scrcpyUpdateCheck = tracked;
+        await tracked;
+        if (this.scrcpyUpdateCheckPending) {
+            this.scrcpyUpdateCheckPending = false;
+            await this.checkScrcpyUpdate(true);
         }
     };
 }

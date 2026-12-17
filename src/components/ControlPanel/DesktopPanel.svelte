@@ -7,6 +7,7 @@
     import BitrateSlider from './BitrateSlider.svelte';
     import type { ConfigFieldSetter, ScrcpyConfig } from '../../lib/types';
     import type { RendererOption } from './rendererOptions';
+    import { isValidBackgroundColor } from '../../lib/config';
     import { t } from '../../i18n';
 
     interface Props {
@@ -17,6 +18,15 @@
     }
 
     let { config, setConfig, handleChange, rendererOptions }: Props = $props();
+
+    const invalidBackground = $derived(
+        !!config.backgroundColor?.trim() && !isValidBackgroundColor(config.backgroundColor)
+    );
+    const backgroundSwatch = $derived(
+        isValidBackgroundColor(config.backgroundColor)
+            ? (config.backgroundColor ?? '').trim()
+            : '#222222'
+    );
 
     const vdPreset = $derived.by(() => {
         const w = config.vdWidth;
@@ -120,6 +130,22 @@
                 ]}
             />
         </div>
+
+        <div class="space-y-1">
+            <div class="flex items-center gap-1.5">
+                <label class="ds-label" for="cp-vd-name">{t('controlPanel.virtualDisplayName')}</label>
+                <Tooltip text={t('controlPanel.virtualDisplayNameTooltip')} placement="top" />
+            </div>
+            <input
+                id="cp-vd-name"
+                type="text"
+                maxlength="64"
+                placeholder="scrcpy"
+                value={config.vdName || ''}
+                oninput={(e) => handleChange('vdName', (e.currentTarget as HTMLInputElement).value)}
+                class="ds-input w-full"
+            />
+        </div>
     </div>
 
     <div class="space-y-2.5">
@@ -133,15 +159,16 @@
             <div class="flex items-center gap-2">
                 <div
                     class="shrink-0"
-                    style="width: 20px; height: 20px; border-radius: var(--radius-sm); border: 1px solid var(--border-base); background-color: {config.backgroundColor || '#222222'}"
+                    style="width: 20px; height: 20px; border-radius: var(--radius-sm); border: 1px solid var(--border-base); background-color: {backgroundSwatch}"
                 ></div>
                 <input
                     id="cp-background-color"
                     type="text"
                     placeholder="#1a1a1a"
                     value={config.backgroundColor || ''}
+                    aria-invalid={invalidBackground ? 'true' : undefined}
                     oninput={(e) => handleChange('backgroundColor', (e.currentTarget as HTMLInputElement).value)}
-                    class="ds-input flex-1 font-mono"
+                    class="ds-input flex-1 font-mono {invalidBackground ? 'ds-input-error' : ''}"
                 />
                 {#if config.backgroundColor}
                     <button type="button" onclick={() => handleChange('backgroundColor', '')} class="ds-btn-tertiary">

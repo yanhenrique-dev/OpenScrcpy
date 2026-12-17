@@ -72,6 +72,27 @@ export function sanitizeWindowPositions(value: unknown): WindowPositions {
     return out;
 }
 
+/** Redact identifiers that can leak through diagnostic text: IPv4/IPv6
+ *  addresses, mDNS/ADB serials, Android serials and personal filesystem paths. */
+export function redactDiagnosticText(text: string): string {
+    return text
+        .replace(/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b/g, '<redacted-ip>')
+        .replace(/\[[0-9a-fA-F:]+\](?::\d{1,5})?/g, '<redacted-ip>')
+        .replace(/adb-[A-Za-z0-9._-]+/g, '<redacted-device>')
+        .replace(/emulator-\d+/g, '<redacted-device>')
+        .replace(/[A-Za-z]:\\[^\s"'`]+/g, '<redacted-path>')
+        .replace(
+            /\/(?:home|Users|tmp|var|opt|mnt|media|root|etc|usr|private|sdcard|storage)\/[^\s"'`]+/g,
+            '<redacted-path>'
+        )
+        .replace(/\b(?=[A-Z0-9]*\d)[A-Z0-9]{8,}\b/g, '<redacted-device>');
+}
+
+/** Returns copies of log entries with identifiers and paths redacted. */
+export function redactLogs<T extends { text: string }>(entries: readonly T[]): T[] {
+    return entries.map(entry => ({ ...entry, text: redactDiagnosticText(entry.text) }));
+}
+
 /** Remove device identifiers and personal paths from a diagnostics snapshot.
  *  The config shape is intentionally kept so support can still see settings. */
 function redactStoredValue(key: string, value: string): string {

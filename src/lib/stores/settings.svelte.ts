@@ -26,7 +26,11 @@ export class SettingsStore {
     load() {
         const savedConfig = loadStoredJSON<Partial<ScrcpyConfig> | null>('scrcpy_config', null);
         this.config = normalizeConfig(savedConfig);
-        this.colorMode = (safeGetItem('scrcpy_color_mode') as ColorMode) || 'system';
+        const savedColorMode = safeGetItem('scrcpy_color_mode');
+        this.colorMode =
+            savedColorMode === 'light' || savedColorMode === 'dark' || savedColorMode === 'system'
+                ? savedColorMode
+                : 'system';
         this.historyDevices = loadStoredStringArray('scrcpy_history', []).slice(0, 10);
         this.windowPositions = sanitizeWindowPositions(
             loadStoredJSON<unknown>('scrcpy_window_positions', {})

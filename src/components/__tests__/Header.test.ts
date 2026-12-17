@@ -43,4 +43,27 @@ describe('Header', () => {
         await fireEvent.click(screen.getByLabelText('Language: en'));
         expect(screen.getByRole('listbox')).toBeInTheDocument();
     });
+
+    it('omits the version badge when version is empty', () => {
+        render(Header, { props: { ...props(), version: '' } });
+
+        expect(screen.queryByText(/^V\d/)).not.toBeInTheDocument();
+    });
+
+    it('exposes the color modes as an accessible roving tablist', async () => {
+        const p = props();
+        render(Header, { props: p });
+
+        const tablist = screen.getByRole('tablist', { name: 'Color mode' });
+        expect(tablist).toBeInTheDocument();
+
+        const tabs = screen.getAllByRole('tab');
+        expect(tabs).toHaveLength(3);
+        expect(screen.getByRole('tab', { name: 'System' })).toHaveAttribute('tabindex', '0');
+        expect(screen.getByRole('tab', { name: 'Light' })).toHaveAttribute('tabindex', '-1');
+        expect(screen.getByRole('tab', { name: 'Dark' })).toHaveAttribute('tabindex', '-1');
+
+        await fireEvent.keyDown(tablist, { key: 'ArrowRight' });
+        expect(p.onColorModeChange).toHaveBeenCalledWith('light');
+    });
 });

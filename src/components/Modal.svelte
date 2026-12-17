@@ -41,14 +41,68 @@
 
     $effect(() => {
         if (!isOpen) return;
+        const dialog = dialogRef;
+        if (!dialog) return;
         const previouslyFocused = document.activeElement as HTMLElement | null;
-        const target =
+
+        const findFocusTarget = (): HTMLElement | null =>
             initialFocusRef ??
-            dialogRef?.querySelector<HTMLElement>('[data-autofocus]:not([disabled])') ??
-            dialogRef?.querySelector<HTMLElement>(FOCUSABLE) ??
-            dialogRef;
-        target?.focus();
+            dialog.querySelector<HTMLElement>('[data-autofocus]:not([disabled])') ??
+            dialog.querySelector<HTMLElement>(FOCUSABLE) ??
+            dialog;
+
+        const isUsableFocus = (active: HTMLElement | null): boolean =>
+            !!active &&
+            active !== document.body &&
+            dialog.contains(active) &&
+            !(active as HTMLButtonElement).disabled &&
+            active.getAttribute('aria-disabled') !== 'true';
+
+        let autoFocused: HTMLElement | null = null;
+        const focusTarget = (force = false) => {
+            const target = findFocusTarget();
+            if (!target) return;
+            const active = document.activeElement as HTMLElement | null;
+            if (!force && isUsableFocus(active)) {
+                // Keep the user's focus unless the dialog has a different
+                // autofocus target and focus is still on our initial pick.
+                if (active !== autoFocused || active === target) return;
+                if (!target.hasAttribute('data-autofocus')) return;
+            }
+            target.focus();
+            autoFocused = document.activeElement as HTMLElement | null;
+        };
+
+        focusTarget(true);
+
+        let observer: MutationObserver | null = null;
+        const onUserInteraction = () => {
+            autoFocused = null;
+        };
+        dialog.addEventListener('pointerdown', onUserInteraction);
+        dialog.addEventListener('keydown', onUserInteraction);
+        if (typeof MutationObserver !== 'undefined') {
+            observer = new MutationObserver(() => {
+                if (!dialog.isConnected) return;
+                const active = document.activeElement as HTMLElement | null;
+                if (!isUsableFocus(active)) {
+                    focusTarget(true);
+                    return;
+                }
+                if (active === autoFocused) focusTarget();
+            });
+            observer.observe(dialog, {
+                childList: true,
+                subtree: true,
+                attributes: true,
+                attributeFilter: ['data-autofocus', 'disabled']
+            });
+        }
+
         return () => {
+            observer?.disconnect();
+            dialog.removeEventListener('pointerdown', onUserInteraction);
+            dialog.removeEventListener('keydown', onUserInteraction);
             previouslyFocused?.focus?.();
         };
     });
