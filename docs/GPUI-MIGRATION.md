@@ -188,7 +188,7 @@ gaps listed in the notes, **Todo** = not started.
 | Settings store | `settings.svelte.ts` | `core::storage` + `AppView` | Done |
 | Devices store | `devices.svelte.ts` | `AppView` + `platform::devices` | Done |
 | Session store | `session.svelte.ts` | `AppView` + `platform::session`/`mic` | Done |
-| Engine store | `engine.svelte.ts` | `AppView` + `platform::binaries`/`updater` | Partial — app update checks GitHub releases, downloads the Linux AppImage, verifies the embedded-key Minisign signature/version, atomically replaces the backing AppImage/executable and restarts; the release workflow still publishes the Tauri bundle until cutover |
+| Engine store | `engine.svelte.ts` | `AppView` + `platform::binaries`/`updater` | Done — app update checks GitHub releases, downloads the Linux AppImage, verifies the embedded-key Minisign signature/version, atomically replaces the AppImage/executable and restarts; `GPUI Release CI (Linux)` packages and signs the GPUI AppImage + `.sig` on `v*` tags |
 | Logs store | `logs.svelte.ts` | `core::logs::LogStore` | Done |
 | Notifications | `notifications.ts` | `core::notifications` + `platform::notifications` | Done |
 | Storage/redaction | `storage.ts` | `core::storage` + `platform::storage` | Done |
@@ -237,11 +237,11 @@ A component may move from **Partial** to **Done** in manual sign-off only when:
 
 ## Known gaps before cutover
 
-- **Update release pipeline**: the GPUI shell now downloads, Minisign-verifies
-  (same embedded key, version-bound trusted comment), atomically replaces the
-  backing AppImage/executable and restarts. The release workflow still builds
-  the Tauri bundle; at cutover it must publish the GPUI AppImage and a matching
-  `.AppImage.sig` signed with the same key so updates fetch a GPUI binary.
+- **Update release pipeline**: resolved in 2.1.1 — `.github/workflows/gpui-release.yml`
+  builds and packages the GPUI AppImage on `v*` tags, signs it with the project
+  Minisign key (version-bound trusted comment) and publishes the AppImage,
+  `.AppImage.sig` and `SHA256SUMS.txt`. The legacy Tauri workflow is kept as a
+  manual `workflow_dispatch` only.
 - **Window chrome**: client-side title bar with custom header + window
   controls is implemented via GPUI Kit `TitleBar`; GPUI falls back to server
   decorations (and hides the custom controls) on X11 sessions without a

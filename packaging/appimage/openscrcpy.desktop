@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=OpenScrcpy
+GenericName=Android Device Manager
+Comment=A modern desktop GUI for controlling Android devices
+Exec=openscrcpy
+Icon=openscrcpy
+Terminal=false
+Categories=Utility;Development;
+Keywords=android;scrcpy;adb;mirror;webcam;
+StartupNotify=true
+StartupWMClass=openscrcpy
