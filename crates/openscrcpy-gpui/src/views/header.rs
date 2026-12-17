@@ -137,11 +137,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> TitleBar
             .icon(Icon::new(IconName::Globe))
             .label(locale_code.clone())
             .accessibility_label(format!("{lang_label}: {locale_code}"))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.show_lang_menu = !this.show_lang_menu;
-                this.show_engine_menu = false;
-                cx.notify();
-            })),
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_lang_menu(cx))),
     );
 
     // ── scrcpy engine menu trigger ──────────────────────────────────────

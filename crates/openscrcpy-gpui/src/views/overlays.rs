@@ -3,11 +3,10 @@
 
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::Input;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::*;
 
-use crate::app::{AlertAction, AppView};
+use crate::app::AppView;
 use crate::theme::Tokens;
 use crate::views::header::localized_status_message;
 use crate::views::sidebar::render_pairing_modal;
@@ -49,7 +48,8 @@ fn modal_panel(
         .role(Role::Dialog)
 }
 
-pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
+pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<AppView>) -> Div {
+    let viewport = window.viewport_size();
     let mut layer = div()
         .absolute()
         .top_0()
@@ -84,8 +84,9 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             .occlude()
             .role(Role::ListBox)
             .aria_label(view.tr("header.languageLabel"));
-        for (locale, label) in view.available_locales() {
+        for (index, (locale, label)) in view.available_locales().into_iter().enumerate() {
             let selected = view.i18n.locale() == locale;
+            let highlighted = view.lang_menu_highlight == index;
             let mut item = div()
                 .id(ElementId::Name(format!("lang-{}", locale.code()).into()))
                 .test_support()
@@ -102,8 +103,12 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                     this.show_lang_menu = false;
                     this.set_locale(locale, window, cx);
                 }));
-            item = if selected {
+            item = if selected && highlighted {
                 item.bg(t.primary).text_color(t.on_primary)
+            } else if selected {
+                item.text_color(t.primary)
+            } else if highlighted {
+                item.bg(t.bg_input).text_color(t.text_base)
             } else {
                 item.text_color(t.text_base).hover(|s| s.bg(t.bg_input))
             };
@@ -216,12 +221,14 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     if let Some(menu_state) = &view.open_menu {
         let title = menu_state.title.clone();
         let options = menu_state.options.clone();
+        let option_count = options.len();
         let selected = menu_state.selected.clone();
         let mut picker = modal_panel("menu-picker", t, 360.)
             .aria_label(title.clone())
             .child(label_text(title, t));
-        for (value, label) in options {
+        for (index, (value, label)) in options.into_iter().enumerate() {
             let is_selected = value == selected;
+            let is_highlighted = menu_state.highlighted == index;
             let value_for_click = value.clone();
             let mut row = div()
                 .id(ElementId::Name(format!("menu-option-{value}").into()))
@@ -239,8 +246,12 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                     let value = value_for_click.clone();
                     this.choose_menu_value(value, cx);
                 }));
-            row = if is_selected {
+            row = if is_selected && is_highlighted {
                 row.bg(t.primary).text_color(t.on_primary)
+            } else if is_selected {
+                row.text_color(t.primary)
+            } else if is_highlighted {
+                row.bg(t.bg_input).text_color(t.text_base)
             } else {
                 row.text_color(t.text_base).hover(|s| s.bg(t.bg_input))
             };
@@ -254,7 +265,23 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                     .on_click(cx.listener(|this, _, _, cx| this.close_menu(cx))),
             ),
         );
-        layer = layer.child(backdrop().child(picker));
+        if let Some(anchor) = view.menu_anchor {
+            let height_estimate = 150.0 + option_count as f32 * 31.0;
+            let (x, y) = anchored_picker_position(anchor, viewport, 360.0, height_estimate);
+            let outside = div()
+                .id("menu-picker-outside")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .occlude()
+                .on_click(cx.listener(|this, _, _, cx| this.close_menu(cx)));
+            layer = layer
+                .child(outside)
+                .child(picker.absolute().top(px(y)).left(px(x)).occlude());
+        } else {
+            layer = layer.child(backdrop().child(picker));
+        }
     }
 
     // ── Alert host ───────────────────────────────────────────────────────
@@ -591,31 +618,34 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     layer
 }
 
+pub(crate) fn anchored_picker_position(
+    anchor: Point<Pixels>,
+    viewport: Size<Pixels>,
+    width: f32,
+    height: f32,
+) -> (f32, f32) {
+    const MARGIN: f32 = 8.0;
+    let viewport_width = viewport.width.as_f32();
+    let viewport_height = viewport.height.as_f32();
+    let max_x = (viewport_width - width - MARGIN).max(MARGIN);
+    let x = (anchor.x.as_f32() - width / 2.0).clamp(MARGIN, max_x);
+    let height = height.min((viewport_height - MARGIN * 2.0).max(0.0));
+    let below = anchor.y.as_f32() + 8.0;
+    let above = anchor.y.as_f32() - height - 8.0;
+    let y = if below + height <= viewport_height - MARGIN {
+        below
+    } else if above >= MARGIN {
+        above
+    } else {
+        (viewport_height - height - MARGIN).max(MARGIN)
+    };
+    (x, y)
+}
+
 fn panel_custom(t: &Tokens) -> Div {
     panel(t)
         .bg(t.bg_input)
         .border_1()
         .border_color(t.border_base)
         .rounded(px(4.))
-}
-
-pub fn handle_escape(view: &mut AppView, cx: &mut Context<AppView>) {
-    if view.open_menu.is_some() {
-        view.close_menu(cx);
-    } else if view.alert.open {
-        view.close_alert();
-    } else if view.show_help {
-        view.show_help = false;
-    } else if view.show_about {
-        view.show_about = false;
-    } else if view.pairing_target.is_some() {
-        view.pairing_target = None;
-    } else if view.show_lang_menu {
-        view.show_lang_menu = false;
-    } else if view.show_engine_menu {
-        view.show_engine_menu = false;
-    }
-    let _ = AlertAction::Close;
-    let _ = Input::new;
-    cx.notify();
 }

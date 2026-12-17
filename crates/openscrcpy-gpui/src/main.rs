@@ -9,6 +9,7 @@ mod widgets;
 #[cfg(test)]
 mod tests;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::component::TitleBar;
@@ -79,8 +80,73 @@ pub(crate) fn save_main_window_geometry(store: &FileStore, window: &Window) {
     }
 }
 
+fn panic_payload_message(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else if let Some(message) = payload.downcast_ref::<&str>() {
+        (*message).to_string()
+    } else {
+        "Unknown panic".to_string()
+    }
+}
+
+fn write_crash_report(app_data_dir: &std::path::Path, message: &str) {
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let report = serde_json::json!({
+        "timestamp": chrono::Utc::now().to_rfc3339(),
+        "appVersion": env!("CARGO_PKG_VERSION"),
+        "error": openscrcpy_core::storage::redact_diagnostic_text(message),
+    });
+    let path = app_data_dir.join(format!("openscrcpy-crash-{timestamp}.json"));
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(bytes) = serde_json::to_vec_pretty(&report) {
+        let _ = std::fs::write(&path, bytes);
+    }
+    eprintln!("OpenScrcpy crashed: {message}");
+    eprintln!("Crash report written to {}", path.display());
+}
+
+/// Relaunches the current binary (or the backing AppImage) with the same
+/// arguments. Used by the error boundary and after in-app updates.
+pub(crate) fn restart_process() -> Result<(), String> {
+    let program = std::env::var_os("APPIMAGE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::current_exe().unwrap_or_else(|_| PathBuf::from("openscrcpy")));
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    #[cfg(unix)]
+    {
+        // Wait for this process (and its single-instance socket) to exit
+        // before launching the replacement so the new instance is primary.
+        let script = "while kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; shift; exec \"$@\"";
+        std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(script)
+            .arg("openscrcpy-restart")
+            .arg(std::process::id().to_string())
+            .arg(&program)
+            .args(&args)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("Could not restart OpenScrcpy: {error}"))
+    }
+    #[cfg(not(unix))]
+    {
+        std::process::Command::new(program)
+            .args(&args)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("Could not restart OpenScrcpy: {error}"))
+    }
+}
+
 fn main() {
     let paths = HostPaths::resolve();
+    let app_data_dir = paths.app_data_dir.clone();
     download::init_install_dir(Some(paths.app_data_dir.clone()));
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -107,70 +173,76 @@ fn main() {
     }
 
     let state_for_app = Arc::clone(&state);
-    gpui_kit::application()
-        .with_assets(gpui_kit::assets::AllAssets)
-        .run(move |cx| {
-            gpui_kit::init(cx);
+    let run_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        gpui_kit::application()
+            .with_assets(gpui_kit::assets::AllAssets)
+            .run(move |cx| {
+                gpui_kit::init(cx);
 
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(window_bounds(
-                    saved_window.clone(),
-                    cx,
-                ))),
-                window_min_size: Some(size(px(960.), px(640.))),
-                app_id: Some("openscrcpy".to_string()),
-                window_decorations: Some(WindowDecorations::Client),
-                titlebar: Some(TitleBar::title_bar_options()),
-                app_owns_titlebar_drag: true,
-                ..Default::default()
-            };
-
-            let (ui_tx, ui_rx) = unbounded_channel();
-            let state_for_window = Arc::clone(&state_for_app);
-            let store_for_window = Arc::clone(&store);
-            let rt_for_window = rt.clone();
-            let tx_for_window = ui_tx.clone();
-            let single_instance = single_instance;
-            let (handle, view) = gpui_kit::open_window(options, cx, move |window, cx| {
-                window.set_window_title("OpenScrcpy");
-
-                cx.new(|cx| {
-                    AppView::new_with_single_instance(
-                        state_for_window,
-                        store_for_window,
-                        rt_for_window,
-                        tx_for_window,
-                        ui_rx,
-                        Some(single_instance),
-                        window,
+                let options = WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(window_bounds(
+                        saved_window.clone(),
                         cx,
-                    )
+                    ))),
+                    window_min_size: Some(size(px(960.), px(640.))),
+                    app_id: Some("openscrcpy".to_string()),
+                    window_decorations: Some(WindowDecorations::Client),
+                    titlebar: Some(TitleBar::title_bar_options()),
+                    app_owns_titlebar_drag: true,
+                    ..Default::default()
+                };
+
+                let (ui_tx, ui_rx) = unbounded_channel();
+                let state_for_window = Arc::clone(&state_for_app);
+                let store_for_window = Arc::clone(&store);
+                let rt_for_window = rt.clone();
+                let tx_for_window = ui_tx.clone();
+                let single_instance = single_instance;
+                let (handle, view) = gpui_kit::open_window(options, cx, move |window, cx| {
+                    window.set_window_title("OpenScrcpy");
+
+                    cx.new(|cx| {
+                        AppView::new_with_single_instance(
+                            state_for_window,
+                            store_for_window,
+                            rt_for_window,
+                            tx_for_window,
+                            ui_rx,
+                            Some(single_instance),
+                            window,
+                            cx,
+                        )
+                    })
                 })
-            })
-            .expect("failed to open main window");
+                .expect("failed to open main window");
 
-            view.update(cx, |view, cx| {
-                view.window_handle = Some(handle);
-                view.initialize(cx);
-            });
+                view.update(cx, |view, cx| {
+                    view.window_handle = Some(handle);
+                    view.initialize(cx);
+                });
 
-            // Background mode: closing the window minimizes it instead of exiting;
-            // otherwise closing saves the geometry and runs the quit teardown
-            // (`on_app_quit`).
-            let view_for_close = view.clone();
-            let _ = handle.update(cx, |_, window, cx| {
-                window.on_window_should_close(cx, move |window, cx| {
-                    let background = view_for_close.read(cx).background_mode;
-                    if background {
-                        window.minimize_window();
-                        return false;
-                    }
-                    let store = view_for_close.read(cx).store.clone();
-                    save_main_window_geometry(store.as_ref(), window);
-                    true
+                // Background mode: closing the window minimizes it instead of exiting;
+                // otherwise closing saves the geometry and runs the quit teardown
+                // (`on_app_quit`).
+                let view_for_close = view.clone();
+                let _ = handle.update(cx, |_, window, cx| {
+                    window.on_window_should_close(cx, move |window, cx| {
+                        let background = view_for_close.read(cx).background_mode;
+                        if background {
+                            window.minimize_window();
+                            return false;
+                        }
+                        let store = view_for_close.read(cx).store.clone();
+                        save_main_window_geometry(store.as_ref(), window);
+                        true
+                    });
                 });
             });
-        });
+    }));
+    if let Err(payload) = run_result {
+        let message = panic_payload_message(payload.as_ref());
+        write_crash_report(&app_data_dir, &message);
+    }
 
     // Application loop finished: make sure no child survives.
     session::teardown_sessions(&state);

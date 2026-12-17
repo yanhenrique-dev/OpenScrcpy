@@ -52,8 +52,8 @@ the workspace build stays independent.
 
 Validated in the Rust 1.98.0 toolchain on Linux:
 
-- `cargo test --workspace`: **137 tests passing**
-  (105 core + 22 platform + 10 GPUI UI/unit tests).
+- `cargo test --workspace`: **149 tests passing**
+  (105 core + 30 platform + 14 GPUI UI/unit tests).
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 - `cargo check -p openscrcpy-gpui` (without test-support) and
   `cargo build -p openscrcpy-gpui`: compile cleanly.
@@ -64,7 +64,9 @@ Validated in the Rust 1.98.0 toolchain on Linux:
   desktop and microphone modes, light/dark themes, pt-BR and RTL Arabic,
   custom client-side title bar (no native decoration in KWin), the KWin
   `dev.yanhenrique.openscrcpy.WindowPositions` D-Bus service, config
-  debounce persistence, and the desktop sliders/preset flow.
+  debounce persistence, the desktop sliders/preset flow, and PipeWire 1.6 +
+  SDL3 native virtual-mic routing (the route watcher now resolves SDL3's
+  pulse client PID via `pactl list clients`).
 
 ### Core (`crates/openscrcpy-core`)
 
@@ -170,13 +172,13 @@ gaps listed in the notes, **Todo** = not started.
 
 | Component | Reference | GPUI counterpart | Status |
 | --- | --- | --- | --- |
-| Modal / ThemedModal / SheetModal | `Modal.svelte`, `ThemedModal.svelte`, `SheetModal.svelte` | custom overlay `modal_panel` / `backdrop` | Partial — Escape/backdrop focus polish pending |
-| Select | `Select.svelte` | `select_trigger` + picker overlay (`open_config_select`) | Partial — centered picker rather than anchored menu; live keyboard nav polish pending |
+| Modal / ThemedModal / SheetModal | `Modal.svelte`, `ThemedModal.svelte`, `SheetModal.svelte` | custom overlay `modal_panel` / `backdrop` | Partial — Escape is intercepted globally (even from focused inputs); focus trap and initial button focus in modal dialogs still need a manual accessibility pass |
+| Select | `Select.svelte` | `select_trigger` + anchored picker overlay (`open_config_select`) | Done — anchored under the trigger with viewport clamping and outside-click close; keyboard nav (`Up`/`Down`/`Home`/`End`/`Enter`/`Space`/`Escape`/`Tab`) with highlighted option |
 | SliderRow | `SliderRow.svelte` | GPUI Kit `Slider` (`vd_slider_row` / bitrate / zoom) | Done |
 | SwitchRow | `SwitchRow.svelte` | GPUI Kit `Switch` via `switch_row` / `switch_row_state` | Done |
 | ProgressBar | `ProgressBar.svelte` | GPUI Kit `Progress` | Done |
 | Tooltip | `Tooltip.svelte` | inline descriptions / GPUI tooltips not yet on every row | Partial |
-| ErrorBoundary | `ErrorBoundary.svelte` | GPUI panic boundary not implemented | Todo |
+| ErrorBoundary | `ErrorBoundary.svelte` | `root.rs` render boundary + `main.rs` crash report | Done — catches render panics, shows the fallback error card, exports redacted diagnostics JSON, and relaunches after the old process exits; uncaught panics write `openscrcpy-crash-*.json` |
 
 ### Behavioural modules
 
@@ -186,7 +188,7 @@ gaps listed in the notes, **Todo** = not started.
 | Settings store | `settings.svelte.ts` | `core::storage` + `AppView` | Done |
 | Devices store | `devices.svelte.ts` | `AppView` + `platform::devices` | Done |
 | Session store | `session.svelte.ts` | `AppView` + `platform::session`/`mic` | Done |
-| Engine store | `engine.svelte.ts` | `AppView` + `platform::binaries`/`updater` | Partial — app update check + release link; automatic signed update install pending |
+| Engine store | `engine.svelte.ts` | `AppView` + `platform::binaries`/`updater` | Partial — app update checks GitHub releases, downloads the Linux AppImage, verifies the embedded-key Minisign signature/version, atomically replaces the backing AppImage/executable and restarts; the release workflow still publishes the Tauri bundle until cutover |
 | Logs store | `logs.svelte.ts` | `core::logs::LogStore` | Done |
 | Notifications | `notifications.ts` | `core::notifications` + `platform::notifications` | Done |
 | Storage/redaction | `storage.ts` | `core::storage` + `platform::storage` | Done |
@@ -235,22 +237,24 @@ A component may move from **Partial** to **Done** in manual sign-off only when:
 
 ## Known gaps before cutover
 
-- **App auto-update**: the Tauri signed updater is not reusable. Current GPUI
-  flow checks the GitHub release and opens the release page; a GPUI-specific
-  download/verify/replace/restart flow must be implemented before declaring
-  update parity.
+- **Update release pipeline**: the GPUI shell now downloads, Minisign-verifies
+  (same embedded key, version-bound trusted comment), atomically replaces the
+  backing AppImage/executable and restarts. The release workflow still builds
+  the Tauri bundle; at cutover it must publish the GPUI AppImage and a matching
+  `.AppImage.sig` signed with the same key so updates fetch a GPUI binary.
 - **Window chrome**: client-side title bar with custom header + window
   controls is implemented via GPUI Kit `TitleBar`; GPUI falls back to server
   decorations (and hides the custom controls) on X11 sessions without a
   compositor. Explicit frameless resize grips (`WindowResizeEdges.svelte`) are
   not drawn; resizing relies on GPUI/compositor edges.
-- **Custom select picker / modals**: keyboard navigation (arrow keys, Escape
-  from focused controls, initial focus) needs a manual accessibility pass;
-  picker is centered rather than anchored under the trigger.
-- **Error boundary**: GPUI equivalent of `ErrorBoundary.svelte` not implemented.
+- **Modal accessibility**: the select picker is anchored and keyboard-driven,
+  and Escape works from focused controls; focus trap/Tab cycling and initial
+  button focus inside modal dialogs still need a manual accessibility pass.
 - **Legacy settings**: Tauri stored settings in WebKit `localStorage`; the GPUI
   app uses `~/.local/share/openscrcpy/storage.json` (`FileStore`). Plan a
   one-time import or accept a reset at cutover.
+- **Tooltip coverage**: many actions/switches have tooltips, but not every
+  slider/row from the Svelte tooltip set is wired yet.
 - **Live device/desktop verification**: tray host integration (ksni), global
   shortcuts on native Wayland, native notifications, drag-and-drop and
   `prompt_for_paths`, and real adb/scrcpy/mic sessions still need a desktop

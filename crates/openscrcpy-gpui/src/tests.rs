@@ -15,7 +15,8 @@ use openscrcpy_platform::{HostPaths, ScrcpyState};
 use tokio::sync::mpsc::unbounded_channel;
 
 use crate::app::{
-    AppView, device_groups, format_device_label, parse_cameras, unique_unconnected_mdns,
+    AlertAction, AppView, device_groups, format_device_label, parse_cameras,
+    unique_unconnected_mdns,
 };
 
 fn test_view(cx: &mut TestAppContext) -> (gpui_kit::AnyWindowHandle, Entity<AppView>) {
@@ -318,6 +319,156 @@ fn saving_main_window_geometry_persists_bounds(cx: &mut TestAppContext) {
             .expect("persisted window geometry");
         assert!(state.width >= 960.0);
         assert!(state.height >= 640.0);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn overlay_keyboard_navigation_drives_picker_and_language_menu(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("res-select", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("menu-picker").is_some());
+    })
+    .unwrap();
+    cx.simulate_keystrokes(handle, "down enter");
+    assert_eq!(
+        view.read_with(cx, |view, _| view.config.res.clone()),
+        Some("3840".to_string())
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("menu-picker").is_none());
+        window.click("language-btn", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    let before = view.read_with(cx, |view, _| view.i18n.locale());
+    cx.simulate_keystrokes(handle, "down enter");
+    let after = view.read_with(cx, |view, _| view.i18n.locale());
+    assert_ne!(before, after);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("language-menu").is_none());
+        window.click("res-select", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("menu-picker").is_some());
+    })
+    .unwrap();
+    cx.simulate_keystrokes(handle, "escape");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("menu-picker").is_none());
+    })
+    .unwrap();
+}
+
+#[test]
+fn anchored_picker_stays_inside_the_viewport() {
+    let viewport = size(px(1200.0), px(800.0));
+    let (x, y) = crate::views::overlays::anchored_picker_position(
+        gpui_kit::point(px(600.0), px(300.0)),
+        viewport,
+        360.0,
+        200.0,
+    );
+    assert_eq!((x, y), (420.0, 308.0));
+    let (x, _) = crate::views::overlays::anchored_picker_position(
+        gpui_kit::point(px(30.0), px(300.0)),
+        viewport,
+        360.0,
+        200.0,
+    );
+    assert_eq!(x, 8.0);
+    let (x, _) = crate::views::overlays::anchored_picker_position(
+        gpui_kit::point(px(1190.0), px(300.0)),
+        viewport,
+        360.0,
+        200.0,
+    );
+    assert_eq!(x, 832.0);
+    let (_, y) = crate::views::overlays::anchored_picker_position(
+        gpui_kit::point(px(600.0), px(700.0)),
+        viewport,
+        360.0,
+        200.0,
+    );
+    assert_eq!(y, 492.0);
+}
+
+#[gpui_kit::test]
+fn render_panic_shows_error_boundary_and_exports_diagnostics(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, _| {
+            view.trigger_render_panic = true;
+            std::fs::create_dir_all(&view.state.paths.download_dir).unwrap();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("error-boundary").is_some());
+        assert_eq!(
+            window.find("error-boundary").role(),
+            Some(gpui_kit::Role::Dialog)
+        );
+        assert!(window.try_find("error-reboot-btn").is_some());
+        assert!(window.try_find("error-export-btn").is_some());
+        let boundary = view.read_with(cx, |view, _| view.error_boundary.clone());
+        assert!(
+            boundary
+                .as_deref()
+                .is_some_and(|message| message.contains("simulated render panic"))
+        );
+        window.click("error-export-btn", cx);
+        window.render_frame(cx);
+        let status = view.read_with(cx, |view, _| view.error_diagnostic_status.clone());
+        assert!(status.is_some());
+        let saved =
+            std::fs::read_dir(view.read_with(cx, |view, _| view.state.paths.download_dir.clone()))
+                .unwrap()
+                .count();
+        assert_eq!(saved, 1);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn installable_update_modal_offers_signed_install_action(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    let release_url =
+        "https://github.com/yanhenrique-dev/OpenScrcpy/releases/tag/v2.1.0".to_string();
+    let update = openscrcpy_platform::updater::AppUpdate {
+        latest: "2.1.0".into(),
+        notes: "- Fixes".into(),
+        url: release_url.clone(),
+        download_url: Some(
+            "https://github.com/yanhenrique-dev/OpenScrcpy/releases/download/v2.1.0/OpenScrcpy_2.1.0_amd64.AppImage"
+                .into(),
+        ),
+        signature: Some("c2ln".into()),
+        asset_name: Some("OpenScrcpy_2.1.0_amd64.AppImage".into()),
+    };
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.open_app_update_modal(update);
+            cx.notify();
+        });
+    });
+    assert_eq!(
+        view.read_with(cx, |view, _| view.alert.action.clone()),
+        Some(AlertAction::InstallAppUpdate)
+    );
+    assert_eq!(
+        view.read_with(cx, |view, _| view.alert.secondary_action.clone()),
+        Some(AlertAction::OpenUrl(release_url))
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("alert-action").is_some());
+        assert!(window.try_find("alert-secondary").is_some());
     })
     .unwrap();
 }

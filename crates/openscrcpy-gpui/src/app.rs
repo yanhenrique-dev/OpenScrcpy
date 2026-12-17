@@ -83,6 +83,11 @@ pub enum UiMessage {
         result: Result<Option<AppUpdate>, String>,
         silent: bool,
     },
+    AppUpdateInstallProgress {
+        downloaded: u64,
+        total: Option<u64>,
+    },
+    AppUpdateInstalled(Result<String, String>),
     StartFinished(Result<(), String>),
     StopFinished {
         device: String,
@@ -116,15 +121,16 @@ pub struct OpenMenu {
     pub title: String,
     pub options: Vec<(String, String)>,
     pub selected: String,
+    pub highlighted: usize,
     pub apply: MenuApply,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AlertAction {
-    Close,
     StartSession,
     UpdateScrcpy,
     OpenUrl(String),
+    InstallAppUpdate,
 }
 
 #[derive(Debug, Clone)]
@@ -207,17 +213,25 @@ pub struct AppView {
     pub render_driver_support: RenderDriverSupport,
     pub onboarding_open: bool,
     pub onboarding_done: bool,
+    pub error_boundary: Option<String>,
+    pub error_diagnostic_status: Option<String>,
+    #[cfg(test)]
+    pub trigger_render_panic: bool,
     pub app_version: String,
     pub app_update: Option<AppUpdate>,
+    pub is_updating_app: bool,
     pub scrcpy_update_checked: Option<String>,
     pub pending_update_restore_path: Option<String>,
     pub sidebar_tab: SidebarTab,
     pub open_menu: Option<OpenMenu>,
+    pub menu_anchor: Option<Point<Pixels>>,
+    pub last_pointer_down: Option<Point<Pixels>>,
     pub alert: AlertState,
     pub show_help: bool,
     pub show_about: bool,
     pub show_engine_menu: bool,
     pub show_lang_menu: bool,
+    pub lang_menu_highlight: usize,
     pub pairing_target: Option<MdnsDevice>,
     pub modal_code_error: bool,
     pub modal_submitting: bool,
@@ -462,17 +476,25 @@ impl AppView {
             },
             onboarding_open: false,
             onboarding_done,
+            error_boundary: None,
+            error_diagnostic_status: None,
+            #[cfg(test)]
+            trigger_render_panic: false,
             app_version: APP_VERSION.to_string(),
             app_update: None,
+            is_updating_app: false,
             scrcpy_update_checked: None,
             pending_update_restore_path: None,
             sidebar_tab: SidebarTab::Usb,
             open_menu: None,
+            menu_anchor: None,
+            last_pointer_down: None,
             alert: AlertState::default(),
             show_help: false,
             show_about: false,
             show_engine_menu: false,
             show_lang_menu: false,
+            lang_menu_highlight: 0,
             pairing_target: None,
             modal_code_error: false,
             modal_submitting: false,
@@ -647,6 +669,19 @@ impl AppView {
                 }
             }),
         );
+        let weak_entity = cx.entity().downgrade();
+        subs.push(cx.intercept_keystrokes(move |event, window, cx| {
+            if event.keystroke.modifiers.modified() {
+                return;
+            }
+            let key = event.keystroke.key.as_str();
+            let handled = weak_entity
+                .update(cx, |view, cx| view.handle_overlay_key(key, window, cx))
+                .unwrap_or(false);
+            if handled {
+                cx.stop_propagation();
+            }
+        }));
         subs.push(cx.on_app_quit(|this, _cx| {
             let state = this.state.clone();
             async move {
@@ -951,12 +986,12 @@ impl AppView {
     pub fn run_alert_action(&mut self, action: AlertAction, cx: &mut Context<Self>) {
         self.close_alert();
         match action {
-            AlertAction::Close => {}
             AlertAction::StartSession => self.perform_start(cx),
             AlertAction::UpdateScrcpy => self.run_update_scrcpy(cx),
             AlertAction::OpenUrl(url) => {
                 let _ = binaries::open_external_url(&url);
             }
+            AlertAction::InstallAppUpdate => self.install_app_update(cx),
         }
         cx.notify();
     }
@@ -2213,18 +2248,130 @@ impl AppView {
             notes
         };
         let url = info.url.clone();
+        let eyebrow = Some(format!("v{} → v{}", self.app_version, info.latest));
+        if info.is_installable() {
+            self.alert = AlertState {
+                open: true,
+                title: self.tr("alerts.newAppVersionTitle"),
+                message,
+                kind: "info".into(),
+                eyebrow,
+                action_label: Some(self.tr("alerts.updateInstallBtn")),
+                action: Some(AlertAction::InstallAppUpdate),
+                secondary_label: Some(self.tr("alerts.updateOpenBtn")),
+                secondary_action: Some(AlertAction::OpenUrl(url)),
+                show_cancel: true,
+                cancel_label: Some(self.tr("alerts.appCloseBtn")),
+                ..AlertState::default()
+            };
+        } else {
+            self.alert = AlertState {
+                open: true,
+                title: self.tr("alerts.newAppVersionTitle"),
+                message,
+                kind: "info".into(),
+                eyebrow,
+                action_label: Some(self.tr("alerts.updateOpenBtn")),
+                action: Some(AlertAction::OpenUrl(url)),
+                show_cancel: true,
+                cancel_label: Some(self.tr("alerts.appCloseBtn")),
+                ..AlertState::default()
+            };
+        }
+    }
+
+    pub fn install_app_update(&mut self, cx: &mut Context<Self>) {
+        if self.is_updating_app {
+            return;
+        }
+        let Some(info) = self.app_update.clone() else {
+            return;
+        };
+        if !info.is_installable() {
+            let _ = binaries::open_external_url(&info.url);
+            return;
+        }
+        self.is_updating_app = true;
         self.alert = AlertState {
             open: true,
             title: self.tr("alerts.newAppVersionTitle"),
-            message,
+            message: self.tr("alerts.updateDownloadingMsg"),
             kind: "info".into(),
             eyebrow: Some(format!("v{} → v{}", self.app_version, info.latest)),
-            action_label: Some(self.tr("alerts.updateOpenBtn")),
-            action: Some(AlertAction::OpenUrl(url)),
-            show_cancel: true,
-            cancel_label: Some(self.tr("alerts.appCloseBtn")),
+            progress: Some(0.0),
             ..AlertState::default()
         };
+        let tx = self.ui_tx.clone();
+        let rt = self.rt.clone();
+        rt.spawn(async move {
+            let progress_tx = tx.clone();
+            let result =
+                updater::download_and_install_app_update(&info, move |downloaded, total| {
+                    let _ =
+                        progress_tx.send(UiMessage::AppUpdateInstallProgress { downloaded, total });
+                })
+                .await;
+            let _ = tx.send(UiMessage::AppUpdateInstalled(result));
+        });
+        cx.notify();
+    }
+
+    fn handle_app_update_progress(
+        &mut self,
+        downloaded: u64,
+        total: Option<u64>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_updating_app || !self.alert.open {
+            return;
+        }
+        let percent = total
+            .filter(|total| *total > 0)
+            .map(|total| (downloaded as f32 / total as f32 * 100.0).clamp(0.0, 100.0));
+        self.alert.progress = Some(percent.unwrap_or(0.0));
+        self.alert.progress_detail = Some(match total {
+            Some(total) if total > 0 => format!(
+                "{:.1} / {:.1} MB",
+                downloaded as f64 / 1_048_576.0,
+                total as f64 / 1_048_576.0
+            ),
+            _ => format!("{:.1} MB", downloaded as f64 / 1_048_576.0),
+        });
+        cx.notify();
+    }
+
+    fn handle_app_update_installed(
+        &mut self,
+        result: Result<String, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.is_updating_app = false;
+        match result {
+            Ok(path) => {
+                self.logs.add(
+                    format!("[SYSTEM] App update installed at {path}. Restarting..."),
+                    Some(openscrcpy_core::logs::LogLevel::System),
+                );
+                match crate::restart_process() {
+                    Ok(()) => cx.quit(),
+                    Err(error) => {
+                        self.show_alert(
+                            self.tr("alerts.updateInstallFailedTitle"),
+                            self.trf("alerts.updateInstallFailedMsg", &[("error", &error)]),
+                            "error",
+                        );
+                    }
+                }
+            }
+            Err(error) => {
+                self.show_alert(
+                    self.tr("alerts.updateInstallFailedTitle"),
+                    self.trf("alerts.updateInstallFailedMsg", &[("error", &error)]),
+                    "error",
+                );
+            }
+        }
+        cx.notify();
     }
 
     pub fn check_scrcpy_update(&mut self, force: bool, cx: &mut Context<Self>) {
@@ -2299,6 +2446,71 @@ impl AppView {
         cx.notify();
     }
 
+    pub fn export_error_diagnostics(&mut self, cx: &mut Context<Self>) {
+        let allowlist: Vec<String> = CONFIG_KEYS.iter().map(|s| s.to_string()).collect();
+        let mut snapshot = serde_json::Map::new();
+        for (key, value) in storage_snapshot(self.store.as_ref(), Some(&allowlist)) {
+            snapshot.insert(key, serde_json::Value::String(value));
+        }
+        let logs: Vec<serde_json::Value> = self
+            .logs
+            .logs()
+            .iter()
+            .map(|entry| {
+                serde_json::json!({
+                    "id": entry.id,
+                    "time": entry.time,
+                    "text": redact_diagnostic_text(&entry.text),
+                    "level": entry.level,
+                })
+            })
+            .collect();
+        let error = redact_diagnostic_text(
+            self.error_boundary
+                .as_deref()
+                .unwrap_or("Unknown render error"),
+        );
+        let data = serde_json::json!({
+            "timestamp": chrono::Utc::now().to_rfc3339(),
+            "appVersion": self.app_version,
+            "localStorage": snapshot,
+            "error": error,
+            "stack": "",
+            "logs": logs,
+        });
+        let file_name = format!(
+            "openscrcpy-diagnostics-{}.json",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0)
+        );
+        let content = serde_json::to_string_pretty(&data).unwrap_or_default();
+        match binaries::save_report(&self.state, content, file_name.clone()) {
+            Ok(_) => {
+                self.error_diagnostic_status = Some(self.trf(
+                    "errorBoundary.diagnosticSavedAlert",
+                    &[("fileName", &file_name)],
+                ));
+            }
+            Err(error) => {
+                self.error_diagnostic_status =
+                    Some(self.trf("logs.genericError", &[("error", &error)]));
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn restart_app(&mut self, cx: &mut Context<Self>) {
+        match crate::restart_process() {
+            Ok(()) => cx.quit(),
+            Err(error) => {
+                self.error_diagnostic_status = Some(error);
+                cx.notify();
+            }
+        }
+    }
+
     pub fn export_report(&mut self, cx: &mut Context<Self>) {
         let allowlist: Vec<String> = CONFIG_KEYS.iter().map(|s| s.to_string()).collect();
         let mut snapshot = serde_json::Map::new();
@@ -2359,12 +2571,153 @@ impl AppView {
         options: Vec<(String, String)>,
         selected: String,
     ) {
+        let highlighted = options
+            .iter()
+            .position(|(value, _)| *value == selected)
+            .unwrap_or(0);
+        self.menu_anchor = self.last_pointer_down;
         self.open_menu = Some(OpenMenu {
             title,
             options,
             selected,
+            highlighted,
             apply: Box::new(move |view, value| view.apply_field_select(field, value)),
         });
+    }
+
+    pub fn toggle_lang_menu(&mut self, cx: &mut Context<Self>) {
+        if self.show_lang_menu {
+            self.show_lang_menu = false;
+        } else {
+            self.show_lang_menu = true;
+            self.show_engine_menu = false;
+            let current = self.i18n.locale();
+            self.lang_menu_highlight = self
+                .available_locales()
+                .iter()
+                .position(|(locale, _)| *locale == current)
+                .unwrap_or(0);
+        }
+        cx.notify();
+    }
+
+    /// Routes navigation keys to the active overlay before normal action
+    /// dispatch, so pickers and menus work from the keyboard even while a
+    /// trigger button or text input holds focus. Returns true when the key
+    /// was consumed.
+    pub fn handle_overlay_key(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.open_menu.is_some() {
+            match key {
+                "down" | "up" | "home" | "end" => {
+                    if let Some(menu) = self.open_menu.as_mut() {
+                        let len = menu.options.len();
+                        if len > 0 {
+                            menu.highlighted = match key {
+                                "down" => (menu.highlighted + 1) % len,
+                                "up" => menu.highlighted.checked_sub(1).unwrap_or(len - 1),
+                                "home" => 0,
+                                "end" => len - 1,
+                                _ => menu.highlighted,
+                            };
+                            cx.notify();
+                        }
+                    }
+                    return true;
+                }
+                "enter" | "space" => {
+                    if let Some(value) = self
+                        .open_menu
+                        .as_ref()
+                        .and_then(|menu| menu.options.get(menu.highlighted))
+                        .map(|(value, _)| value.clone())
+                    {
+                        self.choose_menu_value(value, cx);
+                    }
+                    return true;
+                }
+                "escape" => {
+                    self.close_menu(cx);
+                    return true;
+                }
+                "tab" => {
+                    self.close_menu(cx);
+                    return false;
+                }
+                _ => {}
+            }
+        }
+        if self.show_lang_menu {
+            match key {
+                "down" | "up" | "home" | "end" => {
+                    let locales = self.available_locales();
+                    let len = locales.len();
+                    if len > 0 {
+                        self.lang_menu_highlight = match key {
+                            "down" => (self.lang_menu_highlight + 1) % len,
+                            "up" => self.lang_menu_highlight.checked_sub(1).unwrap_or(len - 1),
+                            "home" => 0,
+                            "end" => len - 1,
+                            _ => self.lang_menu_highlight.min(len - 1),
+                        };
+                        cx.notify();
+                    }
+                    return true;
+                }
+                "enter" | "space" => {
+                    if let Some(locale) = self
+                        .available_locales()
+                        .get(self.lang_menu_highlight)
+                        .map(|(locale, _)| *locale)
+                    {
+                        self.show_lang_menu = false;
+                        self.set_locale(locale, window, cx);
+                    }
+                    return true;
+                }
+                "escape" => {
+                    self.show_lang_menu = false;
+                    cx.notify();
+                    return true;
+                }
+                "tab" => {
+                    self.show_lang_menu = false;
+                    cx.notify();
+                    return false;
+                }
+                _ => {}
+            }
+        }
+        if self.show_engine_menu && key == "escape" {
+            self.show_engine_menu = false;
+            cx.notify();
+            return true;
+        }
+        if self.alert.open && key == "escape" {
+            self.close_alert();
+            cx.notify();
+            return true;
+        }
+        if self.show_help && key == "escape" {
+            self.show_help = false;
+            cx.notify();
+            return true;
+        }
+        if self.show_about && key == "escape" {
+            self.show_about = false;
+            cx.notify();
+            return true;
+        }
+        if self.pairing_target.is_some() && key == "escape" {
+            self.pairing_target = None;
+            cx.notify();
+            return true;
+        }
+        false
     }
 
     pub fn choose_menu_value(&mut self, value: String, cx: &mut Context<Self>) {
@@ -2372,11 +2725,13 @@ impl AppView {
             (menu.apply)(self, &value);
             self.mark_config_dirty();
         }
+        self.menu_anchor = None;
         cx.notify();
     }
 
     pub fn close_menu(&mut self, cx: &mut Context<Self>) {
         self.open_menu = None;
+        self.menu_anchor = None;
         cx.notify();
     }
 
@@ -2590,6 +2945,12 @@ impl AppView {
                 UiMessage::ScrcpyUpdate(value) => self.handle_scrcpy_update(value, cx),
                 UiMessage::AppUpdate { result, silent } => {
                     self.handle_app_update(result, silent, cx)
+                }
+                UiMessage::AppUpdateInstallProgress { downloaded, total } => {
+                    self.handle_app_update_progress(downloaded, total, cx)
+                }
+                UiMessage::AppUpdateInstalled(result) => {
+                    self.handle_app_update_installed(result, cx)
                 }
                 UiMessage::StartFinished(result) => {
                     self.is_starting = false;
