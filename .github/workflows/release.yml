@@ -1,9 +1,10 @@
 name: Release CI
 
+# Legacy Tauri release pipeline. The native GPUI release (v2.1.0) is produced
+# separately while the Tauri tree remains as the behavioural reference; switch
+# this workflow to bundle and sign the GPUI AppImage at cutover.
 on:
-  push:
-    tags:
-      - 'v*'
+  workflow_dispatch:
 
 jobs:
   publish:
