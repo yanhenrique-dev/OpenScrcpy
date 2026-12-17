@@ -2,13 +2,11 @@
 //! `WirelessPanel.svelte`, `FileDropCard.svelte`).
 
 use gpui_kit::assets::IconName;
-use gpui_kit::base::LayoutDirection;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use openscrcpy_core::models::is_wireless_serial;
 
@@ -41,13 +39,14 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 .text_color(t.text_muted)
                 .child(view.tr("sidebar.deviceHub")),
         );
-    let rtl = LayoutDirection::global(cx).is_rtl();
     let hub_actions = div()
         .flex()
         .items_center()
         .gap_2()
-        .when(rtl, |this| this.mr_auto())
-        .when(!rtl, |this| this.ml_auto())
+        // Cancels the compact ghost button's inline padding so the actions
+        // line up with the card content edge when the header wraps, and their
+        // label ends flush with the content edge on wide layouts.
+        .ml(px(-6.))
         .child(
             Button::new("sidebar-kill-adb")
                 .ghost()
@@ -76,6 +75,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         .flex()
         .flex_wrap()
         .items_center()
+        .justify_between()
         .gap_2()
         .pb_2()
         .border_b_1()
