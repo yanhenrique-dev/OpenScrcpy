@@ -299,7 +299,8 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             .child(label_text(view.tr("controlPanel.webcamProTip"), t))
             .child(
                 Button::new("get-obs-btn")
-                    .ghost()
+                    .link()
+                    .text_color(t.primary)
                     .label(view.tr("controlPanel.getObs"))
                     .on_click(cx.listener(|this, _, _, _| {
                         let _ = openscrcpy_platform::binaries::open_external_url(
@@ -451,7 +452,7 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
 
     #[cfg(target_os = "linux")]
     if view.config.audio_enabled.unwrap_or(true) {
-        section = section.child(switch_row(
+        section = section.child(panel(t).p_2().child(switch_row(
             "camera-mic-sink",
             view.tr("controlPanel.cameraMicSink"),
             Some(view.tr("controlPanel.cameraMicSinkTooltip")),
@@ -462,7 +463,7 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 this.update_config(|c| c.camera_mic_sink = Some(*checked));
                 cx.notify();
             }),
-        ));
+        )));
     }
 
     section = section.child(performance_grid(view, t, cx, false, false, false));

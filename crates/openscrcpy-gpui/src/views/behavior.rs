@@ -375,34 +375,39 @@ pub fn render_shortcuts(view: &AppView, t: &Tokens, _cx: &mut Context<AppView>) 
     ];
     let mut card = card(t).p_3().gap_2();
     card = card.child(section_header(view.tr("shortcuts.title"), t));
-    let mut grid = div().flex().flex_wrap().gap_2();
-    for (label_key, key) in items {
-        grid = grid.child(
-            inset(t)
-                .id(ElementId::Name(format!("shortcut-{key}").into()))
-                .test_support()
-                .w(px(58.))
-                .p_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(2.))
-                .role(Role::Group)
-                .aria_label(format!("{} {}", view.tr(label_key), key))
-                .child(caption_text(view.tr(label_key), t))
-                .child(
-                    div()
-                        .px_2()
-                        .py(px(1.))
-                        .rounded(px(4.))
-                        .border_1()
-                        .border_color(t.border_base)
-                        .text_size(px(11.))
-                        .text_color(t.text_base)
-                        .child(key),
-                ),
-        );
+    let mut grid = div().flex().flex_col().gap_2();
+    for chunk in items.chunks(4) {
+        let mut row = div().flex().gap_2().w_full();
+        for &(label_key, key) in chunk {
+            row = row.child(
+                inset(t)
+                    .id(ElementId::Name(format!("shortcut-{key}").into()))
+                    .test_support()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .p_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(2.))
+                    .role(Role::Group)
+                    .aria_label(format!("{} {}", view.tr(label_key), key))
+                    .child(caption_text(view.tr(label_key), t))
+                    .child(
+                        div()
+                            .px_2()
+                            .py(px(1.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(t.border_base)
+                            .text_size(px(11.))
+                            .text_color(t.text_base)
+                            .child(key),
+                    ),
+            );
+        }
+        grid = grid.child(row);
     }
     card = card.child(grid);
     card
