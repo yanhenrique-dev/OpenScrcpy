@@ -1,0 +1,601 @@
+//! Sidebar: device hub (ports `Sidebar.svelte`, `DeviceList.svelte`,
+//! `WirelessPanel.svelte`, `FileDropCard.svelte`).
+
+use gpui_kit::component::Disableable as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::Input;
+use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::*;
+use openscrcpy_core::models::is_wireless_serial;
+
+use crate::app::{
+    AppView, SidebarTab, device_groups, format_device_label, unique_unconnected_mdns,
+};
+use crate::theme::Tokens;
+use crate::widgets::{caption_text, card, inset, label_text, panel};
+
+pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
+    let mut column = div().flex().flex_col().gap_4().w(px(290.)).flex_none();
+
+    // ── Device hub card ─────────────────────────────────────────────────
+    let mut hub = card(t).gap_3();
+    let hub_header = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .pb_2()
+        .border_b_1()
+        .border_color(t.border_base)
+        .child(
+            div()
+                .text_size(px(13.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.text_muted)
+                .child(view.tr("sidebar.deviceHub")),
+        )
+        .child(div().flex_1())
+        .child(
+            Button::new("sidebar-kill-adb")
+                .ghost()
+                .label(view.tr("sidebar.killAdb"))
+                .on_click(cx.listener(|this, _, _, cx| this.kill_adb(cx))),
+        )
+        .child(
+            Button::new("sidebar-refresh")
+                .ghost()
+                .label(if view.is_refreshing {
+                    view.tr("sidebar.syncing")
+                } else {
+                    view.tr("sidebar.refresh")
+                })
+                .disabled(view.is_refreshing)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.refresh_devices(cx, true, false);
+                })),
+        );
+    hub = hub.child(hub_header);
+
+    // Device list.
+    if view.devices.is_empty() {
+        hub = hub.child(
+            panel(t)
+                .p_4()
+                .items_center()
+                .child(caption_text(view.tr("sidebar.noDevicesDetected"), t)),
+        );
+    } else {
+        let groups = device_groups(
+            &view.devices,
+            &view.device_friendly_names,
+            &view.device_models,
+        );
+        let mut list = div().flex().flex_col().gap_2();
+        for (index, (name, ids)) in groups.into_iter().enumerate() {
+            let primary = ids[0].clone();
+            let is_running = ids.iter().any(|id| view.running_devices.contains(id));
+            let is_selected = !view.active_device.is_empty() && ids.contains(&view.active_device);
+            let usb_id = ids.iter().find(|id| !is_wireless_serial(id)).cloned();
+            let has_wireless = ids.iter().any(|id| is_wireless_serial(id));
+            let switching = view
+                .wireless_switching
+                .as_ref()
+                .is_some_and(|switching| ids.contains(switching));
+
+            let mut row = panel(t).p_2().gap_1();
+            if is_selected {
+                row = row.border_color(t.primary);
+            }
+            let mut name_area = div()
+                .id(("device-select", index))
+                .test_support()
+                .role(Role::Button)
+                .aria_label(name.clone())
+                .flex()
+                .items_center()
+                .gap_2()
+                .flex_1()
+                .min_w_0()
+                .cursor_pointer()
+                .child(
+                    inset(t)
+                        .p(px(6.))
+                        .flex_none()
+                        .text_size(px(12.))
+                        .text_color(if is_selected { t.primary } else { t.text_muted })
+                        .child("▣"),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .min_w_0()
+                        .flex_1()
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(t.text_base)
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .child(name.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(div().size(px(8.)).rounded(px(9999.)).bg(if is_running {
+                                    t.status_ok
+                                } else {
+                                    t.border_strong
+                                }))
+                                .child(caption_text(
+                                    if is_running {
+                                        view.tr("sidebar.live")
+                                    } else {
+                                        view.tr("sidebar.ready")
+                                    },
+                                    t,
+                                )),
+                        ),
+                );
+            let primary_for_click = primary.clone();
+            name_area = name_area.on_click(cx.listener(move |this, _, _, cx| {
+                this.set_active_device(primary_for_click.clone(), cx);
+            }));
+            row = row.child(name_area);
+
+            // Transport selection row.
+            let mut transports = div().flex().items_center().gap_1();
+            for id in &ids {
+                let selected_transport = view.active_device == *id;
+                let label = if is_wireless_serial(id) {
+                    view.tr("sidebar.wifi")
+                } else {
+                    view.tr("sidebar.usb")
+                };
+                let aria = format!("{label}: {id}");
+                let id_owned = id.clone();
+                transports = transports.child(
+                    div()
+                        .id(ElementId::Name(format!("transport-{}", id).into()))
+                        .test_support()
+                        .role(Role::Button)
+                        .aria_label(aria)
+                        .aria_selected(selected_transport)
+                        .px_2()
+                        .py(px(2.))
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(if selected_transport {
+                            t.primary
+                        } else {
+                            t.border_base
+                        })
+                        .text_size(px(10.))
+                        .text_color(if selected_transport {
+                            t.primary
+                        } else {
+                            t.text_secondary
+                        })
+                        .cursor_pointer()
+                        .child(if is_wireless_serial(&id_owned) {
+                            format!("◈ {label}")
+                        } else {
+                            format!("▸ {label}")
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_active_device(id_owned.clone(), cx);
+                        })),
+                );
+            }
+            row = row.child(transports);
+
+            if let Some(usb) = usb_id
+                && !has_wireless
+            {
+                let device_for_switch = usb.clone();
+                row = row.child(
+                    Button::new(ElementId::Name(format!("goto-wireless-{}", usb).into()))
+                        .secondary()
+                        .label(if switching {
+                            view.tr("sidebar.switching")
+                        } else {
+                            view.tr("sidebar.gotoWireless")
+                        })
+                        .disabled(view.wireless_switching.is_some())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.goto_wireless(device_for_switch.clone(), cx);
+                        })),
+                );
+            }
+            list = list.child(row);
+        }
+        hub = hub.child(list);
+    }
+
+    // Unavailable devices.
+    if !view.unavailable_devices.is_empty() {
+        let mut unavailable = panel(t)
+            .id("unavailable-devices")
+            .test_support()
+            .p_2()
+            .gap_1()
+            .role(Role::Status);
+        for device in &view.unavailable_devices {
+            let state_label = match device.state.as_str() {
+                "unauthorized" => view.tr("sidebar.deviceUnauthorized"),
+                "offline" => view.tr("sidebar.deviceOffline"),
+                "no permissions" => view.tr("sidebar.deviceNoPermissions"),
+                _ => view.tr("sidebar.deviceUnavailable"),
+            };
+            let label = device
+                .model
+                .clone()
+                .unwrap_or_else(|| format_device_label(&device.serial));
+            unavailable = unavailable.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(t.status_warn)
+                            .child("⚠"),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(11.))
+                            .text_color(t.text_secondary)
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .px_2()
+                            .py(px(2.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(t.border_base)
+                            .text_size(px(10.))
+                            .text_color(t.text_muted)
+                            .child(state_label),
+                    ),
+            );
+        }
+        hub = hub.child(unavailable);
+    }
+
+    // Sidebar tabs: USB / Wireless.
+    let selected_tab = match view.sidebar_tab {
+        SidebarTab::Usb => 0,
+        SidebarTab::Wireless => 1,
+    };
+    hub = hub.child(
+        TabBar::new("sidebar-tabs")
+            .pill()
+            .selected_index(selected_tab)
+            .children([
+                Tab::new().label(view.tr("sidebar.usb")),
+                Tab::new().label(view.tr("sidebar.wireless")),
+            ])
+            .on_click(cx.listener(|this, index: &usize, _, cx| {
+                this.sidebar_tab = if *index == 0 {
+                    SidebarTab::Usb
+                } else {
+                    SidebarTab::Wireless
+                };
+                cx.notify();
+            })),
+    );
+
+    match view.sidebar_tab {
+        SidebarTab::Usb => {
+            hub = hub.child(
+                panel(t)
+                    .p_3()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().size(px(8.)).rounded(px(9999.)).bg(t.border_strong))
+                            .child(label_text(view.tr("sidebar.usbSetupTip"), t)),
+                    )
+                    .child(caption_text(
+                        format!(
+                            "{} {} {} {} {}",
+                            view.tr("sidebar.usbSetupTipTextBefore"),
+                            view.tr("sidebar.usbSetupTipDeveloperOptions"),
+                            view.tr("sidebar.usbSetupTipAnd"),
+                            view.tr("sidebar.usbSetupTipUsbDebugging"),
+                            view.tr("sidebar.usbSetupTipTextAfter"),
+                        ),
+                        t,
+                    )),
+            );
+        }
+        SidebarTab::Wireless => {
+            hub = hub.child(render_wireless(view, t, cx));
+        }
+    }
+
+    column = column.child(hub);
+
+    // ── File drop card ──────────────────────────────────────────────────
+    let drop_card = panel(t)
+        .p_3()
+        .gap_2()
+        .id("file-drop-card")
+        .test_support()
+        .role(Role::Group)
+        .aria_label(view.tr("sidebar.flashPushFiles"))
+        .can_drop(|_, _, _| true)
+        .on_drop(cx.listener(|this, paths: &ExternalPaths, _window, cx| {
+            for path in paths.paths() {
+                this.handle_file_operation(path.to_string_lossy().to_string(), cx);
+            }
+        }))
+        .child(label_text(view.tr("sidebar.flashPushFiles"), t))
+        .child(caption_text(view.tr("sidebar.flashPushSubtitle"), t))
+        .child(
+            Button::new("sidebar-browse-files")
+                .secondary()
+                .label(view.tr("sidebar.flashPushFiles"))
+                .disabled(view.active_device.is_empty())
+                .on_click(cx.listener(|this, _, _, cx| this.browse_files(cx))),
+        );
+    column = column.child(drop_card);
+    column
+}
+
+fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
+    let mut section = div().flex().flex_col().gap_3().pt_2();
+
+    section = section.child(
+        panel(t)
+            .p_3()
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().size(px(8.)).rounded(px(9999.)).bg(t.border_strong))
+                    .child(label_text(view.tr("sidebar.wirelessSetupTip"), t)),
+            )
+            .child(caption_text(
+                format!(
+                    "{} {} {} {} {}",
+                    view.tr("sidebar.wirelessSetupTipTextBefore"),
+                    view.tr("sidebar.wirelessSetupTipSameWifi"),
+                    view.tr("sidebar.wirelessSetupTipAnd"),
+                    view.tr("sidebar.wirelessSetupTipWirelessDebugging"),
+                    view.tr("sidebar.wirelessSetupTipTextAfter"),
+                ),
+                t,
+            )),
+    );
+
+    // IP connect.
+    let mut connect = div().flex().flex_col().gap_2();
+    connect = connect.child(label_text(view.tr("sidebar.ipConnect"), t));
+    connect = connect.child(
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div().flex_1().min_w_0().child(
+                    Input::new(&view.connect_ip_input)
+                        .id("sidebar-connect-ip")
+                        .aria_label(view.tr("sidebar.ipConnect")),
+                ),
+            )
+            .child(
+                Button::new("sidebar-connect-btn")
+                    .secondary()
+                    .label(if view.connecting {
+                        view.tr("sidebar.connecting")
+                    } else {
+                        view.tr("sidebar.connect")
+                    })
+                    .disabled(view.connecting)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let ip = this.connect_ip_input.read(cx).value().trim().to_string();
+                        this.connect_device(ip, cx);
+                    })),
+            ),
+    );
+    section = section.child(connect);
+
+    // Discovered mDNS devices.
+    let unconnected = unique_unconnected_mdns(&view.mdns_devices, &view.devices);
+    if !unconnected.is_empty() {
+        let mut discovered = div().flex().flex_col().gap_2();
+        discovered = discovered.child(label_text(view.tr("sidebar.discoveredDevices"), t));
+        discovered = discovered.child(caption_text(view.tr("sidebar.discoveredHint"), t));
+        for (index, dev) in unconnected.into_iter().enumerate() {
+            let name = format_mdns_name(&dev.name);
+            let label = format!(
+                "{} ({}) — {}",
+                dev.address,
+                name,
+                view.tr("sidebar.startPairing")
+            );
+            let device_owned = dev.clone();
+            discovered = discovered.child(
+                Button::new(("mdns-pair", index))
+                    .secondary()
+                    .label(label)
+                    .disabled(view.connecting || view.is_refreshing)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_pairing(device_owned.clone(), cx);
+                    })),
+            );
+        }
+        section = section.child(discovered);
+    }
+
+    // History.
+    if !view.history_devices.is_empty() {
+        let mut history = div().flex().flex_col().gap_2();
+        history = history.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(label_text(view.tr("sidebar.recentDevices"), t))
+                .child(
+                    Button::new("sidebar-clear-history")
+                        .ghost()
+                        .label(view.tr("sidebar.clear"))
+                        .on_click(cx.listener(|this, _, _, cx| this.clear_history(cx))),
+                ),
+        );
+        for (index, ip) in view.history_devices.iter().enumerate() {
+            let ip_owned = ip.clone();
+            history = history.child(
+                Button::new(("history-device", index))
+                    .secondary()
+                    .label(format!("◈ {} — {}", ip, view.tr("sidebar.connect")))
+                    .disabled(view.connecting || view.is_refreshing)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.connect_ip_input.update(cx, |input, cx| {
+                            input.set_value(ip_owned.clone(), window, cx);
+                        });
+                        this.connect_device(ip_owned.clone(), cx);
+                    })),
+            );
+        }
+        section = section.child(history);
+    }
+
+    // Pairing form.
+    let mut pair = div().flex().flex_col().gap_2();
+    pair = pair.child(label_text(view.tr("sidebar.pairDeviceTitle"), t));
+    pair = pair.child(
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div().flex_1().min_w_0().child(
+                    Input::new(&view.pair_ip_input)
+                        .id("sidebar-pair-ip")
+                        .aria_label(view.tr("sidebar.ipPortPlaceholder")),
+                ),
+            )
+            .child(
+                div().flex_1().min_w_0().child(
+                    Input::new(&view.pair_code_input)
+                        .id("sidebar-pair-code")
+                        .aria_label(view.tr("sidebar.pairingCodePlaceholder")),
+                ),
+            ),
+    );
+    pair = pair.child(
+        Button::new("sidebar-pair-btn")
+            .primary()
+            .label(if view.pairing {
+                view.tr("sidebar.synchronizing")
+            } else {
+                view.tr("sidebar.startPairing")
+            })
+            .disabled(view.pairing || view.is_refreshing)
+            .on_click(cx.listener(|this, _, _, cx| {
+                let ip = this.pair_ip_input.read(cx).value().trim().to_string();
+                let code = this.pair_code_input.read(cx).value().trim().to_string();
+                this.pair_device(ip, code, cx);
+            })),
+    );
+    section = section.child(pair);
+    section
+}
+
+pub fn format_mdns_name(name: &str) -> String {
+    name.strip_prefix("adb-").unwrap_or(name).to_string()
+}
+
+pub fn render_pairing_modal(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
+    let Some(target) = &view.pairing_target else {
+        return div();
+    };
+    let is_pairing_modal = target.service.contains("_adb-tls-pairing");
+    let title = if is_pairing_modal {
+        view.tr("sidebar.pairModalTitle")
+    } else {
+        view.tr("sidebar.pairModalNotReadyTitle")
+    };
+    let mut body = div().flex().flex_col().gap_2();
+    body = body.child(caption_text(
+        format!("{} ({})", target.address, format_mdns_name(&target.name)),
+        t,
+    ));
+    if is_pairing_modal {
+        body = body.child(label_text(view.tr("sidebar.pairingCodePlaceholder"), t));
+        body = body.child(Input::new(&view.modal_code_input).id("sidebar-modal-code"));
+        if view.modal_code_error {
+            body = body.child(
+                div()
+                    .px_2()
+                    .py(px(4.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(t.primary)
+                    .text_size(px(11.))
+                    .text_color(t.text_base)
+                    .child(view.tr("sidebar.pairModalError")),
+            );
+        }
+        let close = cx.listener(|this, _, _, cx| {
+            this.pairing_target = None;
+            cx.notify();
+        });
+        body = body.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    Button::new("pair-modal-cancel")
+                        .secondary()
+                        .label(view.tr("common.cancel"))
+                        .on_click(close),
+                )
+                .child(
+                    Button::new("pair-modal-confirm")
+                        .primary()
+                        .label(if view.modal_submitting {
+                            view.tr("sidebar.synchronizing")
+                        } else {
+                            view.tr("common.ok")
+                        })
+                        .disabled(view.modal_submitting)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let code = this.modal_code_input.read(cx).value().trim().to_string();
+                            this.submit_pairing_modal(code);
+                        })),
+                ),
+        );
+    } else {
+        body = body.child(caption_text(view.tr("sidebar.pairModalNotReadyBody"), t));
+        body = body.child(label_text(view.tr("sidebar.pairModalWaiting"), t));
+        body = body.child(
+            Button::new("pair-modal-cancel")
+                .secondary()
+                .label(view.tr("common.cancel"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.pairing_target = None;
+                    cx.notify();
+                })),
+        );
+    }
+    body.child(caption_text(title, t))
+}

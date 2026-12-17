@@ -1,0 +1,621 @@
+//! Overlays: alert host, onboarding, pairing, select picker, language/engine
+//! popups, help and about modals.
+
+use gpui_kit::component::Disableable as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::Input;
+use gpui_kit::component::progress::Progress;
+use gpui_kit::*;
+
+use crate::app::{AlertAction, AppView};
+use crate::theme::Tokens;
+use crate::views::header::localized_status_message;
+use crate::views::sidebar::render_pairing_modal;
+use crate::widgets::{caption_text, label_text, panel};
+
+fn backdrop() -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(rgba(0x00000099))
+        .occlude()
+}
+
+fn modal_panel(
+    id: &'static str,
+    t: &Tokens,
+    width: f32,
+) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
+    div()
+        .id(id)
+        .test_support()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .p_6()
+        .w(px(width))
+        .max_h(relative(0.9))
+        .overflow_y_scroll()
+        .bg(t.bg_surface)
+        .border_1()
+        .border_color(t.border_base)
+        .rounded(px(8.))
+        .shadow_lg()
+        .role(Role::Dialog)
+}
+
+pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
+    let mut layer = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center();
+
+    if !view.devices.is_empty() && false {
+        let _ = &mut layer;
+    }
+
+    // ── Language menu (anchored under the header) ───────────────────────
+    if view.show_lang_menu {
+        let mut menu = div()
+            .id("language-menu")
+            .test_support()
+            .absolute()
+            .top(px(46.))
+            .right(px(120.))
+            .w(px(190.))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_2()
+            .bg(t.bg_surface)
+            .border_1()
+            .border_color(t.border_base)
+            .rounded(px(6.))
+            .shadow_lg()
+            .occlude()
+            .role(Role::ListBox)
+            .aria_label(view.tr("header.languageLabel"));
+        for (locale, label) in view.available_locales() {
+            let selected = view.i18n.locale() == locale;
+            let mut item = div()
+                .id(ElementId::Name(format!("lang-{}", locale.code()).into()))
+                .test_support()
+                .role(Role::ListBoxOption)
+                .aria_selected(selected)
+                .aria_label(label.clone())
+                .px_2()
+                .py(px(6.))
+                .rounded(px(4.))
+                .text_size(px(13.))
+                .cursor_pointer()
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.show_lang_menu = false;
+                    this.set_locale(locale, cx);
+                }));
+            item = if selected {
+                item.bg(t.primary).text_color(t.on_primary)
+            } else {
+                item.text_color(t.text_base).hover(|s| s.bg(t.bg_input))
+            };
+            menu = menu.child(item);
+        }
+        layer = layer.child(menu);
+    }
+
+    // ── Engine popup ─────────────────────────────────────────────────────
+    if view.show_engine_menu {
+        let status_text = if view.is_downloading {
+            view.trf(
+                "header.syncingComponents",
+                &[("progress", &view.download_progress.to_string())],
+            )
+        } else if view.scrcpy_status.found {
+            view.tr("header.scrcpyReady")
+        } else {
+            localized_status_message(view)
+        };
+        let mut menu = div()
+            .id("engine-menu")
+            .test_support()
+            .absolute()
+            .top(px(46.))
+            .right(px(16.))
+            .w(px(250.))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .bg(t.bg_surface)
+            .border_1()
+            .border_color(t.border_base)
+            .rounded(px(6.))
+            .shadow_lg()
+            .occlude()
+            .role(Role::Dialog)
+            .aria_label(view.tr("header.scrcpyEngine"))
+            .child(caption_text(view.tr("header.scrcpyEngine"), t))
+            .child(label_text(status_text, t));
+        if view.is_downloading {
+            menu = menu.child(
+                Progress::new("engine-download-progress")
+                    .value(view.download_progress as f32)
+                    .accessibility_label(view.tr("header.scrcpyEngine")),
+            );
+        }
+        if !view.scrcpy_status.found && !view.is_downloading {
+            menu = menu.child(
+                Button::new("engine-download-btn")
+                    .primary()
+                    .label(view.tr("header.installCore"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.download_scrcpy(cx);
+                    })),
+            );
+        }
+        menu = menu.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .pt_2()
+                .border_t_1()
+                .border_color(t.border_base)
+                .child(
+                    Button::new("engine-select-folder")
+                        .ghost()
+                        .label(view.tr("header.selectFolder"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_engine_menu = false;
+                            this.pick_scrcpy_path(cx);
+                        })),
+                )
+                .child(
+                    Button::new("engine-reset-path")
+                        .ghost()
+                        .label(view.tr("header.resetPath"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_engine_menu = false;
+                            this.reset_scrcpy_path(cx);
+                        })),
+                )
+                .child(
+                    Button::new("engine-help")
+                        .ghost()
+                        .label(view.tr("header.setupHelpTitle"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_engine_menu = false;
+                            this.show_help = true;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("engine-about")
+                        .ghost()
+                        .label(view.tr("header.aboutTitle"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_engine_menu = false;
+                            this.show_about = true;
+                            cx.notify();
+                        })),
+                ),
+        );
+        layer = layer.child(menu);
+    }
+
+    // ── Select menu picker ───────────────────────────────────────────────
+    if let Some(menu_state) = &view.open_menu {
+        let title = menu_state.title.clone();
+        let options = menu_state.options.clone();
+        let selected = menu_state.selected.clone();
+        let mut picker = modal_panel("menu-picker", t, 360.)
+            .aria_label(title.clone())
+            .child(label_text(title, t));
+        for (value, label) in options {
+            let is_selected = value == selected;
+            let value_for_click = value.clone();
+            let mut row = div()
+                .id(ElementId::Name(format!("menu-option-{value}").into()))
+                .test_support()
+                .role(Role::ListBoxOption)
+                .aria_selected(is_selected)
+                .aria_label(label.clone())
+                .px_3()
+                .py(px(7.))
+                .rounded(px(4.))
+                .text_size(px(13.))
+                .cursor_pointer()
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let value = value_for_click.clone();
+                    this.choose_menu_value(value, cx);
+                }));
+            row = if is_selected {
+                row.bg(t.primary).text_color(t.on_primary)
+            } else {
+                row.text_color(t.text_base).hover(|s| s.bg(t.bg_input))
+            };
+            picker = picker.child(row);
+        }
+        picker = picker.child(
+            div().flex().justify_end().child(
+                Button::new("menu-cancel")
+                    .secondary()
+                    .label(view.tr("common.cancel"))
+                    .on_click(cx.listener(|this, _, _, cx| this.close_menu(cx))),
+            ),
+        );
+        layer = layer.child(backdrop().child(picker));
+    }
+
+    // ── Alert host ───────────────────────────────────────────────────────
+    if view.alert.open {
+        let alert = view.alert.clone();
+        let color = match alert.kind.as_str() {
+            "error" => t.status_err,
+            "warning" => t.status_warn,
+            "success" => t.status_ok,
+            _ => t.status_info,
+        };
+        let mut panel = modal_panel("alert-panel", t, 460.).aria_label(alert.title.clone());
+        if let Some(eyebrow) = &alert.eyebrow {
+            panel = panel.child(caption_text(eyebrow.clone(), t).text_color(t.primary));
+        }
+        panel = panel
+            .child(
+                div()
+                    .text_size(px(16.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(color)
+                    .child(alert.title.clone()),
+            )
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .line_height(px(19.))
+                    .text_color(t.text_secondary)
+                    .child(alert.message.clone()),
+            );
+        if let Some(progress) = alert.progress {
+            panel = panel.child(
+                Progress::new("alert-progress")
+                    .value(progress)
+                    .accessibility_label(alert.title.clone()),
+            );
+        }
+        if let Some(detail) = &alert.progress_detail {
+            panel = panel.child(caption_text(detail.clone(), t));
+        }
+        let mut buttons = div().flex().items_center().justify_end().gap_2();
+        if alert.show_cancel {
+            let label = alert
+                .cancel_label
+                .clone()
+                .unwrap_or_else(|| view.tr("common.cancel"));
+            buttons = buttons.child(
+                Button::new("alert-cancel")
+                    .secondary()
+                    .label(label)
+                    .on_click(cx.listener(|this, _, _, _cx| this.close_alert())),
+            );
+        }
+        if let Some(label) = &alert.secondary_label
+            && let Some(action) = &alert.secondary_action
+        {
+            let action = action.clone();
+            buttons = buttons.child(
+                Button::new("alert-secondary")
+                    .secondary()
+                    .label(label.clone())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.run_alert_action(action.clone(), cx);
+                    })),
+            );
+        }
+        if let Some(label) = &alert.action_label
+            && let Some(action) = &alert.action
+        {
+            let action = action.clone();
+            buttons = buttons.child(
+                Button::new("alert-action")
+                    .primary()
+                    .label(label.clone())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.run_alert_action(action.clone(), cx);
+                    })),
+            );
+        }
+        panel = panel.child(buttons);
+        layer = layer.child(backdrop().child(panel));
+    }
+
+    // ── Onboarding ───────────────────────────────────────────────────────
+    if view.onboarding_open {
+        let ready = view.scrcpy_status.found;
+        let mut panel = modal_panel("onboarding-panel", t, 560.)
+            .aria_label(view.tr("onboarding.setupCoreComponents"));
+        panel = panel.child(
+            div()
+                .text_size(px(16.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t.text_base)
+                .child(view.tr("onboarding.setupCoreComponents")),
+        );
+        panel = panel.child(caption_text(view.tr("onboarding.setupCoreSubtitle"), t));
+        panel = panel.child(label_text(view.tr("onboarding.binariesAndDrivers"), t));
+        panel = panel.child(caption_text(view.tr("onboarding.binariesDescription"), t));
+        if let Some(error) = &view.download_error {
+            panel = panel.child(
+                panel_custom(t)
+                    .p_3()
+                    .child(caption_text(error.clone(), t).text_color(t.text_base)),
+            );
+        }
+        if !ready {
+            let label = if view.is_downloading {
+                view.trf(
+                    "onboarding.downloadingProgress",
+                    &[("progress", &view.download_progress.to_string())],
+                )
+            } else {
+                view.tr("onboarding.downloadCoreBinaries")
+            };
+            panel = panel.child(
+                Button::new("onboarding-download")
+                    .primary()
+                    .label(label)
+                    .disabled(view.is_downloading)
+                    .on_click(cx.listener(|this, _, _, cx| this.download_scrcpy(cx))),
+            );
+            if view.is_downloading {
+                panel = panel.child(
+                    Progress::new("onboarding-progress")
+                        .value(view.download_progress as f32)
+                        .accessibility_label(view.tr("onboarding.downloadCoreBinaries")),
+                );
+            }
+            panel = panel.child(caption_text(view.tr("onboarding.manualSetupFallback"), t));
+            panel = panel.child(caption_text(
+                format!(
+                    "{} {} {}",
+                    view.tr("onboarding.manualSetupBefore"),
+                    view.tr("onboarding.manualSetupAdministrator"),
+                    view.tr("onboarding.manualSetupAfter")
+                ),
+                t,
+            ));
+            panel = panel.child(
+                Button::new("onboarding-releases")
+                    .ghost()
+                    .label(view.tr("onboarding.githubReleases"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let _ = openscrcpy_platform::binaries::open_external_url(
+                            "https://github.com/Genymobile/scrcpy/releases/latest",
+                        );
+                        let _ = this;
+                        let _ = cx;
+                    })),
+            );
+        } else {
+            panel = panel.child(
+                caption_text(view.tr("onboarding.successBinariesActive"), t)
+                    .text_color(t.status_ok),
+            );
+        }
+        panel = panel.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap_2()
+                .pt_3()
+                .border_t_1()
+                .border_color(t.border_base)
+                .child(
+                    Button::new("onboarding-close")
+                        .ghost()
+                        .label(view.tr("common.cancel"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.onboarding_open = false;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("onboarding-continue")
+                        .primary()
+                        .label(view.tr("onboarding.continueToApp"))
+                        .disabled(!ready)
+                        .on_click(cx.listener(|this, _, _, cx| this.complete_onboarding(cx))),
+                ),
+        );
+        layer = layer.child(backdrop().child(panel));
+    }
+
+    // ── Pairing modal ────────────────────────────────────────────────────
+    if view.pairing_target.is_some() {
+        let body = render_pairing_modal(view, t, cx);
+        layer = layer.child(backdrop().child(modal_panel("pairing-panel", t, 380.).child(body)));
+    }
+
+    // ── Help modal ───────────────────────────────────────────────────────
+    if view.show_help {
+        let mut panel =
+            modal_panel("help-panel", t, 480.).aria_label(view.tr("header.manualSetupGuide"));
+        panel = panel.child(label_text(view.tr("header.manualSetupGuide"), t));
+        panel = panel.child(caption_text(view.tr("header.manualSetupIntro"), t));
+        panel = panel.child(caption_text(
+            format!(
+                "1. {} {}",
+                view.tr("header.manualStep1"),
+                view.tr("header.manualStep1Link")
+            ),
+            t,
+        ));
+        panel = panel.child(caption_text(
+            format!("2. {}", view.tr("header.manualStep2")),
+            t,
+        ));
+        panel = panel.child(caption_text(
+            format!(
+                "3. {} {} {}",
+                view.tr("header.manualStep3Before"),
+                view.tr("header.manualStep3Browse"),
+                view.tr("header.manualStep3After")
+            ),
+            t,
+        ));
+        panel = panel.child(caption_text(
+            format!(
+                "4. {} {} {}",
+                view.tr("header.manualStep4Before"),
+                view.tr("header.manualStep4Executable"),
+                view.tr("header.manualStep4After")
+            ),
+            t,
+        ));
+        panel = panel.child(caption_text(view.tr("header.manualNote"), t));
+        panel = panel.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap_2()
+                .child(
+                    Button::new("help-releases")
+                        .secondary()
+                        .label(view.tr("header.manualStep1Link"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let _ = openscrcpy_platform::binaries::open_external_url(
+                                "https://github.com/Genymobile/scrcpy/releases/latest",
+                            );
+                            let _ = this;
+                            let _ = cx;
+                        })),
+                )
+                .child(
+                    Button::new("help-close")
+                        .primary()
+                        .label(view.tr("header.gotIt"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_help = false;
+                            cx.notify();
+                        })),
+                ),
+        );
+        layer = layer.child(backdrop().child(panel));
+    }
+
+    // ── About modal ──────────────────────────────────────────────────────
+    if view.show_about {
+        let mut panel =
+            modal_panel("about-panel", t, 460.).aria_label(view.tr("header.aboutTitle"));
+        panel = panel
+            .child(label_text(view.tr("header.aboutTitle"), t))
+            .child(label_text(format!("OpenScrcpy V{}", view.app_version), t))
+            .child(caption_text(view.tr("header.aboutDescription"), t));
+        panel = panel.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    Button::new("about-repository")
+                        .secondary()
+                        .label(view.tr("header.aboutRepository"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let _ = openscrcpy_platform::binaries::open_external_url(
+                                "https://github.com/yanhenrique-dev/OpenScrcpy",
+                            );
+                            let _ = this;
+                            let _ = cx;
+                        })),
+                )
+                .child(
+                    Button::new("about-releases")
+                        .secondary()
+                        .label(view.tr("header.aboutReleases"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let _ = openscrcpy_platform::binaries::open_external_url(
+                                "https://github.com/yanhenrique-dev/OpenScrcpy/releases",
+                            );
+                            let _ = this;
+                            let _ = cx;
+                        })),
+                )
+                .child(
+                    Button::new("about-donate")
+                        .secondary()
+                        .label(view.tr("header.aboutDonate"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let _ = openscrcpy_platform::binaries::open_external_url(
+                                "https://liberapay.com/mryofc/donate",
+                            );
+                            let _ = this;
+                            let _ = cx;
+                        })),
+                ),
+        );
+        panel = panel.child(
+            Button::new("about-check-update")
+                .ghost()
+                .label(view.tr("header.checkAppUpdate"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.check_app_update(cx, false);
+                })),
+        );
+        panel = panel.child(caption_text(view.tr("header.aboutLicense"), t));
+        panel = panel.child(
+            div().flex().justify_end().child(
+                Button::new("about-close")
+                    .primary()
+                    .label(view.tr("header.gotIt"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_about = false;
+                        cx.notify();
+                    })),
+            ),
+        );
+        layer = layer.child(backdrop().child(panel));
+    }
+
+    let _ = render_pairing_modal;
+    layer
+}
+
+fn panel_custom(t: &Tokens) -> Div {
+    panel(t)
+        .bg(t.bg_input)
+        .border_1()
+        .border_color(t.border_base)
+        .rounded(px(4.))
+}
+
+pub fn handle_escape(view: &mut AppView, cx: &mut Context<AppView>) {
+    if view.open_menu.is_some() {
+        view.close_menu(cx);
+    } else if view.alert.open {
+        view.close_alert();
+    } else if view.show_help {
+        view.show_help = false;
+    } else if view.show_about {
+        view.show_about = false;
+    } else if view.pairing_target.is_some() {
+        view.pairing_target = None;
+    } else if view.show_lang_menu {
+        view.show_lang_menu = false;
+    } else if view.show_engine_menu {
+        view.show_engine_menu = false;
+    }
+    let _ = AlertAction::Close;
+    let _ = Input::new;
+    cx.notify();
+}

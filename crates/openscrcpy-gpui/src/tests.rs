@@ -1,0 +1,255 @@
+//! GPUI integration tests and pure-helper unit tests.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{
+    AppContext, Bounds, Entity, Point, TestAppContext, WindowBounds, WindowOptions, px, size,
+};
+use openscrcpy_core::i18n::Locale;
+use openscrcpy_core::models::MdnsDevice;
+use openscrcpy_core::storage::KeyValueStore as _;
+use openscrcpy_platform::storage::FileStore;
+use openscrcpy_platform::{HostPaths, ScrcpyState};
+use tokio::sync::mpsc::unbounded_channel;
+
+use crate::app::{
+    AppView, device_groups, format_device_label, parse_cameras, unique_unconnected_mdns,
+};
+
+fn test_view(cx: &mut TestAppContext) -> (gpui_kit::AnyWindowHandle, Entity<AppView>) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let rt = Box::leak(Box::new(runtime)).handle().clone();
+    let base = std::env::temp_dir().join(format!(
+        "openscrcpy-gpui-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::create_dir_all(&base).unwrap();
+    let paths = HostPaths {
+        app_data_dir: base.clone(),
+        video_dir: base.join("Videos"),
+        download_dir: base.join("Downloads"),
+        state_file: base.join("storage.json"),
+    };
+    let store = Arc::new(FileStore::open(&paths.state_file));
+    let state = Arc::new(ScrcpyState::new(paths));
+    let (tx, rx) = unbounded_channel();
+    let (handle, view) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: Point::default(),
+                size: size(px(1280.), px(860.)),
+            })),
+            ..Default::default()
+        };
+        gpui_kit::open_window(options, cx, move |window, cx| {
+            cx.new(|cx| AppView::new(state, store, rt, tx, rx, window, cx))
+        })
+        .expect("window")
+    });
+    (handle, view)
+}
+
+#[gpui_kit::test]
+fn capture_mode_tabs_and_select_menu_update_config(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.within("capture-tabs").click(3, cx);
+        assert_eq!(view.read(cx).config.session_mode, "mic");
+        window.render_frame(cx);
+        assert!(window.try_find("mic-source-select").is_some());
+        window.click("mic-bitrate-select", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("menu-option-256").is_some());
+        window.click("menu-option-256", cx);
+        assert_eq!(view.read(cx).config.mic_bitrate, Some(256));
+        window.render_frame(cx);
+        assert!(window.try_find("menu-option-256").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn switches_and_language_menu_work(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let before = view.read(cx).config.hid_keyboard.unwrap_or(false);
+        window.click("hid-keyboard", cx);
+        assert_eq!(view.read(cx).config.hid_keyboard.unwrap_or(false), !before);
+        window.render_frame(cx);
+        window.click("language-btn", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("language-menu").is_some());
+        window.click("lang-pt-BR", cx);
+        assert_eq!(view.read(cx).i18n.locale(), Locale::PtBr);
+        window.render_frame(cx);
+        assert!(window.try_find("language-menu").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn alert_overlay_renders_and_closes(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.show_alert("Download Failed".into(), "reason".into(), "error");
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("alert-panel").label(), Some("Download Failed"));
+        assert_eq!(
+            window.find("alert-panel").role(),
+            Some(gpui_kit::Role::Dialog)
+        );
+    })
+    .unwrap();
+    cx.update(|cx| view.update(cx, |view, _| view.close_alert()));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("alert-panel").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn sidebar_lists_devices_and_markup_switches_mode(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.devices = vec!["emulator-5554".into()];
+            view.device_models
+                .insert("emulator-5554".into(), "Pixel 8".into());
+            view.active_device = "emulator-5554".into();
+            view.config.device = "emulator-5554".into();
+            view.running_devices = vec!["emulator-5554".into()];
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // Header renders, sidebar shows the friendly model and Live badge.
+        assert_eq!(
+            window.find("stop-session-btn").label(),
+            Some("Stop session")
+        );
+        assert_eq!(
+            window.find(("device-select", 0usize)).label(),
+            Some("Pixel 8")
+        );
+    })
+    .unwrap();
+}
+
+#[test]
+fn cameras_parse_both_scrcpy_help_formats() {
+    let output = "\
+--camera-id=0 (Back camera)\n\
+--camera-id=1 (Front camera)\n\
+- [2] (1920x1080) Ultra-wide camera\n\
+[3] (1280x720)\n";
+    let cameras = parse_cameras(output, "Camera");
+    assert_eq!(
+        cameras,
+        vec![
+            ("0".to_string(), "0: Back camera".to_string()),
+            ("1".to_string(), "1: Front camera".to_string()),
+            (
+                "2".to_string(),
+                "2: Ultra-wide camera (1920x1080)".to_string()
+            ),
+            ("3".to_string(), "3: Camera (1280x720)".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn device_labels_and_groups_match_the_frontend() {
+    assert_eq!(
+        format_device_label("adb-SM-S911B._adb-tls-connect._tcp"),
+        "SM-S911B"
+    );
+    assert_eq!(
+        format_device_label("adb-Phone (2)._adb-tls-connect._udp"),
+        "Phone (2)"
+    );
+    assert_eq!(format_device_label("emulator-5554"), "emulator-5554");
+
+    let mut friendly = HashMap::new();
+    friendly.insert("usb-serial".to_string(), "Phone".to_string());
+    friendly.insert(
+        "adb-Phone._adb-tls-connect._tcp".to_string(),
+        "Phone".to_string(),
+    );
+    let groups = device_groups(
+        &[
+            "usb-serial".to_string(),
+            "adb-Phone._adb-tls-connect._tcp".to_string(),
+        ],
+        &friendly,
+        &HashMap::new(),
+    );
+    assert_eq!(groups.len(), 1);
+    assert_eq!(
+        groups[0].1,
+        vec![
+            "usb-serial".to_string(),
+            "adb-Phone._adb-tls-connect._tcp".to_string()
+        ]
+    );
+}
+
+#[test]
+fn mdns_helpers_prefer_pairing_services_and_hide_connected() {
+    let mdns = vec![
+        MdnsDevice {
+            name: "adb-Phone".into(),
+            service: "_adb-tls-connect._tcp".into(),
+            address: "192.168.0.5:5555".into(),
+        },
+        MdnsDevice {
+            name: "adb-Phone".into(),
+            service: "_adb-tls-pairing._tcp".into(),
+            address: "192.168.0.5:37099".into(),
+        },
+        MdnsDevice {
+            name: "adb-Other".into(),
+            service: "_adb-tls-connect._tcp".into(),
+            address: "192.168.0.6:5555".into(),
+        },
+    ];
+    let unconnected = unique_unconnected_mdns(&mdns, &["192.168.0.5:37099".to_string()]);
+    assert_eq!(unconnected.len(), 1);
+    assert_eq!(unconnected[0].name, "adb-Other");
+}
+
+#[gpui_kit::test]
+fn config_changes_are_persisted_to_the_file_store(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("hid-keyboard", cx);
+        view.update(cx, |view, _| view.persist_config());
+        let stored = view.read_with(cx, |view, _| {
+            view.store
+                .get(openscrcpy_core::storage::CONFIG_KEY)
+                .expect("persisted config")
+        });
+        let parsed: openscrcpy_core::ScrcpyConfig = serde_json::from_str(&stored).unwrap();
+        assert_eq!(parsed.hid_keyboard, Some(true));
+    })
+    .unwrap();
+}

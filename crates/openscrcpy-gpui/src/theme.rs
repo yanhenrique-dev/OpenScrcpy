@@ -1,0 +1,153 @@
+//! Design tokens migrated from `src/index.css` and applied to GPUI's global
+//! component theme so both the custom views and GPUI Kit controls follow the
+//! same palette.
+
+use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
+use gpui_kit::*;
+use openscrcpy_core::ColorMode;
+
+#[derive(Clone, Copy)]
+pub struct Tokens {
+    pub primary: Hsla,
+    pub on_primary: Hsla,
+    pub bg_base: Hsla,
+    pub bg_surface: Hsla,
+    pub bg_input: Hsla,
+    pub text_base: Hsla,
+    pub text_secondary: Hsla,
+    pub text_muted: Hsla,
+    pub border_base: Hsla,
+    pub border_strong: Hsla,
+    pub status_info: Hsla,
+    pub status_ok: Hsla,
+    pub status_warn: Hsla,
+    pub status_err: Hsla,
+    pub log_bg: Hsla,
+    pub log_border: Hsla,
+    pub log_text: Hsla,
+    pub log_muted: Hsla,
+    pub log_info: Hsla,
+    pub log_warn: Hsla,
+    pub log_err: Hsla,
+    pub log_ok: Hsla,
+}
+
+fn c(hex: u32) -> Hsla {
+    rgb(hex).into()
+}
+
+pub fn tokens(cx: &App) -> Tokens {
+    let dark = cx.theme().mode.is_dark();
+    if dark {
+        // Dark tokens match the color-mix() results in src/index.css.
+        Tokens {
+            primary: c(0x3B5CF6),
+            on_primary: c(0xFAFAFA),
+            bg_base: c(0x202020),
+            bg_surface: c(0x323232),
+            bg_input: c(0x2A2A2A),
+            text_base: c(0xFAFAFA),
+            text_secondary: c(0xEEEEEE),
+            text_muted: c(0xAEAEAE),
+            border_base: c(0x5C5C5C),
+            border_strong: c(0x808080),
+            status_info: c(0x8FA6FF),
+            status_ok: c(0x57D06F),
+            status_warn: c(0xE0C559),
+            status_err: c(0xF88686),
+            log_bg: c(0x181818),
+            log_border: c(0x3A3A3A),
+            log_text: c(0xE6E6E6),
+            log_muted: c(0x9A9A9A),
+            log_info: c(0x8FA6FF),
+            log_warn: c(0xE0C559),
+            log_err: c(0xF88686),
+            log_ok: c(0x57D06F),
+        }
+    } else {
+        Tokens {
+            primary: c(0x3B5CF6),
+            on_primary: c(0xFAFAFA),
+            bg_base: c(0xEEEEEE),
+            bg_surface: c(0xFAFAFA),
+            bg_input: c(0xF2F2F2),
+            text_base: c(0x2E2E2E),
+            text_secondary: c(0x5C5C5C),
+            text_muted: c(0x636363),
+            border_base: c(0xAEAEAE),
+            border_strong: c(0x808080),
+            status_info: c(0x3B5CF6),
+            status_ok: c(0x1E7F3C),
+            status_warn: c(0x8A5A00),
+            status_err: c(0xB3261E),
+            log_bg: c(0x1F1F1F),
+            log_border: c(0x3B3B3B),
+            log_text: c(0xE6E6E6),
+            log_muted: c(0xA8A8A8),
+            log_info: c(0x8FA6FF),
+            log_warn: c(0xE0C559),
+            log_err: c(0xF88686),
+            log_ok: c(0x57D06F),
+        }
+    }
+}
+
+pub fn effective_mode(mode: ColorMode, cx: &App) -> ThemeMode {
+    match mode {
+        ColorMode::Light => ThemeMode::Light,
+        ColorMode::Dark => ThemeMode::Dark,
+        ColorMode::System => match cx.window_appearance() {
+            WindowAppearance::Dark | WindowAppearance::VibrantDark => ThemeMode::Dark,
+            _ => ThemeMode::Light,
+        },
+    }
+}
+
+/// Applies the color mode to GPUI's component theme and overrides the
+/// semantic colors with the OpenScrcpy palette.
+pub fn apply_color_mode(mode: ColorMode, cx: &mut App) {
+    let theme_mode = effective_mode(mode, cx);
+    Theme::change(theme_mode, None, cx);
+    let t = tokens(cx);
+    Theme::update(cx, |theme| {
+        theme.colors.primary = t.primary;
+        theme.colors.primary_foreground = t.on_primary;
+        theme.colors.primary_hover = t.primary;
+        theme.colors.primary_active = t.primary;
+        theme.colors.background = t.bg_base;
+        theme.colors.foreground = t.text_base;
+        theme.colors.border = t.border_base;
+        theme.colors.input = t.bg_input;
+        theme.colors.ring = t.primary;
+        theme.colors.muted = t.bg_input;
+        theme.colors.muted_foreground = t.text_muted;
+        theme.colors.secondary = t.bg_input;
+        theme.colors.secondary_foreground = t.text_base;
+        theme.colors.accent = t.bg_input;
+        theme.colors.accent_foreground = t.text_base;
+        theme.colors.success = t.status_ok;
+        theme.colors.warning = t.status_warn;
+        theme.colors.danger = t.status_err;
+        theme.colors.sidebar = t.bg_surface;
+        theme.colors.title_bar = t.bg_surface;
+        theme.colors.tab_bar = t.bg_input;
+        theme.colors.list = t.bg_surface;
+        theme.colors.list_hover = t.bg_input;
+        theme.colors.list_active = t.bg_input;
+        theme.colors.button = t.bg_input;
+        theme.colors.button_hover = t.bg_input;
+        theme.colors.button_active = t.bg_base;
+        theme.colors.button_foreground = t.text_base;
+        theme.colors.button_primary = t.primary;
+        theme.colors.button_primary_foreground = t.on_primary;
+        theme.colors.button_primary_hover = t.primary;
+        theme.colors.button_primary_active = t.primary;
+        theme.colors.button_secondary = t.bg_input;
+        theme.colors.button_secondary_foreground = t.text_base;
+        theme.colors.button_secondary_hover = t.bg_input;
+        theme.colors.button_secondary_active = t.bg_base;
+        theme.font_size = px(15.);
+        theme.radius = px(4.);
+        theme.radius_lg = px(6.);
+    });
+}

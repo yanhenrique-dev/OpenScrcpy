@@ -1,0 +1,218 @@
+//! System console panel (ports `LogPanel.svelte`).
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::Input;
+use gpui_kit::*;
+use openscrcpy_core::logs::{LogEntry, LogLevel};
+
+use crate::app::AppView;
+use crate::theme::Tokens;
+use crate::widgets::caption_text;
+
+fn log_color(entry: &LogEntry, t: &Tokens) -> Hsla {
+    if let Some(level) = entry.level {
+        return match level {
+            LogLevel::System => t.log_info,
+            LogLevel::Warn => t.log_warn,
+            LogLevel::Err => t.log_err,
+            LogLevel::Ok => t.log_ok,
+        };
+    }
+    let text = &entry.text;
+    let lower = text.to_lowercase();
+    if text.contains("[SYSTEM]") || text.contains("[INFO]") {
+        t.log_info
+    } else if text.contains("[ERROR]")
+        || lower.contains("failed")
+        || lower.contains("error")
+        || lower.contains("erro ")
+    {
+        t.log_err
+    } else if text.contains("[WARN") || lower.contains("aviso") {
+        t.log_warn
+    } else if text.contains("[OK]")
+        || lower.contains("connected")
+        || lower.contains("ready")
+        || lower.contains("success")
+    {
+        t.log_ok
+    } else {
+        t.log_text
+    }
+}
+
+pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
+    let height = if view.log_expanded { 420. } else { 220. };
+    let mut panel = div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .h(px(height))
+        .overflow_hidden()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(t.log_border)
+        .bg(t.log_bg);
+
+    // Header.
+    let live = !view.logs.logs().is_empty();
+    panel = panel.child(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .px_4()
+            .py(px(10.))
+            .flex_none()
+            .border_b_1()
+            .border_color(t.log_border)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(div().text_size(px(12.)).text_color(t.log_muted).child(">_"))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.log_muted)
+                            .child(view.tr("logPanel.systemConsole")),
+                    )
+                    .child(div().size(px(8.)).rounded(px(9999.)).bg(if live {
+                        t.log_ok
+                    } else {
+                        t.log_border
+                    })),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Button::new("log-report-btn")
+                            .ghost()
+                            .label(view.tr("logPanel.report"))
+                            .on_click(cx.listener(|this, _, _, cx| this.export_report(cx))),
+                    )
+                    .child(
+                        Button::new("log-clear-btn")
+                            .ghost()
+                            .label(view.tr("logPanel.clear"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.logs.clear();
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("log-copy-btn")
+                            .ghost()
+                            .label(if view.log_copied {
+                                view.tr("logPanel.copied")
+                            } else {
+                                view.tr("logPanel.copy")
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| this.copy_logs(cx))),
+                    )
+                    .child(
+                        Button::new("log-expand-btn")
+                            .ghost()
+                            .label(if view.log_expanded {
+                                view.tr("logPanel.collapse")
+                            } else {
+                                view.tr("logPanel.expand")
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.log_expanded = !this.log_expanded;
+                                cx.notify();
+                            })),
+                    ),
+            ),
+    );
+
+    // Log entries.
+    let mut scroll = div()
+        .id("log-scroll")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .p_4()
+        .pt_2()
+        .role(Role::List)
+        .aria_label(view.tr("logPanel.systemConsole"));
+    if view.logs.logs().is_empty() {
+        scroll = scroll.child(
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    caption_text(view.tr("logPanel.waitingForSequence"), t).text_color(t.log_muted),
+                ),
+        );
+    } else {
+        let mut entries = div().flex().flex_col().gap_1();
+        for entry in view.logs.logs() {
+            let color = log_color(entry, t);
+            entries = entries.child(
+                div()
+                    .flex()
+                    .gap_3()
+                    .py(px(1.))
+                    .pl(px(10.))
+                    .border_l_1()
+                    .border_color(t.log_border)
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(11.))
+                            .font_family("monospace")
+                            .text_color(t.log_muted)
+                            .child(entry.time.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(11.))
+                            .line_height(px(15.))
+                            .font_family("monospace")
+                            .text_color(color)
+                            .child(entry.text.clone()),
+                    ),
+            );
+        }
+        scroll = scroll.child(entries);
+    }
+    panel = panel.child(scroll);
+
+    // Command input.
+    panel = panel.child(
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_4()
+            .py_2()
+            .flex_none()
+            .border_t_1()
+            .border_color(t.log_border)
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(t.primary)
+                    .child("$"),
+            )
+            .child(
+                div().flex_1().min_w_0().child(
+                    Input::new(&view.terminal_input)
+                        .id("log-terminal-input")
+                        .aria_label(view.tr("logPanel.terminalPlaceholder")),
+                ),
+            ),
+    );
+    panel
+}

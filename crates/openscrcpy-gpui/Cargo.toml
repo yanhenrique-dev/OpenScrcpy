@@ -1,0 +1,29 @@
+[package]
+name = "openscrcpy-gpui"
+description = "Native GPUI shell for OpenScrcpy"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[[bin]]
+name = "openscrcpy"
+path = "src/main.rs"
+
+[dependencies]
+chrono = { workspace = true }
+gpui-kit = { workspace = true }
+openscrcpy-core = { path = "../openscrcpy-core" }
+openscrcpy-platform = { path = "../openscrcpy-platform" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+
+[features]
+default = []
+test-support = ["gpui-kit/test-support"]
+
+[dev-dependencies]
+gpui-kit = { version = "=0.10.0", features = ["component", "test-support"] }

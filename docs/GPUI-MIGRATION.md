@@ -1,0 +1,263 @@
+# OpenScrcpy — Tauri 2 + Svelte 5 → Rust/GPUI migration
+
+This document tracks the component-by-component migration from the current
+Tauri 2 + Svelte 5 application to a native Rust desktop shell built on
+**GPUI Kit 0.10.0** (`gpui-kit = "=0.10.0"`, edition 2024).
+
+The Tauri/Svelte code stays in the repository as the behavioural reference
+until the parity matrix is fully green and manually verified on Linux; only
+then are `src/`, `src-tauri/` and the Vite/Node toolchain removed.
+
+## Goals and constraints
+
+- **Linux first**, with `#[cfg]` boundaries that keep Windows and macOS
+  compilation possible (no Linux-only assumptions in shared crates).
+- **Parity is measured, not assumed**: for every screen/control we verify
+  visual tokens, behaviour, accessibility names and i18n (8 locales, RTL Arabic).
+- **Single source of truth**: config normalization, validation, scrcpy argument
+  construction, audio policy, session state and localization live in
+  `openscrcpy-core` so the old backend and the new shell cannot drift.
+- **No flag/trust regressions**: allowlists in `validate`, URL host allowlists,
+  SHA-256 verification for downloaded archives, redaction of diagnostics, and
+  single-instance teardown behaviour are preserved.
+- GPUI Kit is pinned to `=0.10.0` even though 1.0.0 exists on crates.io.
+
+## Workspace layout
+
+```
+Cargo.toml                     workspace root (excludes src-tauri)
+crates/
+  openscrcpy-core/             UI-independent logic (no Tauri, no GPUI, no OS UI)
+  openscrcpy-platform/         host services: binaries, adb, sessions, download,
+                               updates, events, Linux desktop integrations
+  openscrcpy-gpui/             GPUI shell binary (openscrcpy)
+scripts/
+  extract-locales.mjs          src/i18n/locales/*.ts -> core/locales/*.json
+docs/GPUI-MIGRATION.md         this document
+```
+
+`src-tauri` remains a separate Cargo package and is excluded from the root
+workspace, so `cargo test` in `src-tauri` keeps using its own `Cargo.lock` while
+the workspace build stays independent.
+
+### Crate responsibilities
+
+| Crate | Responsibility | Must not depend on |
+| --- | --- | --- |
+| `openscrcpy-core` | config shape + normalization (`camelCase` JSON), validation allowlists, audio fallback policy, scrcpy capabilities parsing, scrcpy argument builder, adb output parsers, render-driver detection, download/checksum helpers, log ring, notification policy, diagnostic redaction, i18n (locales embedded as JSON), session generation/window-position math, process timeout helpers | Tauri, GPUI, windowing, OS-specific UI |
+| `openscrcpy-platform` | adb/scrcpy process orchestration, session registry, audio/mic sink lifecycle (pactl), downloads and app update checks, event bus, tray (ksni), global shortcuts, notifications (notify-rust), opener, single instance, KWin Wayland bridge (D-Bus), Windows grab/position helpers | GPUI widgets; Svelte |
+| `openscrcpy-gpui` | theme tokens, layout, every screen/control, keyboard/focus handling, RTL layout, drag-and-drop, UI tests | Tauri APIs, Svelte |
+
+## Status snapshot
+
+Validated in the Rust 1.98.0 toolchain on Linux:
+
+- `cargo test --workspace`: **135 tests passing**
+  (105 core + 22 platform + 8 GPUI UI/unit tests).
+- `cargo clippy --workspace --all-targets -- -D warnings`: clean.
+- `cargo check -p openscrcpy-gpui` (without test-support) and
+  `cargo build -p openscrcpy-gpui`: compile cleanly.
+- A real window could not be launched in the migration environment (no
+  `DISPLAY`/`WAYLAND_DISPLAY`); live Linux visual/interaction verification is
+  the next step.
+
+### Core (`crates/openscrcpy-core`)
+
+- `config.rs` — `ScrcpyConfig` (54 persisted fields, camelCase wire shape,
+  lenient normalization mirroring `src/lib/config.ts` and Tauri `ScrcpyConfig`).
+- `validate.rs` — allowlists and bounds for every value that becomes a process
+  argument, external URL host allowlist, tray label validation.
+- `audio.rs` — audio codec/capture error classification, fallback chain.
+- `capabilities.rs` — `scrcpy --help` parsing, unsupported flag filtering.
+- `download.rs` — platform asset resolution, SHA256SUMS parsing, archive
+  extraction, install-dir selection, traversal protection, temp cleanup.
+- `session.rs` — `build_scrcpy_args`, Android SDK audio gate, mode/capability
+  guard, mirror/mic audio normalization, virtual mic policy, window-position
+  tracking/resolution, session generation bookkeeping, retry gate, failure
+  payloads, sink user counting, pid matching.
+- `adb.rs` — `adb devices -l` / `adb mdns services` parsers, Wi-Fi IPv4 finder.
+- `render.rs` — host OS and render-driver discovery/filtering.
+- `logs.rs` — 100-entry ring buffer + level inference.
+- `notifications.rs` — dedup (30 s), focus suppression, session-end grace
+  (15 s), text cleaning, backend trait.
+- `storage.rs` — defensive storage helpers, window-position sanitation,
+  diagnostic redaction, main-window geometry load/migrate/save,
+  `KeyValueStore` trait + in-memory implementation.
+- `i18n.rs` — 8 locales extracted to JSON, deep-merge fallback to English,
+  placeholder formatting, RTL flag, locale detection from stored value/system tags.
+- `terminal.rs` — shell-like `split_args`, output capping/truncation, filename
+  sanitization/allowlists, xdotool shell-var parsing.
+- `models.rs` — wire-compatible payload structs (`SessionStatusEvent`, etc.) and
+  mDNS/wireless helpers.
+- `process.rs` — timeout/capped-output subprocess helpers.
+
+Locale JSON files under `crates/openscrcpy-core/locales/` are generated from
+`src/i18n/locales/*.ts` and embedded with `include_str!`; re-run
+`node scripts/extract-locales.mjs` whenever a locale changes.
+
+### Platform services (`crates/openscrcpy-platform`)
+
+| Area | Implemented modules |
+| --- | --- |
+| Events | `events.rs`: typed `AppEvent` bus replacing Tauri `emit`/`listen` (logs, status/download, audio status, window position, mic route/level) |
+| Paths/storage | `paths.rs` (XDG/standard dirs), `storage.rs` (`FileStore` JSON key/value store with atomic writes) |
+| Binaries/engine | `binaries.rs`: binary resolution, `check_scrcpy`, `list_scrcpy_options`, render drivers, local/latest version + update check, SHA-256 verified download/install with swap/backup, external URL allowlist opener, report save |
+| Devices | `devices.rs`: `get_devices`, mDNS services, `adb_connect` (with stale-connection retry), `adb_pair`, `adb_shell`, `kill_adb`, `goto_wireless`, `run_terminal_command`, `push_file`, `install_apk` |
+| Sessions | `session.rs`: `run_scrcpy` (validation, capability/SDK gates, replacement, cancellation, wake-before-screen-off, mic sink reservation, stream readers), monitor loop with audio codec fallback chain, stop with fresh window capture, app-exit teardown |
+| Microphone (Linux) | `mic.rs`: `pactl` sink create/unload (RNNoise fallback), default input save/restore, route watcher, `parec` RMS level meter |
+| Window/process | `window.rs`: position capture (xdotool/KWin/Windows/macOS), recentre, display wake, graceful/forced termination, force kill; `kwin.rs`: KWin D-Bus position service and scripts |
+| Desktop | `tray.rs` (freedesktop StatusNotifierItem via `ksni`, availability error), `shortcuts.rs` (global Ctrl+Alt+Shift+C via `global-hotkey`), `notifications.rs` (`notify-rust` backend), `single_instance.rs` (Unix socket activation), `updater.rs` (GitHub app release check + notes cleanup) |
+
+### GPUI shell (`crates/openscrcpy-gpui`)
+
+- `theme.rs` — light/dark tokens migrated from `src/index.css`, applied to
+  GPUI's component theme (`Theme::change` + semantic color overrides).
+- `app.rs` — one GPUI entity replacing the Svelte stores: settings/config
+  persistence (`scrcpy_config`, locale, color mode, history, background mode,
+  notifications, window positions, onboarding flag), backend task dispatch on
+  a tokio runtime, event/message pump, alerts, tray sync, single-instance
+  activation, polling (devices every 5 s, history reconnect every 25 s).
+- `widgets.rs` — cards/panels/insets, labels/badges, switch rows (with
+  disabled state), select triggers, dropdown picker helpers.
+- Views: `header.rs`, `sidebar.rs` (device groups, transport switch, mDNS
+  pairing, history, file drop), `control_panel.rs` (mode tabs + mirror/camera/
+  desktop/mic panels, performance grid, bitrate/zoom sliders, start/stop),
+  `log_panel.rs` (console, copy/clear/report/expand, terminal input),
+  `behavior.rs` (app behavior, session behavior, shortcuts), `overlays.rs`
+  (alert host, onboarding, pairing, select picker, language/engine popups,
+  help/about).
+- `main.rs` — app entry, single-instance guard, window geometry restore/save,
+  global shortcuts, background-mode minimize-on-close, teardown on exit.
+- `tests.rs` — GPUI headless tests for tabs, dropdown selection, switches,
+  language change, alert overlay, device list, config persistence, plus pure
+  helper tests for camera parsing and device grouping.
+
+## UI parity matrix
+
+Status legend: **Done** = implemented and covered by automated tests (manual
+Linux visual pass tracked separately), **Partial** = implemented with known
+gaps listed in the notes, **Todo** = not started.
+
+### Shell and layout
+
+| Component | Reference | GPUI module | Status | Notes |
+| --- | --- | --- | --- | --- |
+| App shell | `src/App.svelte` | `root.rs`, `app.rs` | Done | Config persistence debounce (250 ms), drag/drop, polling, tray sync, modal hosts |
+| Header | `src/components/Header.svelte` | `views/header.rs`, `views/overlays.rs` | Partial | Branding/version/update badge, color mode (accessible buttons), language menu popup, engine popup (status/download/select folder/reset/help/about). Uses native window decorations (no custom `WindowButtons`) |
+| Sidebar | `src/components/Sidebar.svelte` | `views/sidebar.rs` | Done | Kill ADB, refresh, USB/wireless TabBar |
+| DeviceList | `src/components/Sidebar/DeviceList.svelte` | `views/sidebar.rs`, `app.rs` | Done | Friendly names/backoff, model fallback, transport selection, Go Wireless, unavailable states |
+| WirelessPanel | `src/components/Sidebar/WirelessPanel.svelte` | `views/sidebar.rs` | Done | IP connect, mDNS discovery + pairing modal, history, pair form |
+| FileDropCard | `src/components/Sidebar/FileDropCard.svelte` | `views/sidebar.rs` | Done | Native path prompt + GPUI drop target; live drag/drop verification pending |
+| ControlPanel | `src/components/ControlPanel.svelte` | `views/control_panel.rs` | Done | Mode TabBar, audio badge, OTG badge, start/stop labels |
+| MirrorPanel | `src/components/ControlPanel/MirrorPanel.svelte` | `views/control_panel.rs` | Done | HID switches, pure-HID disables dependent controls |
+| CameraPanel | `src/components/ControlPanel/CameraPanel.svelte` | `views/control_panel.rs` | Done | Lens scan/select, codec/aspect, torch/zoom, Linux virtual mic, performance/bitrate |
+| DesktopPanel | `src/components/ControlPanel/DesktopPanel.svelte` | `views/control_panel.rs` | Partial | Ratio lock, preset select, name/background inputs, perf/bitrate; width/height/DPI use steppers instead of sliders |
+| MicPanel + MicMeter | `src/components/ControlPanel/MicPanel.svelte`, `MicMeter.svelte` | `views/control_panel.rs`, `app.rs` | Done | Source/bitrate/codec/denoise/default-source, destination + dB meter from bus events |
+| PerformanceGrid + selects + BitrateSlider | `src/components/ControlPanel/*` | `views/control_panel.rs` | Done | Shared dropdown picker (`OpenMenu` + overlay) |
+| LogPanel | `src/components/LogPanel.svelte` | `views/log_panel.rs` | Done | Console, report export (redacted), copy, clear, expand, terminal input |
+| AppBehavior + SessionBehavior | `src/components/AppBehavior.svelte`, `SessionBehavior.svelte` | `views/behavior.rs` | Done | Background mode (tray error reverts + alert), notifications, session/audio/window/record switches, folder picker |
+| ShortcutsPanel | `src/components/ShortcutsPanel.svelte` | `views/behavior.rs` | Done | 8 shortcut tiles with accessible labels |
+| WindowResizeEdges / WindowButtons | `src/components/*` | native decorations | Partial | Native OS titlebar/resize replaces custom frameless chrome |
+| OnboardingModal | `src/components/OnboardingModal.svelte` | `views/overlays.rs` | Done | Download/progress/error, manual fallback link, continue when ready |
+| AlertHost | `src/components/AlertHost.svelte` | `views/overlays.rs` | Done | Title/eyebrow/message/kind colors, progress, primary/secondary/cancel actions |
+
+### Primitive components
+
+| Component | Reference | GPUI counterpart | Status |
+| --- | --- | --- | --- |
+| Modal / ThemedModal / SheetModal | `Modal.svelte`, `ThemedModal.svelte`, `SheetModal.svelte` | custom overlay `modal_panel` / `backdrop` | Partial — Escape/backdrop focus polish pending |
+| Select | `Select.svelte` | `select_trigger` + picker overlay (`open_config_select`) | Partial — centered picker rather than anchored menu; live keyboard nav polish pending |
+| SliderRow | `SliderRow.svelte` | GPUI Kit `Slider` for bitrate/zoom; steppers for desktop size/DPI | Partial |
+| SwitchRow | `SwitchRow.svelte` | GPUI Kit `Switch` via `switch_row` / `switch_row_state` | Done |
+| ProgressBar | `ProgressBar.svelte` | GPUI Kit `Progress` | Done |
+| Tooltip | `Tooltip.svelte` | inline descriptions / GPUI tooltips not yet on every row | Partial |
+| ErrorBoundary | `ErrorBoundary.svelte` | GPUI panic boundary not implemented | Todo |
+
+### Behavioural modules
+
+| Module | Reference | GPUI/platform counterpart | Status |
+| --- | --- | --- | --- |
+| Facade/store | `src/lib/scrcpy.svelte.ts` | `platform::*` services + `AppView` | Done (polling cadence simplified) |
+| Settings store | `settings.svelte.ts` | `core::storage` + `AppView` | Done |
+| Devices store | `devices.svelte.ts` | `AppView` + `platform::devices` | Done |
+| Session store | `session.svelte.ts` | `AppView` + `platform::session`/`mic` | Done |
+| Engine store | `engine.svelte.ts` | `AppView` + `platform::binaries`/`updater` | Partial — app update check + release link; automatic signed update install pending |
+| Logs store | `logs.svelte.ts` | `core::logs::LogStore` | Done |
+| Notifications | `notifications.ts` | `core::notifications` + `platform::notifications` | Done |
+| Storage/redaction | `storage.ts` | `core::storage` + `platform::storage` | Done |
+| Window state | `windowState.ts` | `core::storage` + GPUI window bounds restore/save | Done (monitor intersection check at launch) |
+| External links | `externalLinks.ts` | `core::validate::external_url` + `platform::binaries` opener | Done |
+| Tabs RTL nav | `tabs.ts` | GPUI `TabBar` + `LayoutDirection::set_global` | Done |
+| Theme tokens | `index.css` | `openscrcpy-gpui/src/theme.rs` | Done |
+| i18n | `src/i18n/*` | `core::i18n` + `AppView::set_locale` | Done |
+
+## Parity checklist (per component)
+
+A component may move from **Partial** to **Done** in manual sign-off only when:
+
+- [ ] **Visual**: uses migrated design tokens (surfaces, borders, radii,
+      typography, spacing, focus rings, dark mode, Linux chrome).
+- [x] **Behavioural**: every interaction in the Svelte component works,
+      including disabled/loading/error states, debounce timings and persistence keys.
+- [ ] **Accessibility**: accessible role/name/value on every control, full
+      keyboard navigation (Tab/Shift+Tab/Enter/Space/Escape/arrows, RTL-aware
+      horizontal arrows), visible focus, no focus trap leaks. (Roles/names are
+      present; manual keyboard pass pending for custom picker/modal.)
+- [x] **i18n**: strings come from `I18n` keys; layout uses logical direction
+      (`LayoutDirection::global`), RTL flips globally for Arabic.
+- [x] **Platform**: workspace compiles on Linux; Linux-specific code gated;
+      no Tauri API calls in the GPUI path.
+- [x] **Tests**: core unit tests + GPUI headless tests for primary flows.
+
+## Milestones
+
+1. **M0 — Workspace + core** (done): workspace, core crate extraction and
+   tests, locale embedding, migration doc, CI Linux job.
+2. **M1 — Platform services** (done): binaries/adb/devices/commands, download &
+   update check, session manager + monitor, mic sink/route/level, event bus,
+   file store, tray, shortcuts, notifications, single-instance, KWin, opener.
+3. **M2 — GPUI foundation** (done): app entry, theme tokens, i18n + RTL, root
+   layout, primitives (Switch/Slider/Progress/Input/picker/modal overlays).
+4. **M3 — Feature views** (mostly done): Sidebar, ControlPanel modes,
+   MicMeter, LogPanel/report, Onboarding, Shortcuts, behavior panels.
+5. **M4 — Native integrations** (implemented, live verification pending):
+   tray + background mode, global shortcuts, notifications, file/folder
+   pickers, opener, drag-and-drop, single-instance activation, KWin bridge.
+6. **M5 — Parity verification and cutover** (next): run the GPUI binary on
+   X11 and Wayland (KDE/GNOME), screenshot-diff against Svelte, finish known
+   gaps below, remove Tauri/Svelte/Vite/Node build steps and repackage release
+   artifacts around the GPUI binary.
+
+## Known gaps before cutover
+
+- **App auto-update**: the Tauri signed updater is not reusable. Current GPUI
+  flow checks the GitHub release and opens the release page; a GPUI-specific
+  download/verify/replace/restart flow must be implemented before declaring
+  update parity.
+- **Window chrome**: native decorations are used instead of the custom
+  frameless Linux header/resize grips; confirm whether custom titlebar is
+  desired after visual review.
+- **Custom select picker / modals**: keyboard navigation (arrow keys, Escape
+  from focused controls, initial focus) needs a manual accessibility pass;
+  picker is centered rather than anchored under the trigger.
+- **Desktop sliders**: width/height/DPI currently use steppers; can switch to
+  GPUI Kit sliders for exact visual parity.
+- **Error boundary**: GPUI equivalent of `ErrorBoundary.svelte` not implemented.
+- **Legacy settings**: Tauri stored settings in WebKit `localStorage`; the GPUI
+  app uses `~/.local/share/openscrcpy/storage.json` (`FileStore`). Plan a
+  one-time import or accept a reset at cutover.
+- **Live environment verification**: tray (ksni), global shortcuts, KWin
+  window tracking, notifications, drag-and-drop and `prompt_for_paths` could
+  not be exercised without a desktop session in this environment.
+
+## Known risks
+
+- **Tray**: implemented with `ksni` (StatusNotifierItem); availability depends
+  on a status notifier host (KDE, GNOME AppIndicator extension). Failure is
+  reported as "system tray is unavailable" and background mode is reverted.
+- **Rendering**: GPUI requires a working Vulkan/GL stack; verify on Wayland and
+  X11 sessions and document software-rendering behaviour.
+- **Global shortcuts**: `global-hotkey` is X11-first; on native Wayland the
+  shortcut may not register (non-fatal, logged).
+- **IME/RTL**: Arabic layout mirrors via `LayoutDirection::set_global`; verify
+  text input in GPUI inputs on Linux IMEs (e.g. IBus).

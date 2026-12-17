@@ -1,0 +1,244 @@
+//! Small reusable building blocks shared by the migrated views.
+
+use gpui_kit::component::Disableable as _;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::theme::Tokens;
+
+pub fn card(t: &Tokens) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .p_4()
+        .bg(t.bg_surface)
+        .border_1()
+        .border_color(t.border_base)
+        .rounded(px(6.))
+        .shadow_sm()
+}
+
+pub fn panel(t: &Tokens) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_3()
+        .bg(t.bg_surface)
+        .border_1()
+        .border_color(t.border_base)
+        .rounded(px(4.))
+}
+
+pub fn inset(t: &Tokens) -> Div {
+    div()
+        .bg(t.bg_input)
+        .border_1()
+        .border_color(t.border_base)
+        .rounded(px(4.))
+}
+
+pub fn label_text(text: impl Into<SharedString>, t: &Tokens) -> Div {
+    div()
+        .text_size(px(13.))
+        .line_height(px(16.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(t.text_base)
+        .child(text.into())
+}
+
+pub fn caption_text(text: impl Into<SharedString>, t: &Tokens) -> Div {
+    div()
+        .text_size(px(11.))
+        .line_height(px(15.))
+        .font_weight(FontWeight::NORMAL)
+        .text_color(t.text_muted)
+        .child(text.into())
+}
+
+pub fn section_header(title: impl Into<SharedString>, t: &Tokens) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .pb_2()
+        .border_b_1()
+        .border_color(t.border_base)
+        .child(
+            div()
+                .text_size(px(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t.text_muted)
+                .child(title.into()),
+        )
+}
+
+pub fn badge(text: impl Into<SharedString>, color: Hsla, _t: &Tokens) -> Div {
+    div()
+        .px_2()
+        .py(px(2.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(color)
+        .text_size(px(11.))
+        .line_height(px(13.))
+        .text_color(color)
+        .child(text.into())
+}
+
+pub fn neutral_badge(text: impl Into<SharedString>, t: &Tokens) -> Div {
+    div()
+        .px_2()
+        .py(px(2.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(t.border_base)
+        .text_size(px(11.))
+        .line_height(px(13.))
+        .text_color(t.text_secondary)
+        .child(text.into())
+}
+
+/// Compact description + switch row used across behavior panels.
+pub fn switch_row(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    description: Option<String>,
+    checked: bool,
+    t: &Tokens,
+    on_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
+) -> Div {
+    switch_row_state(id, label, description, checked, false, t, on_change)
+}
+
+/// Same as [`switch_row`], but optionally disabled.
+pub fn switch_row_state(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    description: Option<String>,
+    checked: bool,
+    disabled: bool,
+    t: &Tokens,
+    on_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
+) -> Div {
+    let label_owned: SharedString = label.into();
+    let mut left = div()
+        .flex()
+        .flex_col()
+        .gap(px(1.))
+        .min_w_0()
+        .flex_1()
+        .child(
+            div()
+                .text_size(px(13.))
+                .line_height(px(16.))
+                .text_color(t.text_base)
+                .child(label_owned.clone()),
+        );
+    if let Some(desc) = description {
+        left = left.child(
+            div()
+                .text_size(px(11.))
+                .line_height(px(14.))
+                .text_color(t.text_secondary)
+                .child(desc),
+        );
+    }
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .px_2()
+        .py(px(5.))
+        .rounded(px(4.))
+        .hover(|style| style.bg(t.bg_input))
+        .child(left)
+        .child(
+            gpui_kit::component::switch::Switch::new(id)
+                .checked(checked)
+                .disabled(disabled)
+                .accessibility_label(label_owned)
+                .on_change(on_change),
+        )
+}
+
+/// Generic labeled setting row with a dropdown-style trigger. `on_open` is
+/// expected to populate the view's shared popup picker.
+pub fn select_trigger(
+    id: &'static str,
+    label: Option<String>,
+    value_text: impl Into<SharedString>,
+    t: &Tokens,
+    disabled: bool,
+    on_open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    let value_text: SharedString = value_text.into();
+    let accessible_label = label.clone().unwrap_or_else(|| value_text.to_string());
+    let mut column = div().flex().flex_col().gap(px(3.)).min_w_0().flex_1();
+    if let Some(label) = label {
+        column = column.child(
+            div()
+                .text_size(px(11.))
+                .line_height(px(14.))
+                .text_color(t.text_muted)
+                .child(label),
+        );
+    }
+    let trigger = div()
+        .id(id)
+        .test_support()
+        .role(Role::ComboBox)
+        .aria_label(accessible_label)
+        .aria_expanded(false)
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .px_2()
+        .py(px(6.))
+        .rounded(px(4.))
+        .bg(t.bg_input)
+        .border_1()
+        .border_color(t.border_base)
+        .text_size(px(13.))
+        .text_color(t.text_base)
+        .when(!disabled, |this| {
+            this.hover(|s| s.border_color(t.primary)).cursor_pointer()
+        })
+        .when(disabled, |this| this.opacity(0.5))
+        .child(
+            div()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .child(value_text),
+        )
+        .child(div().text_size(px(10.)).text_color(t.text_muted).child("v"));
+    let trigger = if disabled {
+        trigger
+    } else {
+        trigger.on_click(on_open)
+    };
+    column.child(trigger)
+}
+
+/// Generic inline select with visible label above (or inline when `label` is
+/// None). Rendered as a button-like trigger in the shared popup overlay.
+pub fn select_row(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    value_text: impl Into<SharedString>,
+    t: &Tokens,
+    disabled: bool,
+    on_open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    select_trigger(
+        id,
+        Some(label.into().to_string()),
+        value_text,
+        t,
+        disabled,
+        on_open,
+    )
+}

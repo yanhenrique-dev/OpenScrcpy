@@ -1,0 +1,23 @@
+[package]
+name = "openscrcpy-core"
+description = "UI-independent core for OpenScrcpy: config, validation, sessions and i18n"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+chrono = { workspace = true }
+flate2 = "1.0"
+regex = "1"
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"
+tar = "0.4"
+tokio = { workspace = true }
+zip = { version = "9.5.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+tokio = { workspace = true }

@@ -1,0 +1,672 @@
+//! Locating, checking and installing the `adb`/`scrcpy` binaries, plus
+//! version/update checks and external URL opening.
+
+use std::path::Path;
+use std::time::Duration;
+
+use openscrcpy_core::download;
+use openscrcpy_core::models::{CommandResult, DownloadStatus, SessionStatusEvent};
+use openscrcpy_core::process::{create_command, output_with_timeout};
+use openscrcpy_core::render::{detect_host_os, render_driver_label, render_driver_support};
+use openscrcpy_core::terminal::{is_expected_asset_name, safe_file_name};
+use openscrcpy_core::validate;
+
+use crate::http::http_client;
+use crate::state::ScrcpyState;
+
+pub fn binary_name(base: &str) -> String {
+    let exe_ext = std::env::consts::EXE_EXTENSION;
+    if exe_ext.is_empty() {
+        base.to_string()
+    } else {
+        format!("{}.{}", base, exe_ext)
+    }
+}
+
+/// Resolves a binary in priority order: custom folder, portable folder next
+/// to the executable, install dir resolved at startup, current working
+/// directory `scrcpy-bin`, then the system PATH (bare name).
+pub fn get_binary_path(name: &str, custom_folder: Option<String>) -> String {
+    let binary_filename = binary_name(name);
+
+    if let Some(folder) = custom_folder
+        && !folder.trim().is_empty()
+    {
+        let full_path = Path::new(&folder).join(&binary_filename);
+        if is_file(&full_path) {
+            return full_path.to_string_lossy().to_string();
+        }
+    }
+
+    if let Ok(exe_path) = std::env::current_exe()
+        && let Some(exe_dir) = exe_path.parent()
+    {
+        let local_bin = exe_dir.join("scrcpy-bin").join(&binary_filename);
+        if is_file(&local_bin) {
+            return local_bin.to_string_lossy().to_string();
+        }
+    }
+
+    if let Some(dir) = download::install_dir() {
+        let installed = dir.join(&binary_filename);
+        if is_file(&installed) {
+            return installed.to_string_lossy().to_string();
+        }
+    }
+
+    if let Ok(current_dir) = std::env::current_dir() {
+        let local_bin = current_dir.join("scrcpy-bin").join(&binary_filename);
+        if is_file(&local_bin) {
+            return local_bin.to_string_lossy().to_string();
+        }
+    }
+
+    name.to_string()
+}
+
+fn is_file(path: &Path) -> bool {
+    path.exists() && path.is_file()
+}
+
+pub async fn check_scrcpy(custom_path: Option<String>) -> DownloadStatus {
+    let exe_path = get_binary_path("scrcpy", custom_path);
+    let mut cmd = create_command(&exe_path);
+    cmd.arg("--version");
+    match output_with_timeout(cmd, Duration::from_secs(5)).await {
+        Ok(output) if output.status.success() => DownloadStatus {
+            found: true,
+            message: "Scrcpy Ready".to_string(),
+        },
+        Ok(_) => DownloadStatus {
+            found: false,
+            message: "Failed to start scrcpy (Exit Code != 0)".to_string(),
+        },
+        Err(_) => DownloadStatus {
+            found: false,
+            message: "Scrcpy not found".to_string(),
+        },
+    }
+}
+
+pub async fn list_scrcpy_options(
+    device: String,
+    arg: String,
+    custom_path: Option<String>,
+) -> CommandResult {
+    if let Err(error) = validate::device(&device) {
+        return CommandResult {
+            success: false,
+            message: Some(error),
+            ..CommandResult::default()
+        };
+    }
+    if let Err(error) = validate::list_option(&arg) {
+        return CommandResult {
+            success: false,
+            message: Some(error),
+            ..CommandResult::default()
+        };
+    }
+    let exe_path = get_binary_path("scrcpy", custom_path);
+    let mut command = create_command(&exe_path);
+    command.arg("-s").arg(&device).arg(&arg);
+    match output_with_timeout(command, Duration::from_secs(15)).await {
+        Ok(output) => {
+            let out_text = String::from_utf8_lossy(&output.stdout);
+            let err_text = String::from_utf8_lossy(&output.stderr);
+            CommandResult {
+                success: output.status.success(),
+                output: Some(format!("{}{}", out_text, err_text)),
+                ..CommandResult::default()
+            }
+        }
+        Err(error) => CommandResult {
+            success: false,
+            message: Some(error),
+            ..CommandResult::default()
+        },
+    }
+}
+
+pub async fn get_render_drivers(custom_path: Option<String>) -> serde_json::Value {
+    let exe_path = get_binary_path("scrcpy", custom_path);
+    let host_os = detect_host_os();
+    let mut cmd = create_command(&exe_path);
+    cmd.arg("--help");
+    let output = output_with_timeout(cmd, Duration::from_secs(5)).await;
+
+    match output {
+        Ok(output) => {
+            let out_text = String::from_utf8_lossy(&output.stdout);
+            let err_text = String::from_utf8_lossy(&output.stderr);
+            let combined = format!("{}{}", out_text, err_text);
+            let lower = combined.to_lowercase();
+            if !lower.contains("--render-driver") {
+                return serde_json::json!({
+                    "success": true,
+                    "hostOs": host_os,
+                    "supportsRenderDriver": false,
+                    "detectedDrivers": [],
+                    "supportedDrivers": [],
+                    "diagnostics": "scrcpy does not advertise --render-driver in --help output"
+                });
+            }
+            let support = render_driver_support(&combined, output.status.success());
+            let detected = openscrcpy_core::render::detect_render_drivers_from_help(&combined);
+            let supported: Vec<serde_json::Value> = support
+                .supported_drivers
+                .iter()
+                .map(|driver| {
+                    serde_json::json!({
+                        "id": driver.id,
+                        "label": render_driver_label(&driver.id),
+                    })
+                })
+                .collect();
+            serde_json::json!({
+                "success": output.status.success(),
+                "hostOs": support.host_os,
+                "supportsRenderDriver": support.supports_render_driver,
+                "detectedDrivers": detected,
+                "supportedDrivers": supported,
+                "diagnostics": "render drivers parsed from scrcpy --help"
+            })
+        }
+        Err(error) => serde_json::json!({
+            "success": false,
+            "hostOs": host_os,
+            "supportsRenderDriver": false,
+            "detectedDrivers": [],
+            "supportedDrivers": [],
+            "message": error
+        }),
+    }
+}
+
+pub fn get_scrcpy_bin_dir() -> Result<String, String> {
+    if let Some(dir) = download::install_dir()
+        && dir.exists()
+    {
+        return Ok(dir.to_string_lossy().to_string());
+    }
+    let current_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+        .or_else(|| std::env::current_dir().ok())
+        .ok_or_else(|| "Could not determine application directory".to_string())?;
+    let extract_path = current_dir.join("scrcpy-bin");
+    if extract_path.exists() {
+        Ok(extract_path.to_string_lossy().to_string())
+    } else {
+        Ok(current_dir.to_string_lossy().to_string())
+    }
+}
+
+pub fn save_report(state: &ScrcpyState, content: String, name: String) -> Result<String, String> {
+    use std::io::Write;
+    let safe_name = safe_file_name(&name).ok_or_else(|| "Invalid report name".to_string())?;
+    let path = state.paths.download_dir.join(&safe_name);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|e| e.to_string())?;
+    file.write_all(content.as_bytes())
+        .map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+pub async fn get_local_scrcpy_version(custom_path: Option<String>) -> Option<String> {
+    let exe_path = get_binary_path("scrcpy", custom_path);
+    let mut cmd = create_command(&exe_path);
+    cmd.arg("--version");
+    let output = output_with_timeout(cmd, Duration::from_secs(3))
+        .await
+        .ok()?;
+    if output.status.success() {
+        let out_str = String::from_utf8_lossy(&output.stdout);
+        for line in out_str.lines() {
+            if line.contains("scrcpy") {
+                let parts: Vec<&str> = line.split_whitespace().collect();
+                if let Some(idx) = parts.iter().position(|&x| x == "scrcpy")
+                    && let Some(version) = parts.get(idx + 1)
+                {
+                    return Some(version.trim_start_matches('v').to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+pub async fn get_latest_scrcpy_version() -> Result<String, String> {
+    let client = http_client("OpenScrcpy-Updater")?;
+    let api_url = "https://api.github.com/repos/Genymobile/scrcpy/releases/latest";
+    let api_resp = client
+        .get(api_url)
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await;
+
+    let mut tag_name = String::new();
+    let mut used_fallback = false;
+    if let Ok(resp) = api_resp {
+        if resp.status().is_success() {
+            if let Ok(json) = resp.json::<serde_json::Value>().await
+                && let Some(tag) = json["tag_name"].as_str()
+            {
+                tag_name = tag.trim_start_matches('v').to_string();
+            }
+        } else if resp.status() == reqwest::StatusCode::FORBIDDEN {
+            used_fallback = true;
+        }
+    } else {
+        used_fallback = true;
+    }
+
+    if used_fallback || tag_name.is_empty() {
+        let redirect_res = client
+            .get("https://github.com/Genymobile/scrcpy/releases/latest")
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await
+            .map_err(|e| format!("Fallback failed: {}", e))?;
+        let final_url = redirect_res.url().as_str();
+        if let Some(tag) = final_url.split('/').next_back()
+            && (tag.starts_with('v') || tag.chars().next().is_some_and(|c| c.is_ascii_digit()))
+        {
+            tag_name = tag.trim_start_matches('v').to_string();
+        }
+    }
+    if tag_name.is_empty() {
+        return Err("Could not determine latest version".to_string());
+    }
+    Ok(tag_name)
+}
+
+pub fn compare_versions(local: &str, remote: &str) -> bool {
+    let local_parts: Vec<u32> = local
+        .split('.')
+        .filter_map(|s| {
+            s.chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect::<String>()
+                .parse()
+                .ok()
+        })
+        .collect();
+    let remote_parts: Vec<u32> = remote
+        .split('.')
+        .filter_map(|s| {
+            s.chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect::<String>()
+                .parse()
+                .ok()
+        })
+        .collect();
+    for i in 0..std::cmp::max(local_parts.len(), remote_parts.len()) {
+        let local_val = local_parts.get(i).copied().unwrap_or(0);
+        let remote_val = remote_parts.get(i).copied().unwrap_or(0);
+        if remote_val > local_val {
+            return true;
+        } else if local_val > remote_val {
+            return false;
+        }
+    }
+    false
+}
+
+pub async fn check_scrcpy_update(custom_path: Option<String>) -> serde_json::Value {
+    let local_version = match get_local_scrcpy_version(custom_path.clone()).await {
+        Some(v) => v,
+        None => {
+            return serde_json::json!({
+                "update_available": false,
+                "local_version": null,
+                "latest_version": null,
+                "message": "Scrcpy not installed or not working"
+            });
+        }
+    };
+    let latest_version = match get_latest_scrcpy_version().await {
+        Ok(v) => v,
+        Err(error) => {
+            return serde_json::json!({
+                "update_available": false,
+                "local_version": local_version,
+                "latest_version": null,
+                "message": format!("Could not fetch latest release: {}", error)
+            });
+        }
+    };
+    let update_available = compare_versions(&local_version, &latest_version);
+    serde_json::json!({
+        "update_available": update_available,
+        "local_version": local_version,
+        "latest_version": latest_version
+    })
+}
+
+pub async fn read_report(app_release: bool, url: Option<String>) -> Result<(), String> {
+    let target = if app_release {
+        "https://github.com/yanhenrique-dev/OpenScrcpy/releases/latest"
+    } else {
+        url.as_deref().unwrap_or("")
+    };
+    open_external_url(target)
+}
+
+pub fn open_external_url(url: &str) -> Result<(), String> {
+    validate::external_url(url)?;
+    open::that_detached(url.trim()).map_err(|e| e.to_string())
+}
+
+pub fn open_app_release() -> Result<(), String> {
+    open_external_url("https://github.com/yanhenrique-dev/OpenScrcpy/releases/latest")
+}
+
+pub async fn download_scrcpy(state: &ScrcpyState) -> Result<(), String> {
+    use std::io::Write;
+
+    let _download_guard = state
+        .download_lock
+        .try_lock()
+        .map_err(|_| "A scrcpy download is already in progress".to_string())?;
+
+    let (arch_tag, extension) =
+        download::resolve_asset(std::env::consts::OS, std::env::consts::ARCH)?;
+
+    state.events.log(format!(
+        "[SYSTEM] Detecting platform: {} ({})",
+        std::env::consts::OS,
+        arch_tag
+    ));
+    state.events.status(SessionStatusEvent::downloading(format!(
+        "Fetching latest {} release...",
+        arch_tag
+    )));
+
+    let client = http_client("OpenScrcpy-Downloader")?;
+    let mut download_url = String::new();
+    let mut filename = String::new();
+    let mut release_tag: Option<String> = None;
+
+    let api_url = "https://api.github.com/repos/Genymobile/scrcpy/releases/latest";
+    let api_resp = client
+        .get(api_url)
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await;
+    let mut used_fallback = false;
+    if let Ok(resp) = api_resp {
+        if resp.status().is_success() {
+            if let Ok(json) = resp.json::<serde_json::Value>().await {
+                release_tag = json["tag_name"].as_str().map(str::to_string);
+                if let Some(assets) = json["assets"].as_array() {
+                    for asset in assets {
+                        let name = asset["name"].as_str().unwrap_or("");
+                        if name.contains(arch_tag) && name.ends_with(extension) {
+                            download_url = asset["browser_download_url"]
+                                .as_str()
+                                .unwrap_or("")
+                                .to_string();
+                            filename = name.to_string();
+                            break;
+                        }
+                    }
+                }
+            }
+        } else if resp.status() == reqwest::StatusCode::FORBIDDEN {
+            state
+                .events
+                .log("[SYSTEM] API rate limited, attempting fallback discovery...");
+            used_fallback = true;
+        }
+    } else {
+        used_fallback = true;
+    }
+
+    if used_fallback || download_url.is_empty() {
+        let redirect_res = client
+            .get("https://github.com/Genymobile/scrcpy/releases/latest")
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await
+            .map_err(|e| format!("Fallback failed: {}", e))?;
+        let final_url = redirect_res.url().as_str();
+        if let Some(tag) = final_url.split('/').next_back()
+            && tag.starts_with('v')
+        {
+            filename = format!("scrcpy-{}-{}{}", arch_tag, tag, extension);
+            download_url = format!(
+                "https://github.com/Genymobile/scrcpy/releases/download/{}/{}",
+                tag, filename
+            );
+            release_tag = Some(tag.to_string());
+            state.events.log(format!(
+                "[SYSTEM] Discovered latest tag via fallback: {}",
+                tag
+            ));
+        }
+    }
+
+    if download_url.is_empty() {
+        return Err(format!(
+            "Could not find {} binary. (API rate limit might be active)",
+            arch_tag
+        ));
+    }
+    if !is_expected_asset_name(&filename, extension) {
+        return Err("Unexpected release asset name, aborting download".to_string());
+    }
+    state
+        .events
+        .log(format!("[SYSTEM] Found asset: {}", filename));
+
+    let release_tag = release_tag
+        .ok_or_else(|| format!("Could not determine the release tag for {}", filename))?;
+    let sums_url = format!(
+        "https://github.com/Genymobile/scrcpy/releases/download/{}/SHA256SUMS.txt",
+        release_tag
+    );
+    let sums_resp = client
+        .get(&sums_url)
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await
+        .map_err(|e| format!("Failed to fetch SHA256SUMS.txt: {}", e))?;
+    if !sums_resp.status().is_success() {
+        return Err(format!(
+            "Release {} does not publish SHA256SUMS.txt; aborting download",
+            release_tag
+        ));
+    }
+    let sums_text = sums_resp
+        .text()
+        .await
+        .map_err(|e| format!("Failed to read SHA256SUMS.txt: {}", e))?;
+    let expected_hash = download::parse_sha256sums(&sums_text, &filename)?;
+
+    let install_path = match download::install_dir() {
+        Some(dir) => dir.to_path_buf(),
+        None => download::init_install_dir(Some(state.paths.app_data_dir.clone())),
+    };
+    let install_parent = install_path
+        .parent()
+        .ok_or_else(|| "Invalid install directory".to_string())?
+        .to_path_buf();
+    std::fs::create_dir_all(&install_parent)
+        .map_err(|e| format!("Failed to create install directory: {}", e))?;
+
+    let pid = std::process::id();
+    let temp_archive_path = install_parent.join(format!("scrcpy-bin.tmp-{}{}", pid, extension));
+    let temp_extract_dir = install_parent.join(format!("scrcpy-bin.extract-{}", pid));
+    let new_dir = install_path.with_file_name("scrcpy-bin.new");
+    let old_dir = install_path.with_file_name("scrcpy-bin.old");
+    let mut cleanup = download::TempCleanup::new(vec![
+        temp_archive_path.clone(),
+        temp_extract_dir.clone(),
+        new_dir.clone(),
+    ]);
+
+    {
+        let mut file = std::fs::File::create(&temp_archive_path)
+            .map_err(|e| format!("Failed to create archive file: {}", e))?;
+        let mut download_resp =
+            tokio::time::timeout(Duration::from_secs(30), client.get(&download_url).send())
+                .await
+                .map_err(|_| "Timed out connecting to the download URL".to_string())?
+                .map_err(|e| format!("Failed to connect to download URL: {}", e))?;
+        if !download_resp.status().is_success() {
+            return Err(format!(
+                "Download failed with HTTP {}",
+                download_resp.status()
+            ));
+        }
+        let total_size = download_resp.content_length().unwrap_or(0);
+        state.events.log(format!(
+            "[SYSTEM] Downloading: {} MB",
+            total_size / 1024 / 1024
+        ));
+        let mut downloaded: u64 = 0;
+        let mut last_percent: Option<u64> = None;
+        loop {
+            let chunk = tokio::time::timeout(Duration::from_secs(30), download_resp.chunk())
+                .await
+                .map_err(|_| "Download stalled for 30s".to_string())?
+                .map_err(|e| e.to_string())?;
+            let Some(chunk) = chunk else { break };
+            file.write_all(&chunk)
+                .map_err(|e| format!("Failed to write chunk: {}", e))?;
+            downloaded += chunk.len() as u64;
+            if let Some(percent) = (downloaded * 100).checked_div(total_size)
+                && last_percent != Some(percent)
+            {
+                last_percent = Some(percent);
+                state
+                    .events
+                    .status(SessionStatusEvent::download_progress(percent));
+            }
+        }
+    }
+
+    let actual_hash = download::sha256_file(&temp_archive_path)?;
+    if actual_hash != expected_hash {
+        return Err(format!(
+            "Checksum mismatch for {}: expected {}, got {}",
+            filename, expected_hash, actual_hash
+        ));
+    }
+    state
+        .events
+        .log("[SYSTEM] Download finished. Starting extraction...");
+    state
+        .events
+        .status(SessionStatusEvent::downloading("Extracting binaries..."));
+    state.events.log(format!(
+        "[SYSTEM] Decompressing {} archive...",
+        if extension == ".zip" { "ZIP" } else { "TAR.GZ" }
+    ));
+    download::extract_archive(&temp_archive_path, &temp_extract_dir, extension)?;
+    let source_root = download::single_root(&temp_extract_dir)?;
+    let needs_adb = source_root.join(download::exe_name("adb")).is_file();
+    if std::fs::rename(&source_root, &new_dir).is_err() {
+        download::copy_dir_all(&source_root, &new_dir)
+            .map_err(|e| format!("Failed to stage extracted files: {}", e))?;
+    }
+    download::validate_extracted(&new_dir, needs_adb)?;
+
+    let _swap_guard = state.binary_swap.lock().await;
+    let sessions_active = !state
+        .sessions
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_empty();
+    let start_pending = !state
+        .starting_devices
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_empty();
+    if sessions_active || start_pending {
+        return Err("Stop all mirror sessions before updating the scrcpy core".to_string());
+    }
+
+    let mut adb_stop = create_command(get_binary_path("adb", None));
+    adb_stop.arg("kill-server");
+    if let Err(error) = output_with_timeout(adb_stop, Duration::from_secs(5)).await {
+        state.events.log(format!(
+            "[SYSTEM] Could not stop adb before installing: {}",
+            error
+        ));
+    }
+
+    if old_dir.exists() {
+        std::fs::remove_dir_all(&old_dir)
+            .map_err(|e| format!("Failed to clear previous backup: {}", e))?;
+    }
+    let backup = if install_path.exists() {
+        std::fs::rename(&install_path, &old_dir)
+            .map_err(|e| format!("Failed to move previous install aside: {}", e))?;
+        true
+    } else {
+        false
+    };
+    if let Err(error) = std::fs::rename(&new_dir, &install_path) {
+        if backup {
+            let _ = std::fs::rename(&old_dir, &install_path);
+        }
+        return Err(format!("Failed to install scrcpy binaries: {}", error));
+    }
+    if backup {
+        let _ = std::fs::remove_dir_all(&old_dir);
+    }
+    let _ = std::fs::remove_file(&temp_archive_path);
+    let _ = std::fs::remove_dir_all(&temp_extract_dir);
+    cleanup.disarm();
+
+    state.events.status(SessionStatusEvent::download_complete(
+        install_path.to_string_lossy().to_string(),
+    ));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_comparison_handles_multi_digit_parts() {
+        assert!(compare_versions("2.7", "2.10"));
+        assert!(!compare_versions("3.0", "2.9"));
+        assert!(!compare_versions("2.7", "2.7"));
+        assert!(compare_versions("2.7.1", "2.7.2"));
+        assert!(compare_versions("2.7", "3"));
+    }
+
+    #[test]
+    fn custom_folder_takes_priority_when_it_contains_the_binary() {
+        let dir = std::env::temp_dir().join(format!("openscrcpy-bin-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let binary = dir.join(binary_name("adb"));
+        std::fs::write(&binary, b"#!/bin/sh\n").unwrap();
+        let resolved = get_binary_path("adb", Some(dir.to_string_lossy().to_string()));
+        assert_eq!(resolved, binary.to_string_lossy());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_custom_folder_falls_back_to_install_checks() {
+        let resolved = get_binary_path(
+            "nonexistent-openscrcpy-binary",
+            Some("/no/such/folder".into()),
+        );
+        assert_eq!(resolved, "nonexistent-openscrcpy-binary");
+    }
+
+    #[test]
+    fn external_urls_are_allowlisted() {
+        assert!(validate::external_url("https://github.com/Genymobile/scrcpy").is_ok());
+        assert!(validate::external_url("https://evil.example/").is_err());
+    }
+}
