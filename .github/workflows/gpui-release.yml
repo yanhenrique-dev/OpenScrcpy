@@ -57,7 +57,16 @@ jobs:
             libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xkb-dev \
             libx11-dev libvulkan-dev \
             libayatana-appindicator3-dev libasound2-dev \
-            minisign curl file desktop-file-utils libfuse2
+            curl file desktop-file-utils libfuse2
+
+      - name: Install minisign
+        run: |
+          curl -fsSL -o /tmp/minisign.tar.gz \
+            https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-linux.tar.gz
+          echo "a6e6f0eb5affcd13b730fcd04acc0537c9260ef03eee0b510af2c35255c4273d  /tmp/minisign.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/minisign.tar.gz -C /tmp minisign-linux/x86_64/minisign
+          sudo install -m 0755 /tmp/minisign-linux/x86_64/minisign /usr/local/bin/minisign
+          minisign -v
 
       - name: Build release binary
         run: cargo build --release --locked -p openscrcpy-gpui
