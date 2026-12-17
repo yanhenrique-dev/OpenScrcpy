@@ -5,7 +5,7 @@
 //! the sink's monitor shows up to every app as a microphone input. The sink
 //! is service-owned: created at bridge start, unloaded when nothing uses it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -20,6 +20,11 @@ use crate::state::ScrcpyState;
 
 const MIC_SINK_NAME: &str = "openscrcpy_mic";
 const MIC_SINK_LABEL: &str = "OpenScrcpy Mic";
+/// `pactl load-module` joins argv and the module parser splits on ASCII
+/// spaces, so a literal space in `sink_properties` would truncate the
+/// description to "OpenScrcpy". A non-breaking space renders as a space in
+/// pavucontrol/OBS while keeping the description intact.
+const MIC_SINK_DESCRIPTION: &str = "OpenScrcpy\u{a0}Mic";
 const MIC_SINK_MONITOR: &str = "openscrcpy_mic.monitor";
 
 struct PactlOut {
@@ -193,7 +198,10 @@ pub async fn ensure_mic_sink(state: &ScrcpyState, denoise: bool) -> bool {
                     "module-filter-chain",
                     &format!("x={}", conf),
                     &format!("sink_name={}", MIC_SINK_NAME),
-                    &format!("sink_properties=device.description=\"{}\"", MIC_SINK_LABEL),
+                    &format!(
+                        "sink_properties=device.description={}",
+                        MIC_SINK_DESCRIPTION
+                    ),
                 ])
                 .await;
                 match load {
@@ -225,7 +233,10 @@ pub async fn ensure_mic_sink(state: &ScrcpyState, denoise: bool) -> bool {
         "load-module",
         "module-null-sink",
         &format!("sink_name={}", MIC_SINK_NAME),
-        &format!("sink_properties=device.description=\"{}\"", MIC_SINK_LABEL),
+        &format!(
+            "sink_properties=device.description={}",
+            MIC_SINK_DESCRIPTION
+        ),
     ])
     .await;
     match created {
@@ -353,6 +364,45 @@ pub fn spawn_mic_route_watcher(
     });
 }
 
+fn sink_input_client_index(block: &str) -> Option<String> {
+    block
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("Client: "))
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+/// PID-matching client indices from `pactl list clients`.
+///
+/// SDL3's native PipeWire backend leaves `application.process.id` and
+/// `pipewire.sec.pid` off the sink-input block; those properties live on the
+/// pulse client entry referenced by the block's `Client: N` header instead.
+fn scrcpy_client_indices(clients_stdout: &str, scrcpy_pid: u32) -> HashSet<String> {
+    let mut indices = HashSet::new();
+    if scrcpy_pid == 0 {
+        return indices;
+    }
+    for block in clients_stdout.split("Client #").skip(1) {
+        let idx = block.lines().next().unwrap_or("").trim();
+        if idx.is_empty() {
+            continue;
+        }
+        if sink_input_is_scrcpy_pid(block, scrcpy_pid) {
+            indices.insert(idx.to_string());
+        }
+    }
+    indices
+}
+
+fn sink_input_matches_scrcpy(
+    block: &str,
+    scrcpy_pid: u32,
+    scrcpy_clients: &HashSet<String>,
+) -> bool {
+    sink_input_is_scrcpy_pid(block, scrcpy_pid)
+        || sink_input_client_index(block).is_some_and(|idx| scrcpy_clients.contains(&idx))
+}
+
 async fn poll_mic_route(
     state: &ScrcpyState,
     scrcpy_pid: u32,
@@ -396,56 +446,72 @@ async fn poll_mic_route(
     if !session_alive(state, device, generation) {
         return None;
     }
-    for block in inputs.stdout.split("\n\n") {
-        if !sink_input_is_scrcpy_pid(block, scrcpy_pid) {
-            continue;
+    let blocks: Vec<&str> = inputs.stdout.split("\n\n").collect();
+    let direct = blocks
+        .iter()
+        .position(|block| sink_input_is_scrcpy_pid(block, scrcpy_pid));
+    let matched = match direct {
+        Some(index) => Some(index),
+        None => {
+            // libpulse streams carry the PID directly; native PipeWire streams
+            // only reference a pulse client whose entry owns the PID.
+            let clients = pactl_run(&["list", "clients"]).await?;
+            if !session_alive(state, device, generation) {
+                return None;
+            }
+            let client_indices = scrcpy_client_indices(&clients.stdout, scrcpy_pid);
+            blocks
+                .iter()
+                .position(|block| sink_input_matches_scrcpy(block, scrcpy_pid, &client_indices))
         }
-        let stream_idx = block
-            .lines()
-            .next()
-            .and_then(|l| l.trim().strip_prefix("Sink Input #"))
-            .map(|v| v.trim().to_string());
-        let current_idx = block
-            .lines()
-            .find(|l| l.trim().starts_with("Sink: "))
-            .and_then(|l| l.split(':').nth(1).map(|v| v.trim().to_string()));
-        let (Some(stream_idx), Some(current_idx)) = (stream_idx, current_idx) else {
-            return Some((String::new(), false));
-        };
-        let (cur_name, cur_desc) = sink_map
-            .get(&current_idx)
-            .cloned()
-            .unwrap_or_else(|| (String::new(), String::new()));
-        if cur_name == MIC_SINK_NAME {
-            return Some((MIC_SINK_LABEL.to_string(), true));
-        }
-        if !session_alive(state, device, generation) {
-            return None;
-        }
-        let moved = pactl_run(&["move-sink-input", &stream_idx, &target_idx]).await;
-        if !session_alive(state, device, generation) {
-            return None;
-        }
-        let ok = moved.as_ref().map(|m| m.ok).unwrap_or(false);
-        let message = if ok {
-            "[MIC] Audio stream moved into the virtual sink.".to_string()
-        } else {
-            format!(
-                "[MIC] move-sink-input failed: {}.",
-                moved.map(|m| m.stderr).unwrap_or_default()
-            )
-        };
-        emit_with_session_alive(state, device, generation, AppEvent::Log(message));
-        return Some((
-            if ok {
-                MIC_SINK_LABEL.to_string()
-            } else {
-                cur_desc
-            },
-            ok,
-        ));
+    };
+    let Some(block) = matched.map(|index| blocks[index]) else {
+        return Some((String::new(), false));
+    };
+    let stream_idx = block
+        .lines()
+        .next()
+        .and_then(|l| l.trim().strip_prefix("Sink Input #"))
+        .map(|v| v.trim().to_string());
+    let current_idx = block
+        .lines()
+        .find(|l| l.trim().starts_with("Sink: "))
+        .and_then(|l| l.split(':').nth(1).map(|v| v.trim().to_string()));
+    let (Some(stream_idx), Some(current_idx)) = (stream_idx, current_idx) else {
+        return Some((String::new(), false));
+    };
+    let (cur_name, cur_desc) = sink_map
+        .get(&current_idx)
+        .cloned()
+        .unwrap_or_else(|| (String::new(), String::new()));
+    if cur_name == MIC_SINK_NAME {
+        return Some((MIC_SINK_LABEL.to_string(), true));
     }
-    Some((String::new(), false))
+    if !session_alive(state, device, generation) {
+        return None;
+    }
+    let moved = pactl_run(&["move-sink-input", &stream_idx, &target_idx]).await;
+    if !session_alive(state, device, generation) {
+        return None;
+    }
+    let ok = moved.as_ref().map(|m| m.ok).unwrap_or(false);
+    let message = if ok {
+        "[MIC] Audio stream moved into the virtual sink.".to_string()
+    } else {
+        format!(
+            "[MIC] move-sink-input failed: {}.",
+            moved.map(|m| m.stderr).unwrap_or_default()
+        )
+    };
+    emit_with_session_alive(state, device, generation, AppEvent::Log(message));
+    Some((
+        if ok {
+            MIC_SINK_LABEL.to_string()
+        } else {
+            cur_desc
+        },
+        ok,
+    ))
 }
 
 /// Live level feedback: parec taps the virtual sink's monitor and the RMS of
@@ -548,4 +614,64 @@ pub fn spawn_mic_level_meter(state: Arc<ScrcpyState>, device: String, generation
             AppEvent::Log(format!("[MIC] Level meter ended after {} chunks.", chunks)),
         );
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sink_description_avoids_ascii_spaces_in_pactl_module_args() {
+        assert!(!MIC_SINK_DESCRIPTION.contains(' '));
+        assert_eq!(MIC_SINK_DESCRIPTION, "OpenScrcpy\u{a0}Mic");
+    }
+
+    #[test]
+    fn libpulse_sink_input_matches_pid_directly() {
+        let block = "Sink Input #42\n\tClient: 41\n\tSink: 7\n\tProperties:\n\t\tapplication.process.id = \"1234\"\n";
+        assert!(sink_input_matches_scrcpy(block, 1234, &HashSet::new()));
+        assert!(!sink_input_matches_scrcpy(block, 999, &HashSet::new()));
+    }
+
+    #[test]
+    fn pipewire_sink_input_matches_through_its_client_pid() {
+        // SDL3's native PipeWire backend exposes no PID property on the
+        // sink-input itself; the pulse client entry owns it instead.
+        let sink_input = "Sink Input #70\n\tClient: 69\n\tSink: 60\n\tProperties:\n\t\tapplication.name = \"OpenScrcpy\"\n\t\tnode.name = \"OpenScrcpy\"\n\t\tmedia.name = \"OpenScrcpy\"\n";
+        let clients = "\
+Client #68
+\tProperties:
+\t\tapplication.name = \"sdl_test\"
+\t\tapplication.process.binary = \"sdl_test\"
+\t\tpipewire.sec.pid = \"448072\"
+\t\tapplication.process.id = \"448072\"
+
+Client #69
+\tProperties:
+\t\tapplication.name = \"OpenScrcpy\"
+\t\tpipewire.sec.pid = \"448072\"
+\t\tapplication.process.id = \"448072\"
+
+Client #77
+\tProperties:
+\t\tapplication.name = \"pactl\"
+\t\tapplication.process.id = \"448087\"
+";
+        let indices = scrcpy_client_indices(clients, 448072);
+        assert!(indices.contains("68"));
+        assert!(indices.contains("69"));
+        assert!(!indices.contains("77"));
+        assert!(!indices.contains("448072"));
+        assert_eq!(sink_input_client_index(sink_input).as_deref(), Some("69"));
+        assert!(sink_input_matches_scrcpy(sink_input, 448072, &indices));
+        let other_indices = scrcpy_client_indices(clients, 999);
+        assert!(other_indices.is_empty());
+        assert!(!sink_input_matches_scrcpy(sink_input, 999, &other_indices));
+        assert!(!sink_input_matches_scrcpy(
+            sink_input,
+            448072,
+            &HashSet::new()
+        ));
+        assert!(scrcpy_client_indices(clients, 0).is_empty());
+    }
 }
