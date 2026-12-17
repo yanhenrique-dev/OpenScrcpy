@@ -98,9 +98,9 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 .text_size(px(13.))
                 .cursor_pointer()
                 .child(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     this.show_lang_menu = false;
-                    this.set_locale(locale, cx);
+                    this.set_locale(locale, window, cx);
                 }));
             item = if selected {
                 item.bg(t.primary).text_color(t.on_primary)

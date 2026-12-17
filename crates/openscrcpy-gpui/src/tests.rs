@@ -95,6 +95,10 @@ fn switches_and_language_menu_work(cx: &mut TestAppContext) {
         assert_eq!(view.read(cx).i18n.locale(), Locale::PtBr);
         window.render_frame(cx);
         assert!(window.try_find("language-menu").is_none());
+        assert_eq!(
+            window.find("log-terminal-input").placeholder(),
+            Some("Digite um comando (ex.: adb shell, scrcpy --help)...")
+        );
     })
     .unwrap();
 }

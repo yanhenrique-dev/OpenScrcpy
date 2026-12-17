@@ -738,10 +738,31 @@ impl AppView {
         cx.notify();
     }
 
-    pub fn set_locale(&mut self, locale: Locale, cx: &mut Context<Self>) {
+    pub fn set_locale(&mut self, locale: Locale, window: &mut Window, cx: &mut Context<Self>) {
         self.i18n.set_locale(locale);
         self.store.set(LOCALE_KEY, locale.code());
         gpui_kit::base::LayoutDirection::from_locale(locale.code()).set_global(cx);
+        // Input placeholders are owned by the GPUI input state, so refresh
+        // them explicitly to match the reactive `t(...)` bindings in Svelte.
+        let terminal_placeholder = self.tr("logPanel.terminalPlaceholder");
+        let ip_placeholder = self.tr("sidebar.ipPlaceholder");
+        let port_placeholder = self.tr("sidebar.ipPortPlaceholder");
+        let code_placeholder = self.tr("sidebar.pairingCodePlaceholder");
+        self.terminal_input.update(cx, |input, cx| {
+            input.set_placeholder(terminal_placeholder, window, cx)
+        });
+        self.connect_ip_input.update(cx, |input, cx| {
+            input.set_placeholder(ip_placeholder, window, cx)
+        });
+        self.pair_ip_input.update(cx, |input, cx| {
+            input.set_placeholder(port_placeholder.clone(), window, cx)
+        });
+        self.pair_code_input.update(cx, |input, cx| {
+            input.set_placeholder(code_placeholder.clone(), window, cx)
+        });
+        self.modal_code_input.update(cx, |input, cx| {
+            input.set_placeholder(code_placeholder, window, cx)
+        });
         if self.background_mode {
             self.sync_tray(cx);
         }
