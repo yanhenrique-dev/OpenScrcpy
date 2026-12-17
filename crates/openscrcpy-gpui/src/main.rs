@@ -86,6 +86,7 @@ fn main() {
                 cx,
             ))),
             window_min_size: Some(size(px(960.), px(640.))),
+            app_id: Some("openscrcpy".to_string()),
             ..Default::default()
         };
 
