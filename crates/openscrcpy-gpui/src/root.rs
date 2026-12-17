@@ -1,6 +1,7 @@
 //! Root view implementation for [`AppView`].
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -51,7 +52,7 @@ impl AppView {
             .min_w(px(250.))
             .flex_none()
             .overflow_y_scroll()
-            .pr_1()
+            .pe(px(4.), cx)
             .child(sidebar::render(self, &t, cx));
 
         let center_col = div()
@@ -61,7 +62,7 @@ impl AppView {
             .flex_1()
             .min_w(px(0.))
             .overflow_y_scroll()
-            .pr_1()
+            .pe(px(4.), cx)
             .child(
                 div()
                     .flex()
@@ -80,7 +81,7 @@ impl AppView {
             .min_w(px(250.))
             .flex_none()
             .overflow_y_scroll()
-            .pr_1()
+            .pe(px(4.), cx)
             .child(
                 div()
                     .flex()
@@ -96,7 +97,7 @@ impl AppView {
             .id("main-content")
             .flex_1()
             .min_h_0()
-            .flex()
+            .flex_row_dir(cx)
             .items_start()
             .gap_6()
             .px_6()
@@ -154,7 +155,7 @@ impl AppView {
             .shadow_lg()
             .child(
                 div()
-                    .flex()
+                    .flex_row_dir(cx)
                     .items_center()
                     .justify_center()
                     .p_4()
@@ -217,7 +218,7 @@ impl AppView {
             )
             .child(
                 div()
-                    .flex()
+                    .flex_row_dir(cx)
                     .items_center()
                     .gap_3()
                     .w_full()
@@ -262,7 +263,7 @@ impl AppView {
         div()
             .id("error-boundary-root")
             .size_full()
-            .flex()
+            .flex_row_dir(cx)
             .items_center()
             .justify_center()
             .p_6()

@@ -3,6 +3,7 @@
 //! and its child panels).
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -14,8 +15,8 @@ use gpui_kit::*;
 use crate::app::AppView;
 use crate::theme::Tokens;
 use crate::widgets::{
-    caption_text, card, label_text, neutral_badge, panel, select_row, select_trigger,
-    select_trigger_with_aria, switch_row, switch_row_state,
+    caption_text, card, label_text, label_with_tooltip, neutral_badge, panel, select_row,
+    select_trigger, select_trigger_with_aria, switch_row, switch_row_state,
 };
 
 fn resolution_options(view: &AppView) -> Vec<(String, String)> {
@@ -113,7 +114,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     let pure_hid = (view.config.hid_keyboard.unwrap_or(false)
         || view.config.hid_mouse.unwrap_or(false))
         && view.config.otg_pure.unwrap_or(false);
-    let mut badges = div().flex().items_center().gap_1();
+    let mut badges = div().flex_row_dir(cx).items_center().gap_1();
     if view.config.session_mode == "mirror" && pure_hid {
         badges = badges.child(super::super::widgets::neutral_badge(
             view.tr("controlPanel.otgOnly"),
@@ -147,7 +148,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     let mut config_card = card(t).p_3().gap_3();
     config_card = config_card.child(
         div()
-            .flex()
+            .flex_row_dir(cx)
             .items_center()
             .justify_between()
             .pb_2()
@@ -215,7 +216,7 @@ fn render_mirror(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     input_panel = input_panel
         .child(
             div()
-                .flex()
+                .flex_row_dir(cx)
                 .items_center()
                 .gap_2()
                 .child(
@@ -229,7 +230,7 @@ fn render_mirror(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             view.tr("controlPanel.inputEnhancementsDescription"),
             t,
         ));
-    let mut hid_row = div().flex().items_start().gap_3();
+    let mut hid_row = div().flex_row_dir(cx).items_start().gap_3();
     hid_row = hid_row
         .child(div().flex_1().min_w_0().child(switch_row(
             "hid-keyboard",
@@ -269,7 +270,7 @@ fn render_mirror(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     if view.config.hid_keyboard.unwrap_or(false) || view.config.hid_mouse.unwrap_or(false) {
         input_panel = input_panel.child(
             div()
-                .flex()
+                .flex_row_dir(cx)
                 .items_start()
                 .gap_3()
                 .child(div().flex_1().min_w_0().child(switch_row(
@@ -318,7 +319,7 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         .gap_3()
         .child(
             div()
-                .flex()
+                .flex_row_dir(cx)
                 .flex_none()
                 .items_center()
                 .justify_center()
@@ -342,7 +343,7 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 .min_w_0()
                 .child(
                     div()
-                        .flex()
+                        .flex_row_dir(cx)
                         .items_center()
                         .justify_between()
                         .gap_2()
@@ -397,11 +398,16 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             .gap_2()
             .child(
                 div()
-                    .flex()
+                    .flex_row_dir(cx)
                     .items_center()
                     .justify_between()
                     .gap_2()
-                    .child(label_text(camera_label, t))
+                    .child(label_with_tooltip(
+                        "camera-device-help",
+                        camera_label,
+                        view.tr("controlPanel.cameraDeviceTooltip"),
+                        t,
+                    ))
                     .child(
                         Button::new("refresh-lenses-btn")
                             .ghost()
@@ -429,7 +435,7 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     let aspect_value = view.config.camera_ar.clone().unwrap_or_else(|| "0".into());
     section = section.child(
         div()
-            .flex()
+            .flex_row_dir(cx)
             .gap_2()
             .child(div().flex_1().min_w_0().child(select_row(
                 "camera-codec-select",
@@ -474,7 +480,7 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     let mut controls = panel(t).p_3().gap_2();
     controls = controls.child(
         div()
-            .flex()
+            .flex_row_dir(cx)
             .items_center()
             .gap_2()
             .child(caption_text(view.tr("controlPanel.cameraControls"), t))
@@ -499,10 +505,15 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             .gap_1()
             .child(
                 div()
-                    .flex()
+                    .flex_row_dir(cx)
                     .items_center()
                     .justify_between()
-                    .child(label_text(view.tr("controlPanel.cameraZoom"), t))
+                    .child(label_with_tooltip(
+                        "camera-zoom-help",
+                        view.tr("controlPanel.cameraZoom"),
+                        view.tr("controlPanel.cameraZoomTooltip"),
+                        t,
+                    ))
                     .child(
                         caption_text(format!("{:.1}x", view.config.camera_zoom.unwrap_or(1.0)), t)
                             .text_color(t.primary),
@@ -546,18 +557,34 @@ fn vd_preset(view: &AppView) -> &'static str {
     }
 }
 
-fn vd_slider_row(label: String, value: String, slider: &Entity<SliderState>, t: &Tokens) -> Div {
+fn vd_slider_row(
+    label: String,
+    tooltip: Option<String>,
+    value: String,
+    slider: &Entity<SliderState>,
+    t: &Tokens,
+    cx: &mut Context<AppView>,
+) -> Div {
     let accessible_label = label.clone();
+    let header = match tooltip {
+        Some(tooltip) => label_with_tooltip(
+            ElementId::Name(format!("{label}-help").into()),
+            label,
+            tooltip,
+            t,
+        ),
+        None => label_text(label, t),
+    };
     div()
         .flex()
         .flex_col()
         .gap_1()
         .child(
             div()
-                .flex()
+                .flex_row_dir(cx)
                 .items_center()
                 .justify_between()
-                .child(label_text(label, t))
+                .child(header)
                 .child(caption_text(value, t).text_color(t.primary)),
         )
         .child(Slider::new(slider).accessibility_label(accessible_label))
@@ -574,6 +601,7 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
         .compact()
         .label(view.tr("controlPanel.flexDisplay"))
         .accessibility_label(view.tr("controlPanel.flexDisplay"))
+        .tooltip(view.tr("controlPanel.flexDisplayTooltip"))
         .toggled(flex_on)
         .when(flex_on, |button| button.primary())
         .on_click(cx.listener(|this, _, _, cx| {
@@ -598,7 +626,7 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
             cx.notify();
         }));
     let header = div()
-        .flex()
+        .flex_row_dir(cx)
         .items_center()
         .justify_between()
         .gap_2()
@@ -607,7 +635,7 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
         .border_color(t.border_base)
         .child(
             div()
-                .flex()
+                .flex_row_dir(cx)
                 .items_center()
                 .gap_2()
                 .child(
@@ -619,7 +647,7 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
         )
         .child(
             div()
-                .flex()
+                .flex_row_dir(cx)
                 .items_center()
                 .gap_2()
                 .child(flex_toggle)
@@ -631,21 +659,27 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
     // second (mirrors the 2-column grid in `DesktopPanel.svelte`).
     let width_row = vd_slider_row(
         view.tr("controlPanel.width"),
+        None,
         format!("{}px", view.config.vd_width.unwrap_or(1920)),
         &view.vd_width_slider,
         t,
+        cx,
     );
     let height_row = vd_slider_row(
         view.tr("controlPanel.height"),
+        None,
         format!("{}px", view.config.vd_height.unwrap_or(1080)),
         &view.vd_height_slider,
         t,
+        cx,
     );
     let dpi_row = vd_slider_row(
         view.tr("controlPanel.uiScaling"),
+        Some(view.tr("controlPanel.uiScalingTooltip")),
         format!("{} DPI", view.config.vd_dpi.unwrap_or(420)),
         &view.vd_dpi_slider,
         t,
+        cx,
     );
     let preset_options = vec![
         ("1080p".to_string(), view.tr("controlPanel.preset1080p")),
@@ -694,7 +728,7 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
             .gap_3()
             .child(
                 div()
-                    .flex()
+                    .flex_row_dir(cx)
                     .items_start()
                     .gap_4()
                     .child(div().flex_1().min_w_0().child(width_row))
@@ -702,7 +736,7 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
             )
             .child(
                 div()
-                    .flex()
+                    .flex_row_dir(cx)
                     .items_start()
                     .gap_4()
                     .child(div().flex_1().min_w_0().child(dpi_row))
@@ -716,7 +750,12 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
             .flex()
             .flex_col()
             .gap_1()
-            .child(label_text(view.tr("controlPanel.virtualDisplayName"), t))
+            .child(label_with_tooltip(
+                "vd-name-help",
+                view.tr("controlPanel.virtualDisplayName"),
+                view.tr("controlPanel.virtualDisplayNameTooltip"),
+                t,
+            ))
             .child(
                 gpui_kit::component::input::Input::new(&view.vd_name_input)
                     .id("cp-vd-name")
@@ -742,10 +781,15 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
             .flex()
             .flex_col()
             .gap_1()
-            .child(label_text(view.tr("controlPanel.backgroundColor"), t))
+            .child(label_with_tooltip(
+                "bg-color-help",
+                view.tr("controlPanel.backgroundColor"),
+                view.tr("controlPanel.backgroundColorTooltip"),
+                t,
+            ))
             .child(
                 div()
-                    .flex()
+                    .flex_row_dir(cx)
                     .items_center()
                     .gap_2()
                     .child(
@@ -780,11 +824,7 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
                                 cx.notify();
                             })),
                     ),
-            )
-            .child(caption_text(
-                view.tr("controlPanel.backgroundColorTooltip"),
-                t,
-            )),
+            ),
     );
     section
 }
@@ -806,7 +846,7 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
 
     let mut bridge = panel(t).p_3().gap_3();
     let mut title_row = div()
-        .flex()
+        .flex_row_dir(cx)
         .items_center()
         .gap_2()
         .pb_2()
@@ -821,7 +861,7 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     if is_running {
         title_row =
             title_row.child(
-                div().flex_1().flex().justify_end().child(
+                div().flex_1().flex_row_dir(cx).justify_end().child(
                     caption_text(view.tr("controlPanel.micActive"), t).text_color(t.status_ok),
                 ),
             );
@@ -841,7 +881,7 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     };
     bridge = bridge.child(
         div()
-            .flex()
+            .flex_row_dir(cx)
             .items_center()
             .justify_between()
             .child(caption_text(view.tr("controlPanel.micDestLabel"), t))
@@ -859,7 +899,7 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 .gap_1()
                 .child(
                     div()
-                        .flex()
+                        .flex_row_dir(cx)
                         .items_center()
                         .justify_between()
                         .child(caption_text(view.tr("controlPanel.micLevelLabel"), t))
@@ -924,7 +964,7 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             .gap_3()
             .child(
                 div()
-                    .flex()
+                    .flex_row_dir(cx)
                     .gap_3()
                     .child(div().flex_1().min_w_0().child(select_row(
                         "mic-source-select",
@@ -980,7 +1020,7 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             )
             .child(
                 div()
-                    .flex()
+                    .flex_row_dir(cx)
                     .gap_3()
                     .child(div().flex_1().min_w_0().child(select_row(
                         "mic-codec-select",
@@ -1195,7 +1235,7 @@ fn performance_grid(
     let mut rows = div().flex().flex_col().gap_2();
     let mut iter = fields.into_iter().peekable();
     while iter.peek().is_some() {
-        let mut row = div().flex().items_start().gap_2();
+        let mut row = div().flex_row_dir(cx).items_start().gap_2();
         for _ in 0..columns {
             let cell = iter.next().unwrap_or_else(|| div().flex_1());
             row = row.child(cell);
@@ -1206,7 +1246,7 @@ fn performance_grid(
 
     grid = grid.child(
         div()
-            .flex()
+            .flex_row_dir(cx)
             .gap_3()
             .child(div().flex_1().child(switch_row_state(
                 "vsync-switch",
@@ -1252,7 +1292,7 @@ fn renderer_options_for(view: &AppView) -> Vec<(String, String)> {
     options
 }
 
-fn bitrate_slider(view: &AppView, t: &Tokens, _cx: &mut Context<AppView>, disabled: bool) -> Div {
+fn bitrate_slider(view: &AppView, t: &Tokens, cx: &mut Context<AppView>, disabled: bool) -> Div {
     let value = view.config.bitrate.unwrap_or(8);
     div()
         .flex()
@@ -1260,7 +1300,7 @@ fn bitrate_slider(view: &AppView, t: &Tokens, _cx: &mut Context<AppView>, disabl
         .gap_1()
         .child(
             div()
-                .flex()
+                .flex_row_dir(cx)
                 .items_center()
                 .justify_between()
                 .child(label_text(view.tr("controlPanel.bitrate"), t))

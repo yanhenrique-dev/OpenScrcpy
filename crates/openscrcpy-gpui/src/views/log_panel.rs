@@ -1,5 +1,6 @@
 //! System console panel (ports `LogPanel.svelte`).
 
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
@@ -66,7 +67,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     let live = view.logs_are_live();
     panel = panel.child(
         div()
-            .flex()
+            .flex_row_dir(cx)
             .items_center()
             .justify_between()
             .px_4()
@@ -76,7 +77,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             .border_color(t.log_border)
             .child(
                 div()
-                    .flex()
+                    .flex_row_dir(cx)
                     .items_center()
                     .gap_3()
                     .child(div().text_size(px(12.)).text_color(t.log_muted).child(">_"))
@@ -95,7 +96,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             )
             .child(
                 div()
-                    .flex()
+                    .flex_row_dir(cx)
                     .items_center()
                     .gap_2()
                     .child(
@@ -168,7 +169,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         scroll = scroll.child(
             div()
                 .size_full()
-                .flex()
+                .flex_row_dir(cx)
                 .items_center()
                 .justify_center()
                 .child(
@@ -181,11 +182,11 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             let color = log_color(entry, t);
             entries = entries.child(
                 div()
-                    .flex()
+                    .flex_row_dir(cx)
                     .gap_3()
                     .py(px(1.))
-                    .pl(px(10.))
-                    .border_l_1()
+                    .ps(px(10.), cx)
+                    .border_s(px(1.), cx)
                     .border_color(t.log_border)
                     .child(
                         div()
@@ -214,7 +215,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     // Command input.
     panel = panel.child(
         div()
-            .flex()
+            .flex_row_dir(cx)
             .items_center()
             .gap_2()
             .px_4()

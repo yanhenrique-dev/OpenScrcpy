@@ -58,6 +58,52 @@ pub enum SidebarTab {
     Wireless,
 }
 
+/// Top-most modal surface, used to route focus trapping and focus restore.
+/// Ordered by overlay render stacking (about > help > pairing > onboarding >
+/// alert > picker).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModalKind {
+    Picker,
+    Alert,
+    Onboarding,
+    Pairing,
+    Help,
+    About,
+}
+
+pub struct ModalFocus {
+    alert: FocusHandle,
+    onboarding: FocusHandle,
+    pairing: FocusHandle,
+    picker: FocusHandle,
+    help: FocusHandle,
+    about: FocusHandle,
+}
+
+impl ModalFocus {
+    fn new(cx: &mut Context<AppView>) -> Self {
+        Self {
+            alert: cx.focus_handle(),
+            onboarding: cx.focus_handle(),
+            pairing: cx.focus_handle(),
+            picker: cx.focus_handle(),
+            help: cx.focus_handle(),
+            about: cx.focus_handle(),
+        }
+    }
+
+    pub fn handle(&self, kind: ModalKind) -> &FocusHandle {
+        match kind {
+            ModalKind::Alert => &self.alert,
+            ModalKind::Onboarding => &self.onboarding,
+            ModalKind::Pairing => &self.pairing,
+            ModalKind::Picker => &self.picker,
+            ModalKind::Help => &self.help,
+            ModalKind::About => &self.about,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum UiMessage {
     Event(AppEvent),
@@ -255,6 +301,10 @@ pub struct AppView {
     pub vd_height_slider: Entity<SliderState>,
     pub vd_dpi_slider: Entity<SliderState>,
     pub focus_handle: FocusHandle,
+    pub modals: ModalFocus,
+    pub active_modal: Option<ModalKind>,
+    pub focus_before_modal: Option<FocusHandle>,
+    pub pairing_input_focused: bool,
     pub window_handle: Option<AnyWindowHandle>,
     pub window_active: bool,
     pub tray: TrayController,
@@ -443,6 +493,7 @@ impl AppView {
 
         let notifications = NotificationService::new(Arc::new(DesktopNotifications));
         let focus_handle = cx.focus_handle();
+        let modals = ModalFocus::new(cx);
 
         let mut view = Self {
             state,
@@ -535,6 +586,10 @@ impl AppView {
             vd_height_slider,
             vd_dpi_slider,
             focus_handle,
+            modals,
+            active_modal: None,
+            focus_before_modal: None,
+            pairing_input_focused: false,
             window_handle: None,
             window_active: true,
             tray: TrayController::new(),
@@ -810,6 +865,7 @@ impl AppView {
     pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.window_active = window.is_window_active();
         self.sync_vd_sliders(window, cx);
+        self.sync_modal_focus(window, cx);
         if self
             .single_instance
             .as_ref()
@@ -919,6 +975,70 @@ impl AppView {
     pub fn logs_are_live(&self) -> bool {
         self.log_live_until
             .is_some_and(|until| Instant::now() < until)
+    }
+
+    pub fn active_modal(&self) -> Option<ModalKind> {
+        if self.show_about {
+            Some(ModalKind::About)
+        } else if self.show_help {
+            Some(ModalKind::Help)
+        } else if self.pairing_target.is_some() {
+            Some(ModalKind::Pairing)
+        } else if self.onboarding_open {
+            Some(ModalKind::Onboarding)
+        } else if self.alert.open {
+            Some(ModalKind::Alert)
+        } else if self.open_menu.is_some() {
+            Some(ModalKind::Picker)
+        } else {
+            None
+        }
+    }
+
+    pub fn modal_focus_handle(&self, kind: ModalKind) -> &FocusHandle {
+        self.modals.handle(kind)
+    }
+
+    /// Moves focus into a newly opened modal (with the focus trap container
+    /// or the pairing code input), and restores the previous control when the
+    /// modal closes.
+    fn sync_modal_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.active_modal();
+        if current != self.active_modal {
+            match (self.active_modal, current) {
+                (None, Some(kind)) => {
+                    self.focus_before_modal = window.focused(cx);
+                    let handle = self.modals.handle(kind).clone();
+                    handle.focus(window, cx);
+                }
+                (Some(_), None) => {
+                    let restore = self
+                        .focus_before_modal
+                        .take()
+                        .unwrap_or_else(|| self.focus_handle.clone());
+                    restore.focus(window, cx);
+                }
+                (Some(_), Some(kind)) => {
+                    let handle = self.modals.handle(kind).clone();
+                    handle.focus(window, cx);
+                }
+                _ => {}
+            }
+            self.active_modal = current;
+        }
+        let pairing_ready = self
+            .pairing_target
+            .as_ref()
+            .is_some_and(|target| target.service.contains("_adb-tls-pairing"));
+        if current == Some(ModalKind::Pairing) && pairing_ready {
+            if !self.pairing_input_focused {
+                let handle = self.modal_code_input.read(cx).focus_handle(cx);
+                handle.focus(window, cx);
+                self.pairing_input_focused = true;
+            }
+        } else {
+            self.pairing_input_focused = false;
+        }
     }
 
     // ── Persistence ──────────────────────────────────────────────────────

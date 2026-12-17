@@ -2,6 +2,7 @@
 //! `WirelessPanel.svelte`, `FileDropCard.svelte`).
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -22,7 +23,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     // ── Device hub card ─────────────────────────────────────────────────
     let mut hub = card(t).gap_3();
     let hub_title = div()
-        .flex()
+        .flex_row_dir(cx)
         .items_center()
         .gap_2()
         .flex_none()
@@ -40,13 +41,13 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 .child(view.tr("sidebar.deviceHub")),
         );
     let hub_actions = div()
-        .flex()
+        .flex_row_dir(cx)
         .items_center()
         .gap_2()
         // Cancels the compact ghost button's inline padding so the actions
         // line up with the card content edge when the header wraps, and their
         // label ends flush with the content edge on wide layouts.
-        .ml(px(-6.))
+        .ms(px(-6.), cx)
         .child(
             Button::new("sidebar-kill-adb")
                 .ghost()
@@ -72,7 +73,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 })),
         );
     let hub_header = div()
-        .flex()
+        .flex_row_dir(cx)
         .flex_wrap()
         .items_center()
         .justify_between()
@@ -136,7 +137,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             let icon_box = inset(t)
                 .p(px(6.))
                 .flex_none()
-                .flex()
+                .flex_row_dir(cx)
                 .items_center()
                 .justify_center()
                 .child(
@@ -145,40 +146,45 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                         .text_color(if is_selected { t.primary } else { t.text_muted }),
                 );
 
-            let mut meta = div().flex().items_center().flex_wrap().gap_2().child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(div().size(px(8.)).rounded(px(9999.)).bg(if is_running {
-                        t.status_ok
-                    } else {
-                        t.border_strong
-                    }))
-                    .child(
-                        div()
-                            .px_2()
-                            .py(px(2.))
-                            .rounded(px(4.))
-                            .border_1()
-                            .border_color(if is_running { t.primary } else { t.border_base })
-                            .text_size(px(10.))
-                            .line_height(px(13.))
-                            .text_color(if is_running {
-                                t.primary
-                            } else {
-                                t.text_secondary
-                            })
-                            .child(if is_running {
-                                view.tr("sidebar.live")
-                            } else {
-                                view.tr("sidebar.ready")
-                            }),
-                    ),
-            );
+            let mut meta = div()
+                .flex_row_dir(cx)
+                .items_center()
+                .flex_wrap()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_row_dir(cx)
+                        .items_center()
+                        .gap_1()
+                        .child(div().size(px(8.)).rounded(px(9999.)).bg(if is_running {
+                            t.status_ok
+                        } else {
+                            t.border_strong
+                        }))
+                        .child(
+                            div()
+                                .px_2()
+                                .py(px(2.))
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(if is_running { t.primary } else { t.border_base })
+                                .text_size(px(10.))
+                                .line_height(px(13.))
+                                .text_color(if is_running {
+                                    t.primary
+                                } else {
+                                    t.text_secondary
+                                })
+                                .child(if is_running {
+                                    view.tr("sidebar.live")
+                                } else {
+                                    view.tr("sidebar.ready")
+                                }),
+                        ),
+                );
             let mut chips = div()
                 .id(ElementId::Name(format!("transports-{index}").into()))
-                .flex()
+                .flex_row_dir(cx)
                 .items_center()
                 .gap_2();
             for id in &ids {
@@ -306,7 +312,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 .unwrap_or_else(|| format_device_label(&device.serial));
             unavailable = unavailable.child(
                 div()
-                    .flex()
+                    .flex_row_dir(cx)
                     .items_center()
                     .gap_2()
                     .child(
@@ -376,7 +382,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                     .gap_1()
                     .child(
                         div()
-                            .flex()
+                            .flex_row_dir(cx)
                             .items_center()
                             .gap_2()
                             .child(div().size(px(8.)).rounded(px(9999.)).bg(t.border_strong))
@@ -434,7 +440,7 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
             .gap_1()
             .child(
                 div()
-                    .flex()
+                    .flex_row_dir(cx)
                     .items_center()
                     .gap_2()
                     .child(div().size(px(8.)).rounded(px(9999.)).bg(t.border_strong))
@@ -458,7 +464,7 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
     connect = connect.child(label_text(view.tr("sidebar.ipConnect"), t));
     connect = connect.child(
         div()
-            .flex()
+            .flex_row_dir(cx)
             .items_center()
             .gap_2()
             .child(
@@ -518,7 +524,7 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
         let mut history = div().flex().flex_col().gap_2();
         history = history.child(
             div()
-                .flex()
+                .flex_row_dir(cx)
                 .items_center()
                 .justify_between()
                 .child(label_text(view.tr("sidebar.recentDevices"), t))
@@ -552,7 +558,7 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
     pair = pair.child(label_text(view.tr("sidebar.pairDeviceTitle"), t));
     pair = pair.child(
         div()
-            .flex()
+            .flex_row_dir(cx)
             .items_center()
             .gap_2()
             .child(
@@ -635,7 +641,7 @@ pub fn render_pairing_modal(view: &AppView, t: &Tokens, cx: &mut Context<AppView
         });
         body = body.child(
             div()
-                .flex()
+                .flex_row_dir(cx)
                 .items_center()
                 .gap_2()
                 .child(

@@ -52,8 +52,8 @@ the workspace build stays independent.
 
 Validated in the Rust 1.98.0 toolchain on Linux:
 
-- `cargo test --workspace`: **154 tests passing**
-  (105 core + 30 platform + 19 GPUI UI/unit tests).
+- `cargo test --workspace`: **156 tests passing**
+  (105 core + 30 platform + 21 GPUI UI/unit tests).
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 - `cargo check -p openscrcpy-gpui` (without test-support) and
   `cargo build -p openscrcpy-gpui`: compile cleanly.
@@ -172,7 +172,7 @@ gaps listed in the notes, **Todo** = not started.
 
 | Component | Reference | GPUI counterpart | Status |
 | --- | --- | --- | --- |
-| Modal / ThemedModal / SheetModal | `Modal.svelte`, `ThemedModal.svelte`, `SheetModal.svelte` | custom overlay `modal_panel` / `backdrop` | Partial — Escape is intercepted globally (even from focused inputs); focus trap and initial button focus in modal dialogs still need a manual accessibility pass |
+| Modal / ThemedModal / SheetModal | `Modal.svelte`, `ThemedModal.svelte`, `SheetModal.svelte` | custom overlay `modal_panel` / `backdrop` | Done — GPUI `FocusTrapElement` traps Tab/Shift-Tab per modal, opening moves focus into the dialog (code input for pairing), closing restores the previous control, Escape/backdrop rules mirror the legacy modals (progress alerts are non-dismissible); screen-reader pass remains manual |
 | Select | `Select.svelte` | `select_trigger` + anchored picker overlay (`open_config_select`) | Done — anchored under the trigger with viewport clamping and outside-click close; keyboard nav (`Up`/`Down`/`Home`/`End`/`Enter`/`Space`/`Escape`/`Tab`) with highlighted option |
 | SliderRow | `SliderRow.svelte` | GPUI Kit `Slider` (`vd_slider_row` / bitrate / zoom) | Done |
 | SwitchRow | `SwitchRow.svelte` | GPUI Kit `Switch` via `switch_row` / `switch_row_state` | Done |
@@ -247,9 +247,10 @@ A component may move from **Partial** to **Done** in manual sign-off only when:
   decorations (and hides the custom controls) on X11 sessions without a
   compositor. Explicit frameless resize grips (`WindowResizeEdges.svelte`) are
   not drawn; resizing relies on GPUI/compositor edges.
-- **Modal accessibility**: the select picker is anchored and keyboard-driven,
-  and Escape works from focused controls; focus trap/Tab cycling and initial
-  button focus inside modal dialogs still need a manual accessibility pass.
+- **Modal accessibility**: focus trap, initial focus and focus restore are in
+  place for every modal, select triggers are focusable GPUI Kit buttons and
+  the console exposes `Role::Log`; a manual screen-reader pass is still
+  recommended.
 - **Legacy settings**: Tauri stored settings in WebKit `localStorage`; the GPUI
   app uses `~/.local/share/openscrcpy/storage.json` (`FileStore`). Plan a
   one-time import or accept a reset at cutover.

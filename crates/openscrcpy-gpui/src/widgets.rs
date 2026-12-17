@@ -51,6 +51,34 @@ pub fn label_text(text: impl Into<SharedString>, t: &Tokens) -> Div {
         .child(text.into())
 }
 
+/// Small help affordance carrying a tooltip and accessible description for a
+/// setting label (mirrors the legacy `Tooltip.svelte` "(?)" button).
+pub fn help_button(id: impl Into<ElementId>, tooltip: impl Into<SharedString>) -> Button {
+    let tooltip: SharedString = tooltip.into();
+    Button::new(id)
+        .ghost()
+        .compact()
+        .icon(Icon::new(IconName::CircleQuestionMark).size(px(11.)))
+        .tooltip(tooltip.clone())
+        .accessibility_label(tooltip)
+        .px_1()
+        .py_0()
+}
+
+pub fn label_with_tooltip(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    tooltip: impl Into<SharedString>,
+    t: &Tokens,
+) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(label_text(label, t))
+        .child(help_button(id, tooltip))
+}
+
 pub fn caption_text(text: impl Into<SharedString>, t: &Tokens) -> Div {
     div()
         .text_size(px(11.))
@@ -302,6 +330,7 @@ fn select_box(
 pub fn select_caption_row(
     id: &'static str,
     label: impl Into<SharedString>,
+    tooltip: Option<String>,
     value_text: impl Into<SharedString>,
     t: &Tokens,
     disabled: bool,
@@ -309,7 +338,16 @@ pub fn select_caption_row(
 ) -> Div {
     let label: SharedString = label.into();
     let mut column = div().flex().flex_col().gap(px(3.)).min_w_0().flex_1();
-    column = column.child(caption_text(label.clone(), t));
+    let label_row = match tooltip {
+        Some(tooltip) => div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(caption_text(label.clone(), t))
+            .child(help_button(format!("{id}-help"), tooltip)),
+        None => caption_text(label.clone(), t),
+    };
+    column = column.child(label_row);
     column.child(select_box(id, label, value_text, t, disabled, on_open))
 }
 

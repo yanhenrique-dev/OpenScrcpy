@@ -2,17 +2,43 @@
 //! popups, help and about modals.
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::*;
 
-use crate::app::AppView;
+use crate::app::{AppView, ModalKind};
 use crate::theme::Tokens;
 use crate::views::header::localized_status_message;
 use crate::views::sidebar::render_pairing_modal;
 use crate::widgets::{caption_text, label_text, panel};
+
+/// Applies the GPUI focus trap to a modal panel so Tab/Shift-Tab cycle inside
+/// it while it is open.
+fn trap_modal<E>(view: &AppView, kind: ModalKind, panel: E) -> AnyElement
+where
+    E: gpui_kit::InteractiveElement
+        + gpui_kit::ParentElement
+        + gpui_kit::Styled
+        + gpui_kit::Element
+        + 'static,
+{
+    use gpui_kit::base::FocusTrapElement as _;
+    // Keep the panel's own id so observation/test queries still address it.
+    let id = match kind {
+        ModalKind::Alert => "alert-panel",
+        ModalKind::Onboarding => "onboarding-panel",
+        ModalKind::Pairing => "pairing-panel",
+        ModalKind::Picker => "menu-picker",
+        ModalKind::Help => "help-panel",
+        ModalKind::About => "about-panel",
+    };
+    panel
+        .focus_trap(id, view.modal_focus_handle(kind))
+        .into_any_element()
+}
 
 fn backdrop() -> Div {
     div()
@@ -57,7 +83,7 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
         .top_0()
         .left_0()
         .size_full()
-        .flex()
+        .flex_row_dir(cx)
         .items_center()
         .justify_center();
 
@@ -68,7 +94,7 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
             .test_support()
             .absolute()
             .top(px(46.))
-            .right(px(120.))
+            .inset_e(px(120.), cx)
             .w(px(190.))
             .flex()
             .flex_col()
@@ -143,7 +169,7 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
             .test_support()
             .absolute()
             .top(px(46.))
-            .right(px(16.))
+            .inset_e(px(16.), cx)
             .w(px(250.))
             .flex()
             .flex_col()
@@ -178,7 +204,7 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
         }
         menu = menu.child(
             div()
-                .flex()
+                .flex_row_dir(cx)
                 .items_center()
                 .gap_1()
                 .pt_2()
@@ -278,7 +304,7 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
             picker = picker.child(row);
         }
         picker = picker.child(
-            div().flex().justify_end().child(
+            div().flex_row_dir(cx).justify_end().child(
                 Button::new("menu-cancel")
                     .secondary()
                     .label(view.tr("common.cancel"))
@@ -296,10 +322,14 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
                 .size_full()
                 .occlude()
                 .on_click(cx.listener(|this, _, _, cx| this.close_menu(cx)));
-            layer = layer
-                .child(outside)
-                .child(picker.absolute().top(px(y)).left(px(x)).occlude());
+            let picker = trap_modal(
+                view,
+                ModalKind::Picker,
+                picker.absolute().top(px(y)).left(px(x)).occlude(),
+            );
+            layer = layer.child(outside).child(picker);
         } else {
+            let picker = trap_modal(view, ModalKind::Picker, picker);
             layer = layer.child(backdrop().child(picker));
         }
     }
@@ -321,7 +351,7 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
             _ => "common.kindInfo",
         };
         let mut header = div()
-            .flex()
+            .flex_row_dir(cx)
             .items_center()
             .justify_between()
             .gap_2()
@@ -367,7 +397,7 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
         if let Some(detail) = &alert.progress_detail {
             panel = panel.child(caption_text(detail.clone(), t));
         }
-        let mut buttons = div().flex().items_center().justify_end().gap_2();
+        let mut buttons = div().flex_row_dir(cx).items_center().justify_end().gap_2();
         if alert.show_cancel {
             let label = alert
                 .cancel_label
@@ -414,10 +444,12 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
                     this.close_alert();
                     cx.notify();
                 }))
-                .child(panel)
+                .child(trap_modal(view, ModalKind::Alert, panel))
                 .into_any_element()
         } else {
-            backdrop().child(panel).into_any_element()
+            backdrop()
+                .child(trap_modal(view, ModalKind::Alert, panel))
+                .into_any_element()
         };
         layer = layer.child(overlay);
     }
@@ -434,6 +466,8 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
                 .text_color(t.text_base)
                 .child(view.tr("onboarding.setupCoreComponents")),
         );
+        panel = panel.child(caption_text(view.tr("onboarding.coreInitialization"), t));
+        panel = panel.child(caption_text(view.tr("onboarding.introQuote"), t));
         panel = panel.child(caption_text(view.tr("onboarding.setupCoreSubtitle"), t));
         panel = panel.child(label_text(view.tr("onboarding.binariesAndDrivers"), t));
         panel = panel.child(caption_text(view.tr("onboarding.binariesDescription"), t));
@@ -499,7 +533,7 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
         }
         panel = panel.child(
             div()
-                .flex()
+                .flex_row_dir(cx)
                 .items_center()
                 .justify_end()
                 .gap_2()
@@ -523,7 +557,7 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
                         .on_click(cx.listener(|this, _, _, cx| this.complete_onboarding(cx))),
                 ),
         );
-        layer = layer.child(backdrop().child(panel));
+        layer = layer.child(backdrop().child(trap_modal(view, ModalKind::Onboarding, panel)));
     }
 
     // ── Pairing modal ────────────────────────────────────────────────────
@@ -541,11 +575,13 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
                     this.pairing_target = None;
                     cx.notify();
                 }))
-                .child(
+                .child(trap_modal(
+                    view,
+                    ModalKind::Pairing,
                     modal_panel("pairing-panel", t, 380.)
                         .aria_label(label)
                         .child(body),
-                ),
+                )),
         );
     }
 
@@ -588,7 +624,7 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
         panel = panel.child(caption_text(view.tr("header.manualNote"), t));
         panel = panel.child(
             div()
-                .flex()
+                .flex_row_dir(cx)
                 .items_center()
                 .justify_end()
                 .gap_2()
@@ -614,7 +650,7 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
                         })),
                 ),
         );
-        layer = layer.child(backdrop().child(panel));
+        layer = layer.child(backdrop().child(trap_modal(view, ModalKind::Help, panel)));
     }
 
     // ── About modal ──────────────────────────────────────────────────────
@@ -627,7 +663,7 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
             .child(caption_text(view.tr("header.aboutDescription"), t));
         panel = panel.child(
             div()
-                .flex()
+                .flex_row_dir(cx)
                 .items_center()
                 .gap_2()
                 .child(
@@ -677,7 +713,7 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
         );
         panel = panel.child(caption_text(view.tr("header.aboutLicense"), t));
         panel = panel.child(
-            div().flex().justify_end().child(
+            div().flex_row_dir(cx).justify_end().child(
                 Button::new("about-close")
                     .primary()
                     .label(view.tr("header.gotIt"))
@@ -687,7 +723,7 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
                     })),
             ),
         );
-        layer = layer.child(backdrop().child(panel));
+        layer = layer.child(backdrop().child(trap_modal(view, ModalKind::About, panel)));
     }
 
     layer

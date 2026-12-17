@@ -3,10 +3,10 @@
 //! and `WindowButtons.svelte` into a single client-side decorated bar).
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::Selectable as _;
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{Icon, TitleBar};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use openscrcpy_core::ColorMode;
 
@@ -31,7 +31,7 @@ fn color_mode_key(mode: ColorMode) -> &'static str {
 
 pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> TitleBar {
     let mut row = div()
-        .flex()
+        .flex_row_dir(cx)
         .items_center()
         .gap_3()
         .px_1()
@@ -41,7 +41,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> TitleBar
 
     row = row.child(
         div()
-            .flex()
+            .flex_row_dir(cx)
             .items_center()
             .gap_2()
             .flex_none()
@@ -93,42 +93,29 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> TitleBar
     row = row.child(div().flex_1());
 
     // ── Color mode tabs ─────────────────────────────────────────────────
-    let mut color_tabs = div()
-        .id("color-tabs")
-        .test_support()
-        .flex()
-        .items_center()
-        .gap(px(2.))
-        .bg(t.bg_input)
-        .border_1()
-        .border_color(t.border_base)
-        .rounded(px(4.))
-        .p(px(3.))
-        .role(Role::TabList)
-        .aria_label(view.tr("header.colorModes.label"));
-    for mode in [ColorMode::Light, ColorMode::Dark, ColorMode::System] {
-        let selected = view.color_mode == mode;
-        let label = view.tr(color_mode_key(mode));
-        let id = match mode {
-            ColorMode::Light => "color-mode-light",
-            ColorMode::Dark => "color-mode-dark",
-            ColorMode::System => "color-mode-system",
-        };
-        color_tabs = color_tabs.child(
-            Button::new(id)
-                .role(Role::Tab)
-                .selected(selected)
+    // GPUI Kit `TabBar` supplies roving tab order, arrow/Home/End keys and
+    // RTL-aware horizontal navigation.
+    let color_modes = [ColorMode::Light, ColorMode::Dark, ColorMode::System];
+    let selected_color = color_modes
+        .iter()
+        .position(|mode| *mode == view.color_mode)
+        .unwrap_or(2);
+    let color_tabs = TabBar::new("color-tabs")
+        .pill()
+        .selected_index(selected_color)
+        .children(color_modes.into_iter().map(|mode| {
+            Tab::new()
                 .icon(Icon::new(color_mode_icon(mode)))
-                .compact()
-                .accessibility_label(label)
-                .when(selected, |b| b.primary())
-                .when(!selected, |b| b.ghost())
-                .tooltip(view.tr(color_mode_key(mode)))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_color_mode(mode, cx);
-                })),
-        );
-    }
+                .aria_label(view.tr(color_mode_key(mode)))
+        }))
+        .on_click(cx.listener(|this, index: &usize, _, cx| {
+            let mode = match *index {
+                0 => ColorMode::Light,
+                1 => ColorMode::Dark,
+                _ => ColorMode::System,
+            };
+            this.set_color_mode(mode, cx);
+        }));
     row = row.child(color_tabs);
 
     // ── Language ────────────────────────────────────────────────────────

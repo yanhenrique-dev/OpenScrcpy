@@ -7,6 +7,7 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AppContext, Bounds, Entity, Point, TestAppContext, WindowBounds, WindowOptions, px, size,
 };
+use openscrcpy_core::ColorMode;
 use openscrcpy_core::i18n::Locale;
 use openscrcpy_core::models::MdnsDevice;
 use openscrcpy_core::storage::KeyValueStore as _;
@@ -600,6 +601,68 @@ fn log_console_and_select_triggers_expose_semantic_roles(cx: &mut TestAppContext
         assert_eq!(
             window.find("res-select").role(),
             Some(gpui_kit::Role::ComboBox)
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn modal_focus_traps_tab_and_restores_previous_focus(cx: &mut TestAppContext) {
+    use crate::app::ModalKind;
+
+    let (handle, view) = test_view(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        view.update(cx, |view, cx| {
+            view.show_alert("Title".into(), "Message".into(), "info");
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(
+            view.read(cx)
+                .modal_focus_handle(ModalKind::Alert)
+                .is_focused(window),
+            "opening a modal moves focus into its focus-trap container"
+        );
+    })
+    .unwrap();
+
+    cx.simulate_keystrokes(handle, "tab");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            view.read(cx)
+                .modal_focus_handle(ModalKind::Alert)
+                .contains_focused(window, cx),
+            "Tab must stay inside the modal while it is open"
+        );
+        view.update(cx, |view, cx| {
+            view.close_alert();
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(
+            view.read(cx).focus_handle.is_focused(window),
+            "closing the modal restores the previously focused control"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn color_mode_tabbar_switches_theme_and_persists(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.within("color-tabs").click(1, cx);
+        assert_eq!(view.read(cx).color_mode, ColorMode::Dark);
+        assert_eq!(
+            view.read(cx)
+                .store
+                .get(openscrcpy_core::storage::COLOR_MODE_KEY)
+                .as_deref(),
+            Some("dark")
         );
     })
     .unwrap();

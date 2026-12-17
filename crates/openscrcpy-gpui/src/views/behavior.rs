@@ -3,6 +3,7 @@
 //! `ShortcutsPanel.svelte`).
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::*;
@@ -135,9 +136,10 @@ pub fn render_session_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppV
             .find(|(v, _)| *v == codec_value)
             .map(|(_, l)| l.clone())
             .unwrap_or_else(|| view.tr("sessionBehavior.audioCodecAuto"));
-        card = card.child(div().pl_4().child(select_caption_row(
+        card = card.child(div().ps(px(16.), cx).child(select_caption_row(
             "audio-codec-select",
             view.tr("sessionBehavior.audioCodec"),
+            Some(view.tr("sessionBehavior.audioCodecTooltip")),
             codec_label,
             t,
             false,
@@ -203,9 +205,10 @@ pub fn render_session_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppV
                 .find(|(v, _)| *v == source_value)
                 .map(|(_, l)| l.clone())
                 .unwrap_or_else(|| view.tr("sessionBehavior.audioSourceOutput"));
-            card = card.child(div().pl_4().child(select_caption_row(
+            card = card.child(div().ps(px(16.), cx).child(select_caption_row(
                 "audio-source-select",
                 view.tr("sessionBehavior.audioSource"),
+                Some(view.tr("sessionBehavior.audioSourceTooltip")),
                 source_label,
                 t,
                 false,
@@ -351,7 +354,7 @@ pub fn render_session_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppV
             .border_color(t.border_base)
             .child(
                 div()
-                    .flex()
+                    .flex_row_dir(cx)
                     .items_center()
                     .justify_between()
                     .child(label_text(view.tr("sessionBehavior.recordPath"), t))
@@ -372,7 +375,7 @@ pub fn render_session_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppV
     card
 }
 
-pub fn render_shortcuts(view: &AppView, t: &Tokens, _cx: &mut Context<AppView>) -> Div {
+pub fn render_shortcuts(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     let items = [
         ("shortcuts.full", "F", IconName::Maximize),
         ("shortcuts.home", "H", IconName::House),
@@ -391,7 +394,7 @@ pub fn render_shortcuts(view: &AppView, t: &Tokens, _cx: &mut Context<AppView>) 
     ));
     let mut grid = div().flex().flex_col().gap_2();
     for chunk in items.chunks(4) {
-        let mut row = div().flex().gap_2().w_full();
+        let mut row = div().flex_row_dir(cx).gap_2().w_full();
         for &(label_key, key, icon) in chunk {
             let label = view.tr(label_key);
             row = row.child(
@@ -410,7 +413,7 @@ pub fn render_shortcuts(view: &AppView, t: &Tokens, _cx: &mut Context<AppView>) 
                     .aria_label(format!("{label} ({key})"))
                     .child(
                         div()
-                            .flex()
+                            .flex_row_dir(cx)
                             .items_center()
                             .justify_center()
                             .h(px(16.))
