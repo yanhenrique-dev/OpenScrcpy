@@ -481,22 +481,22 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
             );
         }
         if !ready {
-            let label = if view.is_downloading {
-                view.trf(
-                    "onboarding.downloadingProgress",
-                    &[("progress", &view.download_progress.to_string())],
-                )
-            } else {
-                view.tr("onboarding.downloadCoreBinaries")
-            };
             panel = panel.child(
                 Button::new("onboarding-download")
                     .primary()
-                    .label(label)
+                    .label(view.tr("onboarding.downloadCoreBinaries"))
+                    .loading(view.is_downloading)
                     .disabled(view.is_downloading)
                     .on_click(cx.listener(|this, _, _, cx| this.download_scrcpy(cx))),
             );
             if view.is_downloading {
+                panel = panel.child(caption_text(
+                    view.trf(
+                        "onboarding.downloadingProgress",
+                        &[("progress", &view.download_progress.to_string())],
+                    ),
+                    t,
+                ));
                 panel = panel.child(
                     Progress::new("onboarding-progress")
                         .value(view.download_progress as f32)

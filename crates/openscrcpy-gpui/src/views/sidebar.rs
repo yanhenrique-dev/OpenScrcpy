@@ -15,7 +15,7 @@ use crate::app::{
     AppView, SidebarTab, device_groups, format_device_label, unique_unconnected_mdns,
 };
 use crate::theme::Tokens;
-use crate::widgets::{caption_text, card, inset, label_text, panel};
+use crate::widgets::{caption_text, card, inline_error, inset, label_text, panel};
 
 pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     let mut column = div().flex().flex_col().gap_4().w_full();
@@ -218,6 +218,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                         )
                         .px_2()
                         .py(px(2.))
+                        .min_h(px(24.))
                         .rounded(px(4.))
                         .border_1()
                         .border_color(if selected_transport {
@@ -409,23 +410,44 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     column = column.child(hub);
 
     // ── File drop card ──────────────────────────────────────────────────
-    // Drops are accepted on the whole window (root.rs); the card opens the
-    // file picker via the keyboard-reachable button.
+    // Drops are accepted on the whole window (root.rs); the card and its
+    // keyboard-reachable button both open the file picker.
     let drop_card = panel(t)
-        .p_3()
+        .p_4()
         .gap_2()
+        .items_center()
+        .border_dashed()
         .id("file-drop-card")
         .test_support()
         .role(Role::Group)
         .aria_label(view.tr("sidebar.flashPushFiles"))
+        .cursor_pointer()
+        .hover(|style| style.border_color(t.primary))
+        .on_click(cx.listener(|this, _, _, cx| this.browse_files(cx)))
+        .child(
+            inset(t)
+                .p_2()
+                .rounded(px(9999.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new(IconName::CloudUpload)
+                        .size(px(22.))
+                        .text_color(t.text_muted),
+                ),
+        )
         .child(label_text(view.tr("sidebar.flashPushFiles"), t))
         .child(caption_text(view.tr("sidebar.flashPushSubtitle"), t))
         .child(
             Button::new("sidebar-browse-files")
                 .secondary()
-                .label(view.tr("sidebar.flashPushFiles"))
+                .label(view.tr("sidebar.selectFiles"))
                 .disabled(view.active_device.is_empty())
-                .on_click(cx.listener(|this, _, _, cx| this.browse_files(cx))),
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.browse_files(cx);
+                })),
         );
     column = column.child(drop_card);
     column
@@ -477,11 +499,8 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
             .child(
                 Button::new("sidebar-connect-btn")
                     .secondary()
-                    .label(if view.connecting {
-                        view.tr("sidebar.connecting")
-                    } else {
-                        view.tr("sidebar.connect")
-                    })
+                    .label(view.tr("sidebar.connect"))
+                    .loading(view.connecting)
                     .disabled(view.connecting || view.is_refreshing)
                     .on_click(cx.listener(|this, _, _, cx| {
                         let ip = this.connect_ip_input.read(cx).value().trim().to_string();
@@ -489,6 +508,9 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
                     })),
             ),
     );
+    if let Some(error) = &view.connect_error {
+        connect = connect.child(inline_error("connect-error", error.clone(), t));
+    }
     section = section.child(connect);
 
     // Discovered mDNS devices.
@@ -579,11 +601,8 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
     pair = pair.child(
         Button::new("sidebar-pair-btn")
             .primary()
-            .label(if view.pairing {
-                view.tr("sidebar.synchronizing")
-            } else {
-                view.tr("sidebar.startPairing")
-            })
+            .label(view.tr("sidebar.startPairing"))
+            .loading(view.pairing)
             .disabled(view.pairing || view.is_refreshing)
             .on_click(cx.listener(|this, _, _, cx| {
                 let ip = this.pair_ip_input.read(cx).value().trim().to_string();
@@ -591,6 +610,9 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
                 this.pair_device(ip, code, cx);
             })),
     );
+    if let Some(error) = &view.pair_error {
+        pair = pair.child(inline_error("pair-error", error.clone(), t));
+    }
     section = section.child(pair);
     section
 }
@@ -623,17 +645,11 @@ pub fn render_pairing_modal(view: &AppView, t: &Tokens, cx: &mut Context<AppView
                 .aria_label(view.tr("sidebar.pairingCodePlaceholder")),
         );
         if view.modal_code_error {
-            body = body.child(
-                div()
-                    .px_2()
-                    .py(px(4.))
-                    .rounded(px(4.))
-                    .border_1()
-                    .border_color(t.primary)
-                    .text_size(px(11.))
-                    .text_color(t.text_base)
-                    .child(view.tr("sidebar.pairModalError")),
-            );
+            body = body.child(inline_error(
+                "pair-modal-error",
+                view.tr("sidebar.pairModalError"),
+                t,
+            ));
         }
         let close = cx.listener(|this, _, _, cx| {
             this.pairing_target = None;
@@ -653,11 +669,8 @@ pub fn render_pairing_modal(view: &AppView, t: &Tokens, cx: &mut Context<AppView
                 .child(
                     Button::new("pair-modal-confirm")
                         .primary()
-                        .label(if view.modal_submitting {
-                            view.tr("sidebar.synchronizing")
-                        } else {
-                            view.tr("common.ok")
-                        })
+                        .label(view.tr("common.ok"))
+                        .loading(view.modal_submitting)
                         .disabled(view.modal_submitting)
                         .on_click(cx.listener(|this, _, _, cx| {
                             let code = this.modal_code_input.read(cx).value().trim().to_string();

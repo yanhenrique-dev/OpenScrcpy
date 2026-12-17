@@ -284,6 +284,8 @@ pub struct AppView {
     pub modal_submitting: bool,
     pub connecting: bool,
     pub pairing: bool,
+    pub connect_error: Option<String>,
+    pub pair_error: Option<String>,
     pub mic_routes: HashMap<String, (String, bool)>,
     pub mic_levels: HashMap<String, i32>,
     pub log_expanded: bool,
@@ -569,6 +571,8 @@ impl AppView {
             modal_submitting: false,
             connecting: false,
             pairing: false,
+            connect_error: None,
+            pair_error: None,
             mic_routes: HashMap::new(),
             mic_levels: HashMap::new(),
             log_expanded: false,
@@ -664,6 +668,59 @@ impl AppView {
                     let code = this.modal_code_input.read(cx).value().trim().to_string();
                     this.submit_pairing_modal(code);
                     cx.notify();
+                }
+                _ => {}
+            },
+        ));
+        subs.push(cx.subscribe(
+            &view.connect_ip_input,
+            |this, _, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
+                    if this.connect_error.take().is_some() {
+                        cx.notify();
+                    }
+                }
+                InputEvent::PressEnter { .. } => {
+                    let ip = this.connect_ip_input.read(cx).value().trim().to_string();
+                    if !ip.is_empty() {
+                        this.connect_device(ip, cx);
+                    }
+                }
+                _ => {}
+            },
+        ));
+        subs.push(cx.subscribe(
+            &view.pair_ip_input,
+            |this, _, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
+                    if this.pair_error.take().is_some() {
+                        cx.notify();
+                    }
+                }
+                InputEvent::PressEnter { .. } => {
+                    let ip = this.pair_ip_input.read(cx).value().trim().to_string();
+                    let code = this.pair_code_input.read(cx).value().trim().to_string();
+                    if !ip.is_empty() && !code.is_empty() {
+                        this.pair_device(ip, code, cx);
+                    }
+                }
+                _ => {}
+            },
+        ));
+        subs.push(cx.subscribe(
+            &view.pair_code_input,
+            |this, _, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
+                    if this.pair_error.take().is_some() {
+                        cx.notify();
+                    }
+                }
+                InputEvent::PressEnter { .. } => {
+                    let ip = this.pair_ip_input.read(cx).value().trim().to_string();
+                    let code = this.pair_code_input.read(cx).value().trim().to_string();
+                    if !ip.is_empty() && !code.is_empty() {
+                        this.pair_device(ip, code, cx);
+                    }
                 }
                 _ => {}
             },
@@ -1705,6 +1762,7 @@ impl AppView {
             return;
         }
         self.connecting = true;
+        self.connect_error = None;
         let target = if ip.contains(':') {
             ip.clone()
         } else {
@@ -1751,6 +1809,7 @@ impl AppView {
         self.connecting = false;
         match result {
             Ok(res) if res.success => {
+                self.connect_error = None;
                 let line = self.trf("logs.connectedSuccessfully", &[("ip", &ip)]);
                 self.logs
                     .add(line, Some(openscrcpy_core::logs::LogLevel::Ok));
@@ -1760,6 +1819,10 @@ impl AppView {
             Ok(res) => {
                 let message = res.message.unwrap_or_default();
                 let line = self.trf("logs.connectionFailed", &[("message", &message)]);
+                self.connect_error = Some(self.trf(
+                    "sidebar.connectFailed",
+                    &[("message", if message.is_empty() { "—" } else { &message })],
+                ));
                 self.logs
                     .add(line, Some(openscrcpy_core::logs::LogLevel::System));
                 if message.contains("failed to connect") || message.contains("cannot connect") {
@@ -1773,6 +1836,8 @@ impl AppView {
                 let line = self.trf("logs.connectionError", &[("error", &error)]);
                 self.logs
                     .add(line, Some(openscrcpy_core::logs::LogLevel::Err));
+                self.connect_error =
+                    Some(self.trf("sidebar.connectFailed", &[("message", &error)]));
             }
         }
         cx.notify();
@@ -1783,6 +1848,7 @@ impl AppView {
             return;
         }
         self.pairing = true;
+        self.pair_error = None;
         let tx = self.ui_tx.clone();
         let rt = self.rt.clone();
         let state = self.state.clone();
@@ -1815,6 +1881,7 @@ impl AppView {
         }
         match result {
             Ok(res) if res.success => {
+                self.pair_error = None;
                 let line = self.trf("logs.successfullyPaired", &[("ip", &ip)]);
                 self.logs
                     .add(line, Some(openscrcpy_core::logs::LogLevel::Ok));
@@ -1840,6 +1907,11 @@ impl AppView {
                 }
                 if is_modal {
                     self.modal_code_error = true;
+                } else {
+                    self.pair_error = Some(self.trf(
+                        "sidebar.pairFailed",
+                        &[("message", if message.is_empty() { "—" } else { &message })],
+                    ));
                 }
             }
             Err(error) => {
@@ -1848,6 +1920,8 @@ impl AppView {
                     .add(line, Some(openscrcpy_core::logs::LogLevel::Err));
                 if is_modal {
                     self.modal_code_error = true;
+                } else {
+                    self.pair_error = Some(self.trf("sidebar.pairFailed", &[("message", &error)]));
                 }
             }
         }
@@ -1866,6 +1940,7 @@ impl AppView {
         }
         self.modal_submitting = true;
         self.modal_code_error = false;
+        self.pair_error = None;
         let tx = self.ui_tx.clone();
         let rt = self.rt.clone();
         let state = self.state.clone();

@@ -99,7 +99,7 @@ fn switches_and_language_menu_work(cx: &mut TestAppContext) {
         assert!(window.try_find("language-menu").is_none());
         assert_eq!(
             window.find("log-terminal-input").placeholder(),
-            Some("Digite um comando (ex.: adb shell, scrcpy --help)...")
+            Some("Digite um comando (ex.: adb shell, scrcpy --help)…")
         );
     })
     .unwrap();
@@ -663,6 +663,33 @@ fn color_mode_tabbar_switches_theme_and_persists(cx: &mut TestAppContext) {
                 .get(openscrcpy_core::storage::COLOR_MODE_KEY)
                 .as_deref(),
             Some("dark")
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn inline_connect_and_pair_errors_render_as_alerts(cx: &mut TestAppContext) {
+    use crate::app::SidebarTab;
+
+    let (handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.connect_error = Some("Could not connect: refused".into());
+            view.pair_error = Some("Could not pair: bad code".into());
+            view.sidebar_tab = SidebarTab::Wireless;
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("connect-error").role(),
+            Some(gpui_kit::Role::Alert)
+        );
+        assert_eq!(
+            window.find("pair-error").role(),
+            Some(gpui_kit::Role::Alert)
         );
     })
     .unwrap();

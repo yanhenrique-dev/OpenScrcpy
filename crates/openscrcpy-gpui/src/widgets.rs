@@ -1,5 +1,7 @@
 //! Small reusable building blocks shared by the migrated views.
 
+use std::time::Duration;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Icon;
@@ -52,17 +54,58 @@ pub fn label_text(text: impl Into<SharedString>, t: &Tokens) -> Div {
 }
 
 /// Small help affordance carrying a tooltip and accessible description for a
-/// setting label (mirrors the legacy `Tooltip.svelte` "(?)" button).
+/// setting label (mirrors the legacy `Tooltip.svelte` "(?)" button). The hit
+/// target is kept at 24x24 px per the interface guidelines.
 pub fn help_button(id: impl Into<ElementId>, tooltip: impl Into<SharedString>) -> Button {
     let tooltip: SharedString = tooltip.into();
     Button::new(id)
         .ghost()
         .compact()
-        .icon(Icon::new(IconName::CircleQuestionMark).size(px(11.)))
+        .icon(Icon::new(IconName::CircleQuestionMark).size(px(12.)))
         .tooltip(tooltip.clone())
+        .tooltip_show_delay(Duration::from_millis(350))
         .accessibility_label(tooltip)
-        .px_1()
+        .w(px(24.))
+        .h(px(24.))
+        .px_0()
         .py_0()
+        .justify_center()
+}
+
+/// Inline validation/action error with a non-color alert icon and readable
+/// text, used next to connection and pairing inputs.
+pub fn inline_error(
+    id: &'static str,
+    text: impl Into<SharedString>,
+    t: &Tokens,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Alert)
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .py(px(5.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(t.status_err)
+        .bg(t.bg_input)
+        .child(
+            Icon::new(IconName::CircleAlert)
+                .size(px(12.))
+                .text_color(t.status_err),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(11.))
+                .line_height(px(15.))
+                .text_color(t.text_base)
+                .child(text.into()),
+        )
 }
 
 pub fn label_with_tooltip(
