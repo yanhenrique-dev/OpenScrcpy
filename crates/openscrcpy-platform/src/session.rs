@@ -586,7 +586,7 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
         let stop_request =
             stop_request_for(existing.track_position, pid, window::try_capture_window_pos);
         let _ = existing.stop.send(stop_request);
-        if timeout(Duration::from_secs(3), notified).await.is_err() {
+        if timeout(Duration::from_secs(5), notified).await.is_err() {
             window::force_kill_pid(existing.pid.load(Ordering::Relaxed));
             let _ = timeout(Duration::from_secs(2), existing.done.notified()).await;
         }
@@ -1118,12 +1118,19 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
         if uses_mic_sink {
             mic::release_mic_sink(&state_mon).await;
         }
-        #[cfg(target_os = "linux")]
-        if track_position {
-            kwin::stop_tracking(runtime.pid.load(Ordering::Relaxed));
-        }
-        runtime.pid.store(0, Ordering::Relaxed);
+        let final_pid = runtime.pid.swap(0, Ordering::Relaxed);
+        // Publish completion before best-effort compositor cleanup. KWin
+        // D-Bus calls are synchronous and can stall for seconds; waiting for
+        // them here made `stop_scrcpy` report a false 3s timeout after the
+        // child had already exited gracefully.
         session_done.notify_one();
+        #[cfg(target_os = "linux")]
+        if track_position && final_pid != 0 {
+            drop(tokio::task::spawn_blocking(move || {
+                kwin::stop_tracking(final_pid);
+            }));
+        }
+        let _ = final_pid;
     });
 
     Ok(())
@@ -1150,11 +1157,11 @@ pub async fn stop_scrcpy(state: &ScrcpyState, device: &str) -> Result<(), String
     let stop_request = stop_request_for(track_position, pid_value, window::try_capture_window_pos);
     let notified = done.notified();
     let _ = stop.send(stop_request);
-    match timeout(Duration::from_secs(3), notified).await {
+    match timeout(Duration::from_secs(5), notified).await {
         Ok(_) => Ok(()),
         Err(_) => {
             window::force_kill_pid(pid_value);
-            Err("session did not stop within 3s".to_string())
+            Err("session did not stop within 5s".to_string())
         }
     }
 }
