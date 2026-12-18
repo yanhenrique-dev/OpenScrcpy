@@ -5,7 +5,9 @@
 //! SNI host without linking libappindicator. Labels are localized by the UI
 //! and validated with `validate::tray_label` before reaching this module.
 
+#[cfg(target_os = "linux")]
 use std::path::PathBuf;
+#[cfg(target_os = "linux")]
 use std::sync::OnceLock;
 
 use tokio::sync::mpsc::UnboundedSender;
@@ -15,8 +17,10 @@ pub const TRAY_ID: &str = "openscrcpy";
 /// Bundled application icon exported as a real file so StatusNotifierItem hosts
 /// that resolve `IconName` (including KDE Plasma and Ayatana-based panels) can
 /// load it directly, with the generated ARGB pixmaps kept as a fallback.
+#[cfg(target_os = "linux")]
 const TRAY_ICON_PNG: &[u8] = include_bytes!("../../../packaging/appimage/openscrcpy.png");
 
+#[cfg(target_os = "linux")]
 fn tray_icon_file() -> Option<PathBuf> {
     static ICON_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
     ICON_PATH
@@ -284,6 +288,7 @@ mod tests {
         assert!(tray.configure(false, &labels, tx).is_ok());
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn tray_icon_png_asset_is_valid() {
         assert!(TRAY_ICON_PNG.starts_with(b"\x89PNG\r\n\x1a\n"));

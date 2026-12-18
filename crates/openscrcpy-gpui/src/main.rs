@@ -18,6 +18,7 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 use openscrcpy_core::download;
 use openscrcpy_core::storage::{MainWindowState, load_main_window_state, save_main_window_state};
+#[cfg(target_os = "linux")]
 use openscrcpy_platform::shortcuts;
 use openscrcpy_platform::single_instance::SingleInstance;
 use openscrcpy_platform::storage::FileStore;
@@ -175,6 +176,7 @@ fn main() {
     #[cfg(target_os = "linux")]
     openscrcpy_platform::kwin::init();
 
+    #[cfg(target_os = "linux")]
     if let Some(shortcuts) = shortcuts::register_with_logging(Arc::clone(&state)) {
         // Keep the hotkey manager alive for the process lifetime.
         std::mem::forget(shortcuts);

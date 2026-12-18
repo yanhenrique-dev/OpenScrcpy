@@ -6,7 +6,7 @@
 
 **Control your Android device from a native Linux desktop app. Mirror the screen, use the phone as a webcam, open a virtual display, or route its microphone.**
 
-[![GPUI Workspace CI](https://github.com/yanhenrique-dev/OpenScrcpy/actions/workflows/gpui-linux.yml/badge.svg)](https://github.com/yanhenrique-dev/OpenScrcpy/actions/workflows/gpui-linux.yml)
+[![GPUI Workspace CI](https://github.com/yanhenrique-dev/OpenScrcpy/actions/workflows/gpui-ci.yml/badge.svg)](https://github.com/yanhenrique-dev/OpenScrcpy/actions/workflows/gpui-ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/yanhenrique-dev/OpenScrcpy?sort=semver)](https://github.com/yanhenrique-dev/OpenScrcpy/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Linux%20x86__64-lightgrey)](#installation)

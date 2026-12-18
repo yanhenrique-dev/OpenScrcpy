@@ -18,7 +18,6 @@ pub fn create_command<S: AsRef<std::ffi::OsStr>>(program: S) -> Command {
     let cmd = Command::new(program);
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
         let mut cmd = cmd;
         cmd.creation_flags(CREATE_NO_WINDOW);
         cmd
@@ -121,7 +120,7 @@ async fn read_capped<R: AsyncRead + Unpin>(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

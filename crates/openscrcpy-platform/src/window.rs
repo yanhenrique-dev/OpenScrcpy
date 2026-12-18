@@ -4,7 +4,7 @@
 use std::process::Command as StdCommand;
 use std::time::Duration;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use std::process::Stdio;
 
 use openscrcpy_core::process::{create_command, output_with_timeout};
@@ -12,6 +12,7 @@ use openscrcpy_core::session::{
     ADB_WAKE_TIMEOUT_SECS, DISPLAY_POWER_QUERY_TIMEOUT_SECS, DISPLAY_WAKE_POLL_INTERVAL_MS,
     DISPLAY_WAKE_SETTLE_TIMEOUT_SECS, display_power_is_on, parse_android_sdk,
 };
+#[cfg(target_os = "linux")]
 use openscrcpy_core::terminal::parse_shell_var_int;
 
 use crate::events::EventBus;
@@ -173,23 +174,25 @@ fn find_window_by_pid(pid: u32) -> Option<windows::Win32::Foundation::HWND> {
     }
 
     unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
-        let search = &mut *(lparam.0 as *mut Search);
-        if !IsWindowVisible(hwnd).as_bool() {
-            return BOOL(1);
+        unsafe {
+            let search = &mut *(lparam.0 as *mut Search);
+            if !IsWindowVisible(hwnd).as_bool() {
+                return BOOL(1);
+            }
+            if GetWindow(hwnd, GW_OWNER)
+                .map(|o| !o.0.is_null())
+                .unwrap_or(false)
+            {
+                return BOOL(1);
+            }
+            let mut wnd_pid: u32 = 0;
+            let _ = GetWindowThreadProcessId(hwnd, Some(&mut wnd_pid as *mut u32));
+            if wnd_pid == search.target_pid {
+                search.found = hwnd;
+                return BOOL(0);
+            }
+            BOOL(1)
         }
-        if GetWindow(hwnd, GW_OWNER)
-            .map(|o| !o.0.is_null())
-            .unwrap_or(false)
-        {
-            return BOOL(1);
-        }
-        let mut wnd_pid: u32 = 0;
-        let _ = GetWindowThreadProcessId(hwnd, Some(&mut wnd_pid as *mut u32));
-        if wnd_pid == search.target_pid {
-            search.found = hwnd;
-            return BOOL(0);
-        }
-        BOOL(1)
     }
 
     let mut search = Search {
@@ -351,7 +354,7 @@ pub async fn wake_display_before_screen_off(events: &EventBus, adb_exe_path: &st
     events.log("[SYSTEM] Device display did not report as awake; scrcpy will try to power it on.");
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

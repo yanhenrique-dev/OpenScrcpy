@@ -306,6 +306,7 @@ struct RetryContext<'a> {
     pulse_sink: Option<&'a str>,
     capabilities: Arc<Capabilities>,
     generation: u64,
+    #[cfg(target_os = "linux")]
     track_position: bool,
 }
 
@@ -670,12 +671,12 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
         };
 
     #[cfg(not(target_os = "linux"))]
-    let pulse_sink: Option<String> = if wants_virtual_mic {
-        state.events.log(
-            "[MIC] Virtual-microphone routing requires Linux; audio goes to the default output.",
-        );
-        None
-    } else {
+    let pulse_sink: Option<String> = {
+        if wants_virtual_mic {
+            state.events.log(
+                "[MIC] Virtual-microphone routing requires Linux; audio goes to the default output.",
+            );
+        }
         None
     };
 
@@ -820,9 +821,6 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
             );
         }
     }
-    #[cfg(not(target_os = "linux"))]
-    let _ = uses_mic_sink;
-
     let device_mon = config.device.clone();
     let video_dir_mon = video_dir;
     let exe_path_mon = exe_path;
@@ -860,6 +858,7 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
             pulse_sink: pulse_sink_mon.as_deref(),
             capabilities: capabilities_mon,
             generation: session_generation,
+            #[cfg(target_os = "linux")]
             track_position,
         };
         let mut stop_rx = stop_rx;

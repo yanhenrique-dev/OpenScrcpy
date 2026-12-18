@@ -1,7 +1,9 @@
 //! Host directories resolved from the environment (XDG on Linux, standard
 //! locations on Windows/macOS), with no Tauri path plugin dependency.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+use std::path::Path;
 
 #[derive(Debug, Clone)]
 pub struct HostPaths {
@@ -61,6 +63,7 @@ fn app_data_dir() -> PathBuf {
 
 /// Reads `XDG_VIDEOS_DIR`/`XDG_DOWNLOAD_DIR` from `user-dirs.dirs`, e.g.
 /// `XDG_VIDEOS_DIR="$HOME/Videos"`.
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn xdg_user_dir(key: &str, home: &Path) -> Option<PathBuf> {
     let config_home =
         env_path("XDG_CONFIG_HOME").or_else(|| home_dir().map(|h| h.join(".config")))?;
@@ -96,7 +99,7 @@ fn video_dir() -> PathBuf {
         {
             return home.join("Movies");
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         if let Some(dir) = xdg_user_dir("XDG_VIDEOS_DIR", &home) {
             return dir;
         }
