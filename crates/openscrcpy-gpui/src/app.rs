@@ -195,7 +195,6 @@ pub struct AlertState {
     pub title: String,
     pub message: String,
     pub kind: String,
-    pub eyebrow: Option<String>,
     pub action_label: Option<String>,
     pub action: Option<AlertAction>,
     pub show_cancel: bool,
@@ -213,7 +212,6 @@ impl Default for AlertState {
             title: String::new(),
             message: String::new(),
             kind: "info".into(),
-            eyebrow: None,
             action_label: None,
             action: None,
             show_cancel: false,
@@ -3001,14 +2999,12 @@ impl AppView {
             notes
         };
         let url = info.url.clone();
-        let eyebrow = Some(format!("v{} → v{}", self.app_version, info.latest));
         if info.is_installable() {
             self.alert = AlertState {
                 open: true,
                 title: self.tr("alerts.newAppVersionTitle"),
                 message,
                 kind: "info".into(),
-                eyebrow,
                 action_label: Some(self.tr("alerts.updateInstallBtn")),
                 action: Some(AlertAction::InstallAppUpdate),
                 secondary_label: Some(self.tr("alerts.updateOpenBtn")),
@@ -3023,7 +3019,6 @@ impl AppView {
                 title: self.tr("alerts.newAppVersionTitle"),
                 message,
                 kind: "info".into(),
-                eyebrow,
                 action_label: Some(self.tr("alerts.updateOpenBtn")),
                 action: Some(AlertAction::OpenUrl(url)),
                 show_cancel: true,
@@ -3050,7 +3045,6 @@ impl AppView {
             title: self.tr("header.autoDownloading"),
             message: self.trf("header.autoProgress", &[("p", "0")]),
             kind: "info".into(),
-            eyebrow: Some(format!("v{} → v{}", self.app_version, info.latest)),
             progress: Some(0.0),
             ..AlertState::default()
         };

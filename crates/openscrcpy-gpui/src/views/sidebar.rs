@@ -121,7 +121,6 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             .pe(px(4.), cx);
         for (index, (name, ids)) in groups.into_iter().enumerate() {
             let primary = ids[0].clone();
-            let is_running = ids.iter().any(|id| view.running_devices.contains(id));
             let is_selected = !view.active_device.is_empty() && ids.contains(&view.active_device);
             let usb_id = ids.iter().find(|id| !is_wireless_serial(id)).cloned();
             let has_wireless = ids.iter().any(|id| is_wireless_serial(id));
@@ -155,46 +154,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                     this.set_active_device(primary_for_click.clone(), cx);
                 }));
 
-            let icon_box = inset(t)
-                .p(px(6.))
-                .flex_none()
-                .flex_row_dir(cx)
-                .items_center()
-                .justify_center()
-                .child(
-                    Icon::new(IconName::Smartphone)
-                        .size(px(14.))
-                        .text_color(if is_selected { t.primary } else { t.text_muted }),
-                );
-
-            let mut meta = div()
-                .flex_row_dir(cx)
-                .items_center()
-                .flex_wrap()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_row_dir(cx)
-                        .items_center()
-                        .gap_1()
-                        .child(div().size(px(8.)).rounded(px(9999.)).bg(if is_running {
-                            t.status_ok
-                        } else {
-                            t.border_strong
-                        }))
-                        .child(status_tag(
-                            if is_running {
-                                view.tr("sidebar.live")
-                            } else {
-                                view.tr("sidebar.ready")
-                            },
-                            if is_running {
-                                TagVariant::Success
-                            } else {
-                                TagVariant::Secondary
-                            },
-                        )),
-                );
+            let mut meta = div().flex_row_dir(cx).items_center().flex_wrap().gap_2();
             let mut chips = div()
                 .id(ElementId::Name(format!("transports-{index}").into()))
                 .flex_row_dir(cx)
@@ -369,7 +329,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 );
             }
 
-            row = row.child(icon_box).child(right);
+            row = row.child(right);
             list = list.child(row);
         }
         hub = hub.child(list);

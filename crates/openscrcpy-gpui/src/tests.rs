@@ -331,7 +331,7 @@ fn alert_overlay_renders_and_closes(cx: &mut TestAppContext) {
             window.find("alert-panel").role(),
             Some(gpui_kit::Role::Dialog)
         );
-        assert!(window.try_find("alert-close").is_some());
+        assert!(window.try_find("alert-close").is_none());
         assert_eq!(window.find("alert-action").label(), Some("OK"));
     })
     .unwrap();

@@ -10,7 +10,6 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::separator::Separator;
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::tag::TagVariant;
 use gpui_kit::component::{Selectable as _, Sizable as _, Size as ComponentSize};
 use gpui_kit::*;
 use openscrcpy_core::ColorMode;
@@ -19,7 +18,7 @@ use crate::app::{AppView, ModalKind};
 use crate::theme::Tokens;
 use crate::views::header::localized_status_message;
 use crate::views::sidebar::render_pairing_modal;
-use crate::widgets::{caption_text, label_text, modal_title, status_tag};
+use crate::widgets::{caption_text, label_text, modal_title};
 
 fn color_mode_icon(mode: ColorMode) -> IconName {
     match mode {
@@ -677,40 +676,12 @@ fn add_alert_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
             _ => t.status_info,
         };
         let mut panel = modal_panel("alert-panel", t, 460.).aria_label(alert.title.clone());
-        let kind_key = match alert.kind.as_str() {
-            "error" => "common.kindError",
-            "warning" => "common.kindWarning",
-            "success" => "common.kindSuccess",
-            _ => "common.kindInfo",
+        let kind_icon = match alert.kind.as_str() {
+            "error" => IconName::CircleX,
+            "warning" => IconName::TriangleAlert,
+            "success" => IconName::CircleCheck,
+            _ => IconName::Info,
         };
-        let (kind_variant, kind_icon) = match alert.kind.as_str() {
-            "error" => (TagVariant::Danger, IconName::CircleX),
-            "warning" => (TagVariant::Warning, IconName::TriangleAlert),
-            "success" => (TagVariant::Success, IconName::CircleCheck),
-            _ => (TagVariant::Info, IconName::Info),
-        };
-        let mut header = div()
-            .flex_row_dir(cx)
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .w_full();
-        if let Some(eyebrow) = &alert.eyebrow {
-            header = header.child(caption_text(eyebrow.clone(), t).text_color(t.primary));
-        } else {
-            header = header.child(status_tag(view.tr(kind_key), kind_variant));
-        }
-        if alert.progress.is_none() {
-            header = header.child(
-                Button::new("alert-close")
-                    .ghost()
-                    .compact()
-                    .icon(Icon::new(IconName::Close))
-                    .accessibility_label(view.tr("common.close"))
-                    .on_click(cx.listener(|this, _, _, _cx| this.close_alert())),
-            );
-        }
-        panel = panel.child(header);
         panel = panel
             .child(
                 div()
