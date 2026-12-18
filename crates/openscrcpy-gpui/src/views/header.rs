@@ -1,16 +1,14 @@
-//! Application header and custom title bar: branding, update badge and the
-//! settings popover trigger (ports `Header.svelte` and `WindowButtons.svelte`
-//! into a single client-side decorated bar).
+//! Application title bar: brand, update affordance and settings popover trigger.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tag::TagVariant;
-use gpui_kit::component::{Icon, Selectable as _, Sizable as _, TitleBar};
+use gpui_kit::component::{Icon, Selectable as _, TitleBar};
 use gpui_kit::*;
 
 use crate::app::AppView;
-use crate::theme::Tokens;
+use crate::theme::{self, Tokens};
 use crate::widgets::status_tag;
 
 pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> TitleBar {
@@ -18,30 +16,40 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> TitleBar
         .flex_row_dir(cx)
         .items_center()
         .gap_3()
-        .px_1()
+        .px(px(6.))
         .h_full()
         .flex_1()
         .min_w_0();
 
-    row = row.child(
-        div()
-            .flex_row_dir(cx)
-            .items_center()
-            .gap_2()
-            .flex_none()
-            .child(
-                div()
-                    .text_size(px(17.))
-                    .line_height(px(20.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.text_base)
-                    .child("OpenScrcpy"),
-            )
-            .child(status_tag(
-                format!("V{}", view.app_version),
-                TagVariant::Secondary,
-            )),
-    );
+    let brand = div()
+        .flex_row_dir(cx)
+        .items_center()
+        .gap_2()
+        .flex_none()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(26.))
+                .rounded(theme::RADIUS_SM)
+                .bg(t.primary_soft)
+                .child(
+                    Icon::new(IconName::Smartphone)
+                        .size(px(14.))
+                        .text_color(t.primary_text),
+                ),
+        )
+        .child(
+            div()
+                .text_size(px(14.))
+                .line_height(px(18.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t.text_base)
+                .child("OpenScrcpy"),
+        );
+    row = row.child(brand);
+
     if let Some(update) = &view.app_update {
         let label = view.trf("header.updateBadge", &[("v", &update.latest)]);
         let info = update.clone();
@@ -49,9 +57,8 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> TitleBar
         row = row.child(
             Button::new("header-update-badge")
                 .ghost()
-                .small()
                 .compact()
-                .child(status_tag(format!("↑ {label}"), TagVariant::Warning))
+                .child(status_tag(format!("↑ {label}"), TagVariant::Warning, t))
                 .tooltip(tooltip)
                 .accessibility_label(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -63,15 +70,12 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> TitleBar
 
     row = row.child(div().flex_1());
 
-    // ── Settings popover trigger ────────────────────────────────────────
-    // Theme, language and the scrcpy engine live inside one settings panel
-    // anchored under this button (rendered by `views/overlays.rs`).
     let settings_label = view.tr("header.settings");
     row = row.child(
         Button::new("settings-btn")
             .ghost()
             .compact()
-            .icon(Icon::new(IconName::Settings).size(px(16.)))
+            .icon(Icon::new(IconName::Settings).size(px(17.)))
             .selected(view.show_settings_menu)
             .tooltip(settings_label.clone())
             .accessibility_label(settings_label)
@@ -83,9 +87,10 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> TitleBar
 
     let entity = cx.entity().downgrade();
     TitleBar::new()
-        .h(px(46.))
+        .h(px(48.))
         .bg(t.bg_surface)
-        .border_color(t.border_base)
+        .border_color(t.border_subtle)
+        .text_color(t.text_base)
         .on_close_window(move |_, window, cx| {
             if let Some(entity) = entity.upgrade() {
                 entity.update(cx, |view, cx| view.request_close(window, cx));

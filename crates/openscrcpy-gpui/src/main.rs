@@ -185,6 +185,7 @@ fn main() {
             .with_assets(gpui_kit::assets::AllAssets)
             .run(move |cx| {
                 gpui_kit::init(cx);
+                crate::theme::init_fonts(cx);
 
                 let options = WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(window_bounds(

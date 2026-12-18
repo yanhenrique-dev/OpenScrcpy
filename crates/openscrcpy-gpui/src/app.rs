@@ -1854,7 +1854,7 @@ impl AppView {
         cx.notify();
     }
 
-    fn friendly_name(&self, device: &str) -> String {
+    pub(crate) fn friendly_name(&self, device: &str) -> String {
         self.device_friendly_names
             .get(device)
             .cloned()

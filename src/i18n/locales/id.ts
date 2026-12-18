@@ -83,7 +83,10 @@ languages: {
         autoFailTitle: 'Pembaruan Gagal',
         autoFailMsg: 'Tidak bisa memasang sekarang. Unduh manual dari halaman rilis.',
         autoRestarting: 'Aplikasi akan dimulai ulang untuk menyelesaikan pembaruan.',
-        aboutDonate: 'Donasi'
+        aboutDonate: 'Donasi',
+        aboutVersion: 'Versi',
+        aboutPlatform: 'Platform',
+        aboutLicenseLabel: 'Lisensi'
     },
     sidebar: {
         gotoWireless: 'Beralih ke Wi-Fi',

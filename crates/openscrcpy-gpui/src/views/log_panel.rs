@@ -1,16 +1,19 @@
-//! System console panel (ports `LogPanel.svelte`).
+//! Docked system console: dark terminal surface with toolbar, sticky log
+//! viewport and command line.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Icon;
+use gpui_kit::component::badge::Badge;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
+use gpui_kit::component::toolbar::Toolbar;
 use gpui_kit::*;
 use openscrcpy_core::logs::{LogEntry, LogLevel};
 
 use crate::app::AppView;
-use crate::theme::Tokens;
+use crate::theme::{self, Tokens};
 use crate::widgets::caption_text;
 
 fn log_color(entry: &LogEntry, t: &Tokens) -> Hsla {
@@ -51,8 +54,31 @@ fn log_color(entry: &LogEntry, t: &Tokens) -> Hsla {
     }
 }
 
+fn console_button(
+    cx: &mut Context<AppView>,
+    id: &'static str,
+    icon: IconName,
+    label: Option<String>,
+    tooltip: String,
+    on_click: impl Fn(&mut AppView, &mut Window, &mut Context<AppView>) + 'static,
+) -> Button {
+    let muted = crate::theme::tokens(cx).log_muted;
+    let mut button = Button::new(id)
+        .ghost()
+        .compact()
+        .text_color(muted)
+        .icon(Icon::new(icon).size(px(14.)))
+        .tooltip(tooltip.clone())
+        .accessibility_label(tooltip)
+        .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)));
+    if let Some(label) = label {
+        button = button.label(label);
+    }
+    button
+}
+
 pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
-    let height = if view.log_expanded { 420. } else { 220. };
+    let height = if view.log_expanded { 420. } else { 208. };
     let mono_font = cx.theme().mono_font_family.clone();
     let mut panel = div()
         .flex()
@@ -60,20 +86,80 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         .flex_none()
         .h(px(height))
         .overflow_hidden()
-        .rounded(px(8.))
+        .rounded(theme::RADIUS_LG)
         .border_1()
         .border_color(t.log_border)
         .bg(t.log_bg);
 
-    // Header.
+    // Header / toolbar.
     let live = view.logs_are_live();
+    let report_label = view.tr("logPanel.report");
+    let clear_label = view.tr("logPanel.clear");
+    let copy_tooltip = if view.log_copied {
+        view.tr("logPanel.copied")
+    } else {
+        view.tr("logPanel.copy")
+    };
+    let expand_tooltip = if view.log_expanded {
+        view.tr("logPanel.collapse")
+    } else {
+        view.tr("logPanel.expand")
+    };
+
+    let report_btn = console_button(
+        cx,
+        "log-report-btn",
+        IconName::Download,
+        Some(report_label.clone()),
+        report_label,
+        |this, _, cx| this.export_report(cx),
+    );
+    let clear_btn = console_button(
+        cx,
+        "log-clear-btn",
+        IconName::Trash,
+        Some(clear_label.clone()),
+        clear_label,
+        |this, _, cx| {
+            this.logs.clear();
+            cx.notify();
+        },
+    );
+    let copy_btn = console_button(
+        cx,
+        "log-copy-btn",
+        if view.log_copied {
+            IconName::Check
+        } else {
+            IconName::Copy
+        },
+        None,
+        copy_tooltip,
+        |this, _, cx| this.copy_logs(cx),
+    );
+    let expand_btn = console_button(
+        cx,
+        "log-expand-btn",
+        if view.log_expanded {
+            IconName::Minimize2
+        } else {
+            IconName::Maximize2
+        },
+        None,
+        expand_tooltip,
+        |this, _, cx| {
+            this.log_expanded = !this.log_expanded;
+            cx.notify();
+        },
+    );
+
     panel = panel.child(
         div()
             .flex_row_dir(cx)
             .items_center()
             .justify_between()
-            .px_4()
-            .py(px(10.))
+            .px(theme::SPACE_3)
+            .py(px(7.))
             .flex_none()
             .border_b_1()
             .border_color(t.log_border)
@@ -81,100 +167,32 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 div()
                     .flex_row_dir(cx)
                     .items_center()
-                    .gap_3()
+                    .gap_2()
                     .child(
-                        Icon::new(IconName::Terminal)
-                            .size(px(13.))
-                            .text_color(t.log_muted),
+                        Badge::new()
+                            .dot()
+                            .color(if live { t.log_ok } else { t.log_border })
+                            .child(
+                                Icon::new(IconName::Terminal)
+                                    .size(px(14.))
+                                    .text_color(t.log_muted),
+                            ),
                     )
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(px(12.5))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(t.log_muted)
+                            .text_color(t.log_text)
                             .child(view.tr("logPanel.systemConsole")),
-                    )
-                    .child(div().size(px(8.)).rounded(px(9999.)).bg(if live {
-                        t.log_ok
-                    } else {
-                        t.log_border
-                    })),
+                    ),
             )
             .child(
-                div()
-                    .flex_row_dir(cx)
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        Button::new("log-report-btn")
-                            .ghost()
-                            .compact()
-                            .text_color(t.log_muted)
-                            .icon(Icon::new(IconName::Download))
-                            .label(view.tr("logPanel.report"))
-                            .on_click(cx.listener(|this, _, _, cx| this.export_report(cx))),
-                    )
-                    .child(
-                        Button::new("log-clear-btn")
-                            .ghost()
-                            .compact()
-                            .text_color(t.log_muted)
-                            .icon(Icon::new(IconName::Trash))
-                            .label(view.tr("logPanel.clear"))
-                            .tooltip(view.tr("logPanel.clear"))
-                            .accessibility_label(view.tr("logPanel.clear"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.logs.clear();
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("log-copy-btn")
-                            .ghost()
-                            .compact()
-                            .text_color(t.log_muted)
-                            .icon(Icon::new(if view.log_copied {
-                                IconName::Check
-                            } else {
-                                IconName::Copy
-                            }))
-                            .tooltip(if view.log_copied {
-                                view.tr("logPanel.copied")
-                            } else {
-                                view.tr("logPanel.copy")
-                            })
-                            .accessibility_label(if view.log_copied {
-                                view.tr("logPanel.copied")
-                            } else {
-                                view.tr("logPanel.copy")
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| this.copy_logs(cx))),
-                    )
-                    .child(
-                        Button::new("log-expand-btn")
-                            .ghost()
-                            .compact()
-                            .text_color(t.log_muted)
-                            .icon(Icon::new(if view.log_expanded {
-                                IconName::Minimize2
-                            } else {
-                                IconName::Maximize2
-                            }))
-                            .tooltip(if view.log_expanded {
-                                view.tr("logPanel.collapse")
-                            } else {
-                                view.tr("logPanel.expand")
-                            })
-                            .accessibility_label(if view.log_expanded {
-                                view.tr("logPanel.collapse")
-                            } else {
-                                view.tr("logPanel.expand")
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.log_expanded = !this.log_expanded;
-                                cx.notify();
-                            })),
-                    ),
+                Toolbar::new("log-toolbar")
+                    .p_0()
+                    .child(report_btn)
+                    .child(clear_btn)
+                    .child(copy_btn)
+                    .child(expand_btn),
             ),
     );
 
@@ -188,7 +206,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         .track_scroll(&view.log_scroll)
         .focusable()
         .tab_stop(true)
-        .focus(|style| style.border_1().border_color(t.primary))
+        .focus(|style| style.border_1().border_color(t.log_info))
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
             let max = this.log_scroll.max_offset().y;
             let mut offset = this.log_scroll.offset();
@@ -213,37 +231,43 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             cx.stop_propagation();
             cx.notify();
         }))
-        .p_4()
-        .pt_2()
+        .px(theme::SPACE_4)
+        .py_2()
         .role(Role::Log)
         .aria_label(view.tr("logPanel.systemConsole"));
     if view.logs.logs().is_empty() {
         scroll = scroll.child(
             div()
                 .size_full()
-                .flex_row_dir(cx)
+                .flex()
+                .flex_col()
                 .items_center()
                 .justify_center()
+                .gap_2()
+                .child(
+                    Icon::new(IconName::Terminal)
+                        .size(px(20.))
+                        .text_color(t.log_muted.opacity(0.6)),
+                )
                 .child(
                     caption_text(view.tr("logPanel.waitingForSequence"), t).text_color(t.log_muted),
                 ),
         );
     } else {
-        let mut entries = div().flex().flex_col().gap_1();
+        let mut entries = div().flex().flex_col().gap(px(2.));
         for entry in view.logs.logs() {
             let color = log_color(entry, t);
             entries = entries.child(
                 div()
                     .flex_row_dir(cx)
+                    .items_start()
                     .gap_3()
-                    .py(px(1.))
-                    .ps(px(10.), cx)
-                    .border_s(px(1.), cx)
-                    .border_color(t.log_border)
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(11.))
+                            .w(px(54.))
+                            .text_size(px(10.5))
+                            .line_height(px(17.))
                             .font_family(mono_font.clone())
                             .text_color(t.log_muted)
                             .child(entry.time.clone()),
@@ -252,8 +276,8 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(11.))
-                            .line_height(px(15.))
+                            .text_size(px(11.5))
+                            .line_height(px(17.))
                             .font_family(mono_font.clone())
                             .text_color(color)
                             .child(entry.text.clone()),
@@ -264,29 +288,40 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     }
     panel = panel.child(scroll);
 
-    // Command input.
+    // Command line. The input keeps the app's normal input surface so its text
+    // colors follow the active light/dark mode; the `$` prompt stays terminal-tinted.
+    let terminal_bg = t.log_bg;
+    let terminal_border = t.log_border;
+    let prompt = t.log_info;
     panel = panel.child(
         div()
             .flex_row_dir(cx)
             .items_center()
             .gap_2()
-            .px_4()
+            .px(theme::SPACE_3)
             .py_2()
             .flex_none()
             .border_t_1()
-            .border_color(t.log_border)
+            .border_color(terminal_border)
+            .bg(terminal_bg)
             .child(
                 div()
                     .text_size(px(12.))
                     .font_weight(FontWeight::BOLD)
-                    .text_color(t.primary)
+                    .font_family(mono_font.clone())
+                    .text_color(prompt)
                     .child("$"),
             )
             .child(
                 div().flex_1().min_w_0().child(
                     Input::new(&view.terminal_input)
                         .id("log-terminal-input")
-                        .aria_label(view.tr("logPanel.terminalPlaceholder")),
+                        .aria_label(view.tr("logPanel.terminalPlaceholder"))
+                        .h(px(30.))
+                        .rounded(theme::RADIUS_SM)
+                        .bg(t.bg_input)
+                        .border_color(t.border_base)
+                        .text_color(t.text_base),
                 ),
             ),
     );

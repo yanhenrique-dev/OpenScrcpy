@@ -81,7 +81,10 @@
     "autoFailTitle": "更新失败",
     "autoFailMsg": "暂时无法安装。请到发布页手动下载。",
     "autoRestarting": "应用将重新启动以完成更新。",
-    "aboutDonate": "捐赠"
+    "aboutDonate": "捐赠",
+    "aboutVersion": "版本",
+    "aboutPlatform": "平台",
+    "aboutLicenseLabel": "许可证"
   },
   "sidebar": {
     "gotoWireless": "切换到 Wi-Fi",

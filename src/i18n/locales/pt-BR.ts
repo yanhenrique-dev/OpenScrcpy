@@ -83,7 +83,10 @@ export const ptBR: Translations = {
         autoFailTitle: 'Falha na Atualização',
         autoFailMsg: 'Não deu para instalar agora. Baixe manualmente na página da release.',
         autoRestarting: 'O app vai reiniciar para concluir a atualização.',
-        aboutDonate: 'Doar'
+        aboutDonate: 'Doar',
+        aboutVersion: 'Versão',
+        aboutPlatform: 'Plataforma',
+        aboutLicenseLabel: 'Licença'
     },
     sidebar: {
         gotoWireless: 'Ir para Wi-Fi',

@@ -87,6 +87,9 @@ export const ru: Translations = {
     autoFailMsg: 'Сейчас не удалось установить. Скачайте вручную со страницы релиза.',
     autoRestarting: 'Приложение перезапустится, чтобы завершить обновление.',
     aboutDonate: 'Поддержать',
+    aboutVersion: 'Версия',
+    aboutPlatform: 'Платформа',
+    aboutLicenseLabel: 'Лицензия'
   },
 
   sidebar: {

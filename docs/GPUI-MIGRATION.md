@@ -34,6 +34,7 @@ crates/
 scripts/
   extract-locales.mjs          src/i18n/locales/*.ts -> core/locales/*.json
 docs/GPUI-MIGRATION.md         this document
+docs/GPUI-DESIGN.md           tokens, typography, spacing, components, visual validation
 ```
 
 `src-tauri` remains a separate Cargo package and is excluded from the root
@@ -52,8 +53,8 @@ the workspace build stays independent.
 
 Validated in the Rust 1.98.0 toolchain on Linux:
 
-- `cargo test --workspace`: **179 tests passing**
-  (107 core + 38 platform [34 unit + 4 mock-binary integration] + 34 GPUI
+- `cargo test --workspace`: **180 tests passing**
+  (107 core + 38 platform [34 unit + 4 mock-binary integration] + 35 GPUI
   UI/unit tests).
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 - `cargo check -p openscrcpy-gpui` (without test-support) and

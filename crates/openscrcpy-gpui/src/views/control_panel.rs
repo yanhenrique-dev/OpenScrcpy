@@ -1,12 +1,12 @@
-//! Control panel: capture mode tabs, mode-specific settings, performance grid,
-//! bitrate/zoom sliders and the start/stop action (ports `ControlPanel.svelte`
-//! and its child panels).
+//! Center workspace: capture source tabs, mode-specific settings and the
+//! start/stop action bar.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Icon;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::slider::{Slider, SliderState};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::TagVariant;
@@ -14,35 +14,46 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::AppView;
-use crate::theme::Tokens;
+use crate::theme::{self, Tokens};
 use crate::widgets::{
-    caption_text, card, combo_row, combo_select, label_text, label_with_tooltip, panel, status_tag,
-    switch_row, switch_row_state,
+    caption_text, combo_row, combo_select, divider, group_box, group_label, icon_tile,
+    join_sentence, label_text, label_with_tooltip, section_title, status_tag, switch_row,
+    switch_row_state, text_input,
 };
 
-pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
-    let mut main = div().flex().flex_col().gap_4().w_full().min_w_0();
+pub fn render(view: &AppView, t: &Tokens, gutter: Pixels, cx: &mut Context<AppView>) -> Div {
+    let root = div().flex().flex_col().flex_1().min_h_0().w_full();
 
-    // ── Capture source tabs ─────────────────────────────────────────────
+    root.child(render_capture_tabs(view, t, gutter, cx))
+        .child(render_scroll_body(view, t, gutter, cx))
+        .child(render_action_bar(view, t, gutter, cx))
+}
+
+fn render_capture_tabs(
+    view: &AppView,
+    _t: &Tokens,
+    gutter: Pixels,
+    cx: &mut Context<AppView>,
+) -> Div {
     let modes = [
-        ("mirror", "controlPanel.screen"),
-        ("camera", "controlPanel.camera"),
-        ("desktop", "controlPanel.desktop"),
-        ("mic", "controlPanel.microphone"),
+        ("mirror", "controlPanel.screen", IconName::Monitor),
+        ("camera", "controlPanel.camera", IconName::Video),
+        ("desktop", "controlPanel.desktop", IconName::AppWindow),
+        ("mic", "controlPanel.microphone", IconName::Mic),
     ];
     let selected_index = modes
         .iter()
-        .position(|(id, _)| *id == view.config.session_mode)
+        .position(|(id, _, _)| *id == view.config.session_mode)
         .unwrap_or(0);
     let tabs = TabBar::new("capture-tabs")
         .pill()
+        .with_size(gpui_kit::component::Size::Small)
         .selected_index(selected_index)
-        .children([
-            Tab::new().label(view.tr("controlPanel.screen")),
-            Tab::new().label(view.tr("controlPanel.camera")),
-            Tab::new().label(view.tr("controlPanel.desktop")),
-            Tab::new().label(view.tr("controlPanel.microphone")),
-        ])
+        .children(modes.iter().map(|(_, label_key, icon)| {
+            Tab::new()
+                .prefix(Icon::new(*icon).size(px(13.)))
+                .label(view.tr(label_key))
+        }))
         .on_click(cx.listener(|this, index: &usize, _, cx| {
             let mode = match *index {
                 1 => "camera",
@@ -55,33 +66,25 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             cx.notify();
         }))
         .min_w_0();
-    let capture_label = div()
-        .flex_none()
-        .text_size(px(13.))
-        .line_height(px(16.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(t.text_secondary)
-        .child(view.tr("controlPanel.captureSource"));
-    main = main.child(
-        card(t).p_3().child(
-            div()
-                .flex_row_dir(cx)
-                .items_center()
-                .gap_3()
-                .child(capture_label)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex_row_dir(cx)
-                        .items_center()
-                        .justify_flex_end()
-                        .child(tabs),
-                ),
-        ),
-    );
 
-    // ── Engine configuration card ───────────────────────────────────────
+    div()
+        .flex_row_dir(cx)
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .flex_none()
+        .px(gutter)
+        .pt(theme::SPACE_3)
+        .pb(theme::SPACE_3)
+        .child(tabs)
+}
+
+fn render_scroll_body(
+    view: &AppView,
+    t: &Tokens,
+    gutter: Pixels,
+    cx: &mut Context<AppView>,
+) -> impl IntoElement {
     let is_running = view.session_running();
     let pure_hid = (view.config.hid_keyboard.unwrap_or(false)
         || view.config.hid_mouse.unwrap_or(false))
@@ -91,6 +94,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         badges = badges.child(status_tag(
             view.tr("controlPanel.otgOnly"),
             TagVariant::Secondary,
+            t,
         ));
     }
     badges = badges.child(status_tag(
@@ -104,6 +108,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         } else {
             TagVariant::Secondary
         },
+        t,
     ));
     let audio_status = view.active_audio_status();
     if is_running && audio_status != "off" {
@@ -118,38 +123,66 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             "warning" => TagVariant::Warning,
             _ => TagVariant::Danger,
         };
-        badges = badges.child(status_tag(view.tr(key), variant));
+        badges = badges.child(status_tag(view.tr(key), variant, t));
     }
 
-    let mut config_card = card(t).p_3().gap_3();
-    config_card = config_card.child(
-        div()
-            .flex_row_dir(cx)
-            .items_center()
-            .justify_between()
-            .pb_2()
-            .border_b_1()
-            .border_color(t.border_base)
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.text_base)
-                    .child(view.tr("controlPanel.engineConfiguration")),
-            )
-            .child(badges),
-    );
-
-    let panel = match view.config.session_mode.as_str() {
+    let panel_content = match view.config.session_mode.as_str() {
         "camera" => render_camera(view, t, cx),
         "desktop" => render_desktop(view, t, cx),
         "mic" => render_mic(view, t, cx),
         _ => render_mirror(view, t, cx),
     };
-    config_card = config_card.child(panel);
-    main = main.child(config_card);
 
-    // ── Start / Stop ────────────────────────────────────────────────────
+    let engine_panel = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .bg(t.bg_surface)
+        .border_1()
+        .border_color(t.border_subtle)
+        .rounded(theme::RADIUS_LG)
+        .child(
+            div()
+                .flex_row_dir(cx)
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .px_4()
+                .py(theme::SPACE_3)
+                .border_b_1()
+                .border_color(t.border_subtle)
+                .child(section_title(
+                    view.tr("controlPanel.engineConfiguration"),
+                    t,
+                ))
+                .child(badges),
+        )
+        .child(div().p_4().child(panel_content));
+
+    div()
+        .id("center-scroll")
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .overflow_y_scroll()
+        .px(gutter)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_4()
+                .w_full()
+                .pt_1()
+                .pb(theme::SPACE_4)
+                .child(engine_panel),
+        )
+}
+
+fn render_action_bar(view: &AppView, t: &Tokens, gutter: Pixels, cx: &mut Context<AppView>) -> Div {
+    let is_running = view.session_running();
+    let pure_hid = (view.config.hid_keyboard.unwrap_or(false)
+        || view.config.hid_mouse.unwrap_or(false))
+        && view.config.otg_pure.unwrap_or(false);
     let start_label = match view.config.session_mode.as_str() {
         "camera" => view.tr("controlPanel.engageCamera"),
         "mic" => view.tr("controlPanel.startMicBridge"),
@@ -162,50 +195,74 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             }
         }
     };
-    if !is_running {
-        main = main.child(
-            Button::new("start-session-btn")
-                .primary()
-                .label(start_label)
-                .loading(view.is_starting)
-                .disabled(view.is_starting)
-                .on_click(cx.listener(|this, _, _, cx| this.start_session(cx))),
-        );
+    let button = if !is_running {
+        Button::new("start-session-btn")
+            .primary()
+            .w_full()
+            .h(px(40.))
+            .icon(Icon::new(IconName::Play).size(px(14.)))
+            .label(start_label)
+            .loading(view.is_starting)
+            .disabled(view.is_starting)
+            .on_click(cx.listener(|this, _, _, cx| this.start_session(cx)))
+            .into_any_element()
     } else {
-        main = main.child(
-            Button::new("stop-session-btn")
-                .danger()
-                .label(view.tr("controlPanel.stopSession"))
-                .on_click(cx.listener(|this, _, _, cx| this.stop_session(cx))),
-        );
-    }
-    main
+        let soft_danger = ButtonCustomVariant::new(cx)
+            .color(t.status_err)
+            .foreground(t.status_err)
+            .hover(t.status_err_soft)
+            .active(t.status_err_soft);
+        Button::new("stop-session-btn")
+            .custom(soft_danger)
+            .w_full()
+            .h(px(40.))
+            .icon(Icon::new(IconName::Square).size(px(13.)))
+            .label(view.tr("controlPanel.stopSession"))
+            .on_click(cx.listener(|this, _, _, cx| this.stop_session(cx)))
+            .into_any_element()
+    };
+    div()
+        .flex_none()
+        .px(gutter)
+        .pt(theme::SPACE_2)
+        .pb(theme::SPACE_3)
+        .border_t_1()
+        .border_color(t.border_subtle)
+        .bg(t.bg_base)
+        .child(button)
 }
 
 fn render_mirror(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     let pure_hid = (view.config.hid_keyboard.unwrap_or(false)
         || view.config.hid_mouse.unwrap_or(false))
         && view.config.otg_pure.unwrap_or(false);
-    let mut section = div().flex().flex_col().gap_3();
+    let mut section = div().flex().flex_col().gap(px(16.));
 
-    let mut input_panel = panel(t).p_3().gap_2();
-    input_panel = input_panel
-        .child(
-            div()
-                .flex_row_dir(cx)
-                .items_center()
-                .gap_2()
-                .child(
-                    Icon::new(IconName::Keyboard)
-                        .size(px(12.))
-                        .text_color(t.text_muted),
-                )
-                .child(label_text(view.tr("controlPanel.inputEnhancements"), t)),
-        )
-        .child(caption_text(
-            view.tr("controlPanel.inputEnhancementsDescription"),
-            t,
-        ));
+    let mut input_panel = group_box(t).id("input-enhancements-panel");
+    input_panel = input_panel.child(
+        div()
+            .flex_row_dir(cx)
+            .items_center()
+            .gap_2()
+            .child(icon_tile(
+                IconName::Keyboard,
+                t.text_secondary,
+                t.bg_surface,
+                26.,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.))
+                    .min_w_0()
+                    .child(label_text(view.tr("controlPanel.inputEnhancements"), t))
+                    .child(caption_text(
+                        view.tr("controlPanel.inputEnhancementsDescription"),
+                        t,
+                    )),
+            ),
+    );
     let mut hid_row = div().flex_row_dir(cx).items_start().gap_3();
     hid_row = hid_row
         .child(div().flex_1().min_w_0().child(switch_row(
@@ -244,105 +301,88 @@ fn render_mirror(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         )));
     input_panel = input_panel.child(hid_row);
     if view.config.hid_keyboard.unwrap_or(false) || view.config.hid_mouse.unwrap_or(false) {
-        input_panel = input_panel.child(
-            div()
-                .flex_row_dir(cx)
-                .items_start()
-                .gap_3()
-                .child(div().flex_1().min_w_0().child(switch_row(
-                    "otg-pure",
-                    view.tr("controlPanel.pureHid"),
-                    Some(view.tr("controlPanel.pureHidTooltip")),
-                    None,
-                    view.config.otg_pure.unwrap_or(false),
-                    t,
-                    cx.listener(|this, checked, _, cx| {
-                        this.update_config(|c| c.otg_pure = Some(*checked));
-                        cx.notify();
-                    }),
-                )))
-                .child(div().flex_1()),
-        );
+        input_panel = input_panel.child(switch_row(
+            "otg-pure",
+            view.tr("controlPanel.pureHid"),
+            Some(view.tr("controlPanel.pureHidTooltip")),
+            None,
+            view.config.otg_pure.unwrap_or(false),
+            t,
+            cx.listener(|this, checked, _, cx| {
+                this.update_config(|c| c.otg_pure = Some(*checked));
+                cx.notify();
+            }),
+        ));
     }
     section = section.child(input_panel);
 
-    let mut perf = div().flex().flex_col().gap_2();
+    let mut perf = div().flex().flex_col().gap(px(16.));
     perf = perf.child(performance_grid(view, t, cx, true, true, pure_hid));
     perf = perf.child(bitrate_slider(view, t, cx, pure_hid));
     if pure_hid {
-        perf = perf.opacity(0.45);
+        perf = perf.opacity(0.5);
     }
     section = section.child(perf);
     section
 }
 
 fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
-    let mut section = div().flex().flex_col().gap_3();
+    let mut section = div().flex().flex_col().gap(px(16.));
 
-    // Webcam pro tip.
-    let tip_description = format!(
-        "{} {} {} {} {}",
+    let tip_description = join_sentence(&[
         view.tr("controlPanel.webcamProTipTextBefore"),
         view.tr("controlPanel.webcamProTipObs"),
         view.tr("controlPanel.webcamProTipAndStart"),
         view.tr("controlPanel.webcamProTipVirtualCamera"),
         view.tr("controlPanel.webcamProTipTextAfter"),
+    ]);
+    section = section.child(
+        div()
+            .flex_row_dir(cx)
+            .items_center()
+            .gap_3()
+            .p_3()
+            .rounded(theme::RADIUS_MD)
+            .bg(t.primary_soft)
+            .border_1()
+            .border_color(t.primary_soft_border)
+            .child(icon_tile(
+                IconName::Video,
+                t.primary_text,
+                t.bg_surface,
+                32.,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex_row_dir(cx)
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(label_text(view.tr("controlPanel.webcamProTip"), t))
+                            .child(
+                                Button::new("get-obs-btn")
+                                    .link()
+                                    .compact()
+                                    .label(view.tr("controlPanel.getObs"))
+                                    .on_click(cx.listener(|this, _, _, _| {
+                                        let _ = openscrcpy_platform::binaries::open_external_url(
+                                            "https://obsproject.com/",
+                                        );
+                                        let _ = this;
+                                    })),
+                            ),
+                    )
+                    .child(caption_text(tip_description, t)),
+            ),
     );
-    let tip = panel(t)
-        .p_3()
-        .flex_row_dir(cx)
-        .items_center()
-        .gap_3()
-        .child(
-            div()
-                .flex_row_dir(cx)
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(34.))
-                .rounded(px(4.))
-                .bg(t.bg_input)
-                .border_1()
-                .border_color(t.border_base)
-                .child(
-                    Icon::new(IconName::Video)
-                        .size(px(15.))
-                        .text_color(t.primary),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .flex_row_dir(cx)
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(label_text(view.tr("controlPanel.webcamProTip"), t))
-                        .child(
-                            Button::new("get-obs-btn")
-                                .link()
-                                .text_color(t.primary)
-                                .label(view.tr("controlPanel.getObs"))
-                                .on_click(cx.listener(|this, _, _, _| {
-                                    let _ = openscrcpy_platform::binaries::open_external_url(
-                                        "https://obsproject.com/",
-                                    );
-                                    let _ = this;
-                                })),
-                        ),
-                )
-                .child(caption_text(tip_description, t)),
-        );
-    section = section.child(tip);
 
-    // Camera device + refresh lenses.
-    let camera_label = view.tr("controlPanel.cameraDevice");
     let camera_select = combo_select(
         "camera-device-select",
         &view.combos.camera_id.state,
@@ -363,7 +403,7 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                     .gap_2()
                     .child(label_with_tooltip(
                         "camera-device-help",
-                        camera_label,
+                        view.tr("controlPanel.cameraDevice"),
                         view.tr("controlPanel.cameraDeviceTooltip"),
                         t,
                     ))
@@ -371,7 +411,7 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                         Button::new("refresh-lenses-btn")
                             .ghost()
                             .compact()
-                            .icon(Icon::new(IconName::RefreshCw))
+                            .icon(Icon::new(IconName::RefreshCw).size(px(12.)))
                             .label(view.tr("controlPanel.refreshLenses"))
                             .tooltip(view.tr("controlPanel.refreshLensesTooltip"))
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -383,11 +423,10 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             .child(camera_select),
     );
 
-    // Codec + aspect.
     section = section.child(
         div()
             .flex_row_dir(cx)
-            .gap_2()
+            .gap_3()
             .child(div().flex_1().min_w_0().child(combo_row(
                 "camera-codec-select",
                 view.tr("controlPanel.codec"),
@@ -406,17 +445,17 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             ))),
     );
 
-    // Camera controls: torch + zoom.
-    let mut controls = panel(t).p_3().gap_2();
+    let mut controls = group_box(t).id("camera-controls-panel");
     controls = controls.child(
         div()
             .flex_row_dir(cx)
             .items_center()
             .gap_2()
-            .child(caption_text(view.tr("controlPanel.cameraControls"), t))
+            .child(group_label(view.tr("controlPanel.cameraControls"), t))
             .child(status_tag(
                 view.tr("controlPanel.badgeNew"),
                 TagVariant::Primary,
+                t,
             )),
     );
     controls = controls.child(switch_row(
@@ -435,7 +474,9 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         div()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap_2()
+            .px_2()
+            .pt_1()
             .child(
                 div()
                     .flex_row_dir(cx)
@@ -448,8 +489,11 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                         t,
                     ))
                     .child(
-                        caption_text(format!("{:.1}x", view.config.camera_zoom.unwrap_or(1.0)), t)
-                            .text_color(t.primary),
+                        div()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.primary_text)
+                            .child(format!("{:.1}×", view.config.camera_zoom.unwrap_or(1.0))),
                     ),
             )
             .child(
@@ -461,7 +505,7 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
 
     #[cfg(target_os = "linux")]
     if view.config.audio_enabled.unwrap_or(true) {
-        section = section.child(panel(t).p_2().child(switch_row(
+        section = section.child(group_box(t).id("camera-mic-sink-panel").child(switch_row(
             "camera-mic-sink",
             view.tr("controlPanel.cameraMicSink"),
             Some(view.tr("controlPanel.cameraMicSinkTooltip")),
@@ -475,7 +519,7 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         )));
     }
 
-    section = section.child(performance_grid(view, t, cx, false, false, false));
+    section = section.child(performance_grid(view, t, cx, false, true, false));
     section = section.child(bitrate_slider(view, t, cx, false));
     section
 }
@@ -496,26 +540,42 @@ fn vd_slider_row(
             tooltip,
             t,
         ),
-        None => label_text(label, t),
+        None => text_size_label(label, t),
     };
     div()
         .flex()
         .flex_col()
-        .gap_1()
+        .gap_2()
         .child(
             div()
                 .flex_row_dir(cx)
                 .items_center()
                 .justify_between()
+                .gap_2()
                 .child(header)
-                .child(caption_text(value, t).text_color(t.primary)),
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(t.primary_text)
+                        .child(value),
+                ),
         )
         .child(Slider::new(slider).accessibility_label(accessible_label))
 }
 
+fn text_size_label(label: impl Into<SharedString>, t: &Tokens) -> Div {
+    div()
+        .text_size(px(12.))
+        .line_height(px(16.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(t.text_secondary)
+        .child(label.into())
+}
+
 fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
-    let mut section = div().flex().flex_col().gap_3();
-    let mut engine = panel(t).p_3().gap_3();
+    let mut section = div().flex().flex_col().gap(px(16.));
+    let mut engine = group_box(t).id("virtual-display-panel");
 
     let flex_on = view.config.flex_display.unwrap_or(false);
     let lock_on = view.config.aspect_ratio_lock.unwrap_or(true);
@@ -526,7 +586,9 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
         .accessibility_label(view.tr("controlPanel.flexDisplay"))
         .tooltip(view.tr("controlPanel.flexDisplayTooltip"))
         .toggled(flex_on)
-        .when(flex_on, |button| button.primary())
+        .when(flex_on, |button| {
+            button.bg(t.primary_soft).text_color(t.primary_text)
+        })
         .on_click(cx.listener(|this, _, _, cx| {
             let next = !this.config.flex_display.unwrap_or(false);
             this.update_config(|c| c.flex_display = Some(next));
@@ -537,50 +599,47 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
         .compact()
         .toggled(lock_on)
         .icon(if lock_on {
-            Icon::new(IconName::Lock)
+            Icon::new(IconName::Lock).size(px(13.))
         } else {
-            Icon::new(IconName::LockOpen)
+            Icon::new(IconName::LockOpen).size(px(13.))
         })
         .label(view.tr("controlPanel.ratioLock"))
         .tooltip(view.tr("controlPanel.ratioLockTitle"))
-        .when(lock_on, |b| b.text_color(t.primary))
+        .when(lock_on, |b| b.text_color(t.primary_text))
         .on_click(cx.listener(|this, _, _, cx| {
             let next = !this.config.aspect_ratio_lock.unwrap_or(true);
             this.update_config(|c| c.aspect_ratio_lock = Some(next));
             cx.notify();
         }));
-    let header = div()
-        .flex_row_dir(cx)
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .pb_2()
-        .border_b_1()
-        .border_color(t.border_base)
-        .child(
-            div()
-                .flex_row_dir(cx)
-                .items_center()
-                .gap_2()
-                .child(
-                    Icon::new(IconName::Settings2)
-                        .size(px(12.))
-                        .text_color(t.text_muted),
-                )
-                .child(label_text(view.tr("controlPanel.virtualDisplayEngine"), t)),
-        )
-        .child(
-            div()
-                .flex_row_dir(cx)
-                .items_center()
-                .gap_2()
-                .child(flex_toggle)
-                .child(ratio_lock),
-        );
-    engine = engine.child(header);
+    engine = engine.child(
+        div()
+            .flex_row_dir(cx)
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                div()
+                    .flex_row_dir(cx)
+                    .items_center()
+                    .gap_2()
+                    .child(icon_tile(
+                        IconName::Settings2,
+                        t.text_secondary,
+                        t.bg_surface,
+                        26.,
+                    ))
+                    .child(label_text(view.tr("controlPanel.virtualDisplayEngine"), t)),
+            )
+            .child(
+                div()
+                    .flex_row_dir(cx)
+                    .items_center()
+                    .gap_2()
+                    .child(flex_toggle)
+                    .child(ratio_lock),
+            ),
+    );
 
-    // Width / height on the first row, UI scaling + quick presets on the
-    // second (mirrors the 2-column grid in `DesktopPanel.svelte`).
     let width_row = vd_slider_row(
         view.tr("controlPanel.width"),
         None,
@@ -605,14 +664,25 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
         t,
         cx,
     );
-    let preset_select = combo_row(
-        "vd-preset-select",
-        view.tr("controlPanel.quickPresets"),
-        &view.combos.vd_preset.state,
-        view,
-        t,
-        false,
-    );
+    let preset_select = div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(
+            div()
+                .text_size(px(12.))
+                .line_height(px(16.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.text_secondary)
+                .child(view.tr("controlPanel.quickPresets")),
+        )
+        .child(combo_select(
+            "vd-preset-select",
+            &view.combos.vd_preset.state,
+            view,
+            t,
+            false,
+        ));
     engine = engine.child(
         div()
             .flex()
@@ -636,29 +706,28 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
             ),
     );
 
-    // Display name.
     engine = engine.child(
         div()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap(px(6.))
             .child(label_with_tooltip(
                 "vd-name-help",
                 view.tr("controlPanel.virtualDisplayName"),
                 view.tr("controlPanel.virtualDisplayNameTooltip"),
                 t,
             ))
-            .child(
-                gpui_kit::component::input::Input::new(&view.vd_name_input)
-                    .id("cp-vd-name")
-                    .aria_label(view.tr("controlPanel.virtualDisplayName")),
-            ),
+            .child(text_input(
+                "cp-vd-name",
+                &view.vd_name_input,
+                view.tr("controlPanel.virtualDisplayName"),
+                t,
+            )),
     );
     section = section.child(engine);
     section = section.child(performance_grid(view, t, cx, false, true, false));
     section = section.child(bitrate_slider(view, t, cx, false));
 
-    // Background color.
     let color = view.config.background_color.clone().unwrap_or_default();
     let valid_color = color.trim().is_empty()
         || openscrcpy_core::validate::is_valid_background_color(color.trim());
@@ -672,7 +741,7 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
         div()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap(px(6.))
             .child(label_with_tooltip(
                 "bg-color-help",
                 view.tr("controlPanel.backgroundColor"),
@@ -686,8 +755,9 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
                     .gap_2()
                     .child(
                         div()
-                            .size(px(20.))
-                            .rounded(px(2.))
+                            .size(px(34.))
+                            .flex_none()
+                            .rounded(theme::RADIUS_SM)
                             .border_1()
                             .border_color(if invalid_color {
                                 t.status_err
@@ -698,15 +768,19 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
                     )
                     .child(
                         div().flex_1().min_w_0().child(
-                            gpui_kit::component::input::Input::new(&view.background_color_input)
-                                .id("cp-background-color")
-                                .aria_label(view.tr("controlPanel.backgroundColor"))
-                                .when(invalid_color, |input| input.border_color(t.status_err)),
+                            text_input(
+                                "cp-background-color",
+                                &view.background_color_input,
+                                view.tr("controlPanel.backgroundColor"),
+                                t,
+                            )
+                            .when(invalid_color, |input| input.border_color(t.status_err)),
                         ),
                     )
                     .child(
                         Button::new("bg-color-clear")
                             .ghost()
+                            .compact()
                             .label(view.tr("controlPanel.backgroundColorNone"))
                             .disabled(color.is_empty())
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -735,33 +809,31 @@ fn parse_hex_color(value: &str) -> Option<Hsla> {
 
 fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     let is_running = view.session_running();
-    let mut section = div().flex().flex_col().gap_3();
+    let mut section = div().flex().flex_col().gap(px(16.));
 
-    let mut bridge = panel(t).p_3().gap_3();
+    let mut bridge = group_box(t).id("mic-bridge-panel");
     let mut title_row = div()
         .flex_row_dir(cx)
         .items_center()
         .gap_2()
-        .pb_2()
-        .border_b_1()
-        .border_color(t.border_base)
-        .child(
-            Icon::new(IconName::Mic)
-                .size(px(12.))
-                .text_color(t.text_muted),
-        )
+        .child(icon_tile(
+            IconName::Mic,
+            t.text_secondary,
+            t.bg_surface,
+            26.,
+        ))
         .child(label_text(view.tr("controlPanel.micBridgeTitle"), t));
     if is_running {
-        title_row =
-            title_row.child(
-                div().flex_1().flex_row_dir(cx).justify_flex_end().child(
-                    caption_text(view.tr("controlPanel.micActive"), t).text_color(t.status_ok),
-                ),
-            );
+        title_row = title_row.child(div().flex_1()).child(status_tag(
+            view.tr("controlPanel.micActive"),
+            TagVariant::Success,
+            t,
+        ));
     }
     bridge = bridge.child(title_row);
+    bridge = bridge.child(divider(t));
 
-    // Mic meter: destination + level.
+    // Destination + level meter.
     let route = view.mic_routes.get(&view.active_device).cloned();
     let dest_text = if !is_running {
         caption_text(view.tr("controlPanel.micDestIdle"), t).text_color(t.text_muted)
@@ -771,7 +843,9 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 let label = if ok { sink } else { format!("{sink} *") };
                 caption_text(label, t).text_color(if ok { t.status_ok } else { t.status_warn })
             }
-            _ => caption_text(view.tr("controlPanel.micDestSearching"), t).text_color(t.text_muted),
+            _ => {
+                caption_text(view.tr("controlPanel.micDestSearching"), t).text_color(t.status_warn)
+            }
         }
     };
     bridge = bridge.child(
@@ -779,6 +853,7 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             .flex_row_dir(cx)
             .items_center()
             .justify_between()
+            .gap_3()
             .child(caption_text(view.tr("controlPanel.micDestLabel"), t))
             .child(dest_text),
     );
@@ -791,30 +866,31 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             div()
                 .flex()
                 .flex_col()
-                .gap_1()
+                .gap_2()
                 .child(
                     div()
                         .flex_row_dir(cx)
                         .items_center()
                         .justify_between()
                         .child(caption_text(view.tr("controlPanel.micLevelLabel"), t))
-                        .child(caption_text(
-                            level
-                                .map(|db| format!("{db} dB"))
-                                .unwrap_or_else(|| "—".into()),
-                            t,
-                        )),
+                        .child(
+                            div().text_size(px(11.)).text_color(t.text_secondary).child(
+                                level
+                                    .map(|db| format!("{db} dB"))
+                                    .unwrap_or_else(|| "—".into()),
+                            ),
+                        ),
                 )
                 .child(
                     div()
-                        .h(px(8.))
+                        .h(px(6.))
                         .w_full()
                         .rounded(px(9999.))
-                        .bg(t.bg_input)
+                        .bg(t.border_subtle)
                         .overflow_hidden()
                         .child(
                             div()
-                                .h(px(8.))
+                                .h(px(6.))
                                 .w(relative(width_pct / 100.0))
                                 .rounded(px(9999.))
                                 .bg(t.primary),
@@ -823,6 +899,7 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         );
     }
 
+    bridge = bridge.child(divider(t));
     bridge = bridge.child(
         div()
             .flex()
@@ -892,10 +969,17 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             }),
         ));
     }
-    bridge = bridge.child(caption_text(view.tr("controlPanel.micBridgeDesc"), t));
-    bridge = bridge.child(caption_text(view.tr("controlPanel.micAndroidReq"), t));
-    bridge = bridge.child(caption_text(view.tr("controlPanel.micDestLinux"), t));
-    bridge = bridge.child(caption_text(view.tr("controlPanel.micDestOther"), t));
+    bridge = bridge.child(divider(t));
+    bridge = bridge.child(
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(caption_text(view.tr("controlPanel.micBridgeDesc"), t))
+            .child(caption_text(view.tr("controlPanel.micAndroidReq"), t))
+            .child(caption_text(view.tr("controlPanel.micDestLinux"), t))
+            .child(caption_text(view.tr("controlPanel.micDestOther"), t)),
+    );
     section = section.child(bridge);
 
     section = section.child(caption_text(
@@ -917,8 +1001,6 @@ fn performance_grid(
     show_codec: bool,
     disabled: bool,
 ) -> Div {
-    let mut grid = div().flex().flex_col().gap_2();
-
     let mut fields: Vec<Div> = Vec::new();
     if show_resolution {
         fields.push(div().flex_1().min_w_0().child(combo_row(
@@ -956,32 +1038,38 @@ fn performance_grid(
         t,
         disabled,
     )));
-    fields.push(div().flex_1().min_w_0().child(combo_row(
+
+    let renderer = div().w_full().child(combo_row(
         "renderer-select",
         view.tr("controlPanel.graphicsRenderer"),
         &view.combos.renderer.state,
         view,
         t,
         disabled,
-    )));
-    let columns: usize = if show_resolution { 3 } else { 2 };
-    let mut rows = div().flex().flex_col().gap_2();
-    let mut iter = fields.into_iter().peekable();
-    while iter.peek().is_some() {
-        let mut row = div().flex_row_dir(cx).items_start().gap_2();
-        for _ in 0..columns {
-            let cell = iter.next().unwrap_or_else(|| div().flex_1());
-            row = row.child(cell);
-        }
-        rows = rows.child(row);
-    }
-    grid = grid.child(rows);
+    ));
 
+    let mut rows = div().flex().flex_col().gap_3();
+    let mut iter = fields.into_iter();
+    while let (Some(first), Some(second)) = (iter.next(), iter.next()) {
+        rows = rows.child(
+            div()
+                .flex_row_dir(cx)
+                .items_start()
+                .gap_3()
+                .child(first)
+                .child(second),
+        );
+    }
+    rows = rows.child(renderer);
+
+    let mut grid = div().flex().flex_col().gap_3();
+    grid = grid.child(rows);
+    grid = grid.child(divider(t));
     grid = grid.child(
         div()
             .flex_row_dir(cx)
-            .gap_3()
-            .child(div().flex_1().child(switch_row_state(
+            .gap_4()
+            .child(div().flex_1().min_w_0().child(switch_row_state(
                 "vsync-switch",
                 view.tr("controlPanel.vsync"),
                 Some(view.tr("controlPanel.vsyncTooltip")),
@@ -995,7 +1083,7 @@ fn performance_grid(
                 }),
             )))
             .child(
-                div().flex_1().child(switch_row_state(
+                div().flex_1().min_w_0().child(switch_row_state(
                     "ignore-constraints-switch",
                     view.tr("controlPanel.ignoreEncoderConstraints"),
                     Some(view.tr("controlPanel.ignoreEncoderConstraintsTooltip")),
@@ -1022,14 +1110,20 @@ fn bitrate_slider(view: &AppView, t: &Tokens, cx: &mut Context<AppView>, disable
     div()
         .flex()
         .flex_col()
-        .gap_1()
+        .gap_2()
         .child(
             div()
                 .flex_row_dir(cx)
                 .items_center()
                 .justify_between()
-                .child(label_text(view.tr("controlPanel.bitrate"), t))
-                .child(caption_text(format!("{value}M"), t).text_color(t.primary)),
+                .child(text_size_label(view.tr("controlPanel.bitrate"), t))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(t.primary_text)
+                        .child(format!("{value} Mbps")),
+                ),
         )
         .child(
             Slider::new(&view.bitrate_slider)

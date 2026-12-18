@@ -1,110 +1,93 @@
-//! Sidebar: device hub (ports `Sidebar.svelte`, `DeviceList.svelte`,
-//! `WirelessPanel.svelte`, `FileDropCard.svelte`).
+//! Left pane: device hub, wireless setup and file drop target.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::LogicalStyledExt as _;
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::empty::{Empty, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle};
-use gpui_kit::component::input::Input;
-use gpui_kit::component::separator::Separator;
+use gpui_kit::component::input::{Input, InputGroup, InputGroupAddon};
+use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::TagVariant;
+use gpui_kit::component::toolbar::Toolbar;
 use gpui_kit::component::{Sizable as _, Size as ComponentSize};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use openscrcpy_core::models::is_wireless_serial;
 
 use crate::app::{
     AppView, SidebarTab, device_groups, format_device_label, unique_unconnected_mdns,
 };
-use crate::theme::Tokens;
+use crate::theme::{self, Tokens};
 use crate::widgets::{
-    caption_text, card, inline_error, inset, label_text, modal_title, panel, status_tag,
+    caption_text, divider, group_label, icon_tile, inline_error, join_sentence, label_text,
+    modal_title, section_title, status_dot, status_tag,
 };
 
 pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
-    let mut column = div().flex().flex_col().gap_4().w_full();
+    let mut column = div().flex().flex_col().gap(px(20.)).w_full();
 
-    // ── Device hub card ─────────────────────────────────────────────────
-    let mut hub = card(t).gap_3();
-    let hub_title = div()
-        .flex_row_dir(cx)
-        .items_center()
-        .gap_2()
-        .flex_none()
-        .child(
-            Icon::new(IconName::Smartphone)
-                .size(px(14.))
-                .text_color(t.text_muted),
-        )
-        .child(
-            div()
-                .text_size(px(13.))
-                .line_height(px(16.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(t.text_muted)
-                .child(view.tr("sidebar.deviceHub")),
-        );
-    let hub_actions = div()
-        .flex_row_dir(cx)
-        .items_center()
-        .gap_2()
-        // Cancels the compact ghost button's inline padding so the actions
-        // line up with the card content edge when the header wraps, and their
-        // label ends flush with the content edge on wide layouts.
-        .ms(px(-6.), cx)
+    // ── Header + toolbar ────────────────────────────────────────────────
+    let kill_label = view.tr("sidebar.killAdb");
+    let refresh_label = if view.is_refreshing {
+        view.tr("sidebar.syncing")
+    } else {
+        view.tr("sidebar.refresh")
+    };
+    let toolbar = Toolbar::new("device-hub-toolbar")
+        .p_0()
         .child(
             Button::new("sidebar-kill-adb")
                 .ghost()
                 .compact()
-                .icon(Icon::new(IconName::Zap))
-                .label(view.tr("sidebar.killAdb"))
+                .icon(Icon::new(IconName::Zap).size(px(14.)))
                 .tooltip(view.tr("sidebar.killAdbTitle"))
+                .accessibility_label(kill_label)
                 .on_click(cx.listener(|this, _, _, cx| this.kill_adb(cx))),
         )
         .child(
             Button::new("sidebar-refresh")
                 .ghost()
                 .compact()
-                .icon(Icon::new(IconName::RefreshCw))
-                .label(if view.is_refreshing {
-                    view.tr("sidebar.syncing")
-                } else {
-                    view.tr("sidebar.refresh")
-                })
+                .icon(Icon::new(IconName::RefreshCw).size(px(14.)))
+                .loading(view.is_refreshing)
                 .disabled(view.is_refreshing)
+                .tooltip(refresh_label.clone())
+                .accessibility_label(refresh_label)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.refresh_devices(cx, true, false);
                 })),
         );
-    let hub_header = div()
-        .flex_row_dir(cx)
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .pb_2()
-        .border_b_1()
-        .border_color(t.border_base)
-        .child(hub_title)
-        .child(hub_actions);
-    hub = hub.child(hub_header);
+    column = column.child(
+        div()
+            .flex_row_dir(cx)
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(section_title(view.tr("sidebar.deviceHub"), t))
+            .child(toolbar),
+    );
 
-    // Device list.
+    // ── Device list ─────────────────────────────────────────────────────
     if view.devices.is_empty() {
-        hub = hub.child(
-            Empty::new().flex_none().p_4().header(
-                EmptyHeader::new()
-                    .media(
-                        EmptyMedia::new()
-                            .with_variant(EmptyMediaVariant::Icon)
-                            .child(Icon::new(IconName::Smartphone)),
-                    )
-                    .title(EmptyTitle::new().child(view.tr("sidebar.noDevicesDetected"))),
-            ),
-        );
+        if view.is_refreshing && !view.has_device_baseline {
+            column = column.child(render_device_skeleton(t));
+        } else {
+            column = column.child(
+                Empty::new().flex_none().p_5().header(
+                    EmptyHeader::new()
+                        .media(
+                            EmptyMedia::new()
+                                .with_variant(EmptyMediaVariant::Icon)
+                                .child(Icon::new(IconName::Smartphone)),
+                        )
+                        .title(EmptyTitle::new().child(view.tr("sidebar.noDevicesDetected"))),
+                ),
+            );
+        }
     } else {
         let groups = device_groups(
             &view.devices,
@@ -113,12 +96,12 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         );
         let mut list = div()
             .id("device-list")
-            .max_h(px(220.))
+            .max_h(px(236.))
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap_2()
-            .pe(px(4.), cx);
+            .gap_1()
+            .pe(px(2.), cx);
         for (index, (name, ids)) in groups.into_iter().enumerate() {
             let primary = ids[0].clone();
             let is_running = ids.iter().any(|id| view.running_devices.contains(id));
@@ -130,10 +113,27 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 .as_ref()
                 .is_some_and(|switching| ids.contains(switching));
 
-            let mut row = panel(t).p_2().gap_2().flex_row_dir(cx).items_center();
-            if is_selected {
-                row = row.border_color(t.primary);
-            }
+            let row = div()
+                .flex_row_dir(cx)
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py(px(10.))
+                .rounded(px(10.))
+                .border_1()
+                .border_color(if is_selected {
+                    t.primary_soft_border
+                } else {
+                    hsla(0., 0., 0., 0.)
+                })
+                .bg(if is_selected {
+                    t.primary_soft
+                } else {
+                    hsla(0., 0., 0., 0.)
+                })
+                .when(!is_selected, |this| {
+                    this.hover(|style| style.bg(t.bg_hover))
+                });
             let primary_for_click = primary.clone();
             let primary_for_key = primary.clone();
             let mut row = row
@@ -144,7 +144,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 .cursor_pointer()
                 .focusable()
                 .tab_stop(true)
-                .focus(|style| style.border_color(t.primary))
+                .focus(|style| style.border_color(t.focus_ring))
                 .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
                     if matches!(event.keystroke.key.as_str(), "enter" | "space") {
                         cx.stop_propagation();
@@ -155,17 +155,20 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                     this.set_active_device(primary_for_click.clone(), cx);
                 }));
 
-            let icon_box = inset(t)
-                .p(px(6.))
-                .flex_none()
-                .flex_row_dir(cx)
-                .items_center()
-                .justify_center()
-                .child(
-                    Icon::new(IconName::Smartphone)
-                        .size(px(14.))
-                        .text_color(if is_selected { t.primary } else { t.text_muted }),
-                );
+            let tile = icon_tile(
+                IconName::Smartphone,
+                if is_selected {
+                    t.primary_text
+                } else {
+                    t.text_muted
+                },
+                if is_selected {
+                    t.bg_surface
+                } else {
+                    t.bg_surface_alt
+                },
+                32.,
+            );
 
             let mut meta = div()
                 .flex_row_dir(cx)
@@ -176,30 +179,34 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                     div()
                         .flex_row_dir(cx)
                         .items_center()
-                        .gap_1()
-                        .child(div().size(px(8.)).rounded(px(9999.)).bg(if is_running {
+                        .gap(px(5.))
+                        .child(status_dot(if is_running {
                             t.status_ok
                         } else {
                             t.border_strong
                         }))
-                        .child(status_tag(
-                            if is_running {
-                                view.tr("sidebar.live")
+                        .child(
+                            caption_text(
+                                if is_running {
+                                    view.tr("sidebar.live")
+                                } else {
+                                    view.tr("sidebar.ready")
+                                },
+                                t,
+                            )
+                            .text_color(if is_running {
+                                t.status_ok
                             } else {
-                                view.tr("sidebar.ready")
-                            },
-                            if is_running {
-                                TagVariant::Success
-                            } else {
-                                TagVariant::Secondary
-                            },
-                        )),
+                                t.text_muted
+                            }),
+                        ),
                 );
+
             let mut chips = div()
                 .id(ElementId::Name(format!("transports-{index}").into()))
                 .flex_row_dir(cx)
                 .items_center()
-                .gap_2();
+                .gap_1();
             for id in &ids {
                 let selected_transport = view.active_device == *id;
                 let wireless = is_wireless_serial(id);
@@ -225,25 +232,30 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                             })
                             .size(px(10.))
                             .text_color(if selected_transport {
-                                t.primary
+                                t.primary_text
                             } else {
                                 t.text_muted
                             }),
                         )
-                        .px_2()
+                        .px(px(8.))
                         .py(px(2.))
                         .min_h(px(24.))
-                        .rounded(px(4.))
+                        .rounded(px(9999.))
                         .border_1()
                         .border_color(if selected_transport {
-                            t.primary
+                            t.primary_soft_border
                         } else {
-                            t.border_base
+                            t.border_subtle
+                        })
+                        .bg(if selected_transport {
+                            t.bg_surface
+                        } else {
+                            hsla(0., 0., 0., 0.)
                         })
                         .text_size(px(10.))
                         .line_height(px(13.))
                         .text_color(if selected_transport {
-                            t.primary
+                            t.primary_text
                         } else {
                             t.text_secondary
                         })
@@ -270,11 +282,12 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                         .flex_1()
                         .min_w_0()
                         .text_size(px(13.))
-                        .line_height(px(16.))
+                        .line_height(px(17.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(t.text_base)
                         .overflow_hidden()
                         .whitespace_nowrap()
+                        .text_ellipsis()
                         .child(name.clone()),
                 );
             if let Some(battery) = ids.iter().find_map(|id| view.device_batteries.get(id)) {
@@ -315,12 +328,12 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                         .aria_label(label)
                         .flex_row_dir(cx)
                         .items_center()
-                        .gap_1()
+                        .gap(px(4.))
                         .flex_none()
                         .child(Icon::new(icon).size(px(12.)).text_color(color))
                         .child(
                             div()
-                                .text_size(px(10.))
+                                .text_size(px(10.5))
                                 .line_height(px(12.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(color)
@@ -329,10 +342,10 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 );
             }
 
-            let mut right = div()
+            let mut details = div()
                 .flex()
                 .flex_col()
-                .gap_1()
+                .gap(px(5.))
                 .flex_1()
                 .min_w_0()
                 .child(name_row)
@@ -342,39 +355,44 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 && !has_wireless
             {
                 let device_for_switch = usb.clone();
-                right = right.child(
-                    Button::new(ElementId::Name(format!("goto-wireless-{}", usb).into()))
-                        .secondary()
-                        .compact()
-                        .w_full()
-                        .mt_1()
-                        .icon(Icon::new(IconName::Wifi))
-                        .label(if switching {
-                            view.tr("sidebar.switching")
-                        } else {
-                            view.tr("sidebar.gotoWireless")
-                        })
-                        .disabled(view.wireless_switching.is_some())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.goto_wireless(device_for_switch.clone(), cx);
-                        })),
+                details = details.child(
+                    div().pt_1().child(
+                        Button::new(ElementId::Name(format!("goto-wireless-{}", usb).into()))
+                            .ghost()
+                            .compact()
+                            .text_color(t.primary_text)
+                            .icon(Icon::new(IconName::Wifi).size(px(12.)))
+                            .label(if switching {
+                                view.tr("sidebar.switching")
+                            } else {
+                                view.tr("sidebar.gotoWireless")
+                            })
+                            .disabled(view.wireless_switching.is_some())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.goto_wireless(device_for_switch.clone(), cx);
+                            })),
+                    ),
                 );
             }
 
-            row = row.child(icon_box).child(right);
+            row = row.child(tile).child(details);
             list = list.child(row);
         }
-        hub = hub.child(list);
+        column = column.child(list);
     }
 
     // Unavailable devices.
     if !view.unavailable_devices.is_empty() {
-        let mut unavailable = panel(t)
+        let mut unavailable = div()
             .id("unavailable-devices")
             .test_support()
-            .p_2()
-            .gap_1()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .rounded(theme::RADIUS_MD)
+            .bg(t.status_warn_soft)
             .role(Role::Status);
         for device in &view.unavailable_devices {
             let state_label = match device.state.as_str() {
@@ -394,15 +412,16 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                     .gap_2()
                     .child(
                         Icon::new(IconName::CircleAlert)
-                            .size(px(12.))
+                            .size(px(13.))
+                            .flex_none()
                             .text_color(t.status_warn),
                     )
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(11.))
-                            .text_color(t.text_secondary)
+                            .text_size(px(12.))
+                            .text_color(t.text_base)
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .child(label),
@@ -413,6 +432,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                             "unauthorized" | "no permissions" => TagVariant::Warning,
                             _ => TagVariant::Secondary,
                         },
+                        t,
                     )),
             );
             if device.state == "no permissions" {
@@ -420,21 +440,26 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                     unavailable.child(caption_text(view.tr("sidebar.deviceNoPermissionsHint"), t));
             }
         }
-        hub = hub.child(unavailable);
+        column = column.child(unavailable);
     }
 
-    // Sidebar tabs: USB / Wireless.
+    // ── USB / Wireless mode tabs + contextual panel ─────────────────────
     let selected_tab = match view.sidebar_tab {
         SidebarTab::Usb => 0,
         SidebarTab::Wireless => 1,
     };
-    hub = hub.child(
+    column = column.child(
         TabBar::new("sidebar-tabs")
             .pill()
+            .with_size(ComponentSize::Small)
             .selected_index(selected_tab)
             .children([
-                Tab::new().label(view.tr("sidebar.usb")),
-                Tab::new().label(view.tr("sidebar.wireless")),
+                Tab::new()
+                    .prefix(Icon::new(IconName::Usb).size(px(11.)))
+                    .label(view.tr("sidebar.usb")),
+                Tab::new()
+                    .prefix(Icon::new(IconName::Wifi).size(px(11.)))
+                    .label(view.tr("sidebar.wireless")),
             ])
             .on_click(cx.listener(|this, index: &usize, _, cx| {
                 this.sidebar_tab = if *index == 0 {
@@ -448,70 +473,88 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
 
     match view.sidebar_tab {
         SidebarTab::Usb => {
-            hub = hub.child(
-                panel(t)
-                    .p_3()
-                    .gap_1()
+            column = column.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .px(theme::SPACE_4)
+                    .py(theme::SPACE_3)
+                    .rounded(theme::RADIUS_MD)
+                    .bg(t.bg_surface_alt)
                     .child(
                         div()
                             .flex_row_dir(cx)
                             .items_center()
                             .gap_2()
-                            .child(div().size(px(8.)).rounded(px(9999.)).bg(t.border_strong))
+                            .child(status_dot(t.border_strong))
                             .child(label_text(view.tr("sidebar.usbSetupTip"), t)),
                     )
-                    .child(caption_text(
-                        format!(
-                            "{} {} {} {} {}",
-                            view.tr("sidebar.usbSetupTipTextBefore"),
-                            view.tr("sidebar.usbSetupTipDeveloperOptions"),
-                            view.tr("sidebar.usbSetupTipAnd"),
-                            view.tr("sidebar.usbSetupTipUsbDebugging"),
-                            view.tr("sidebar.usbSetupTipTextAfter"),
-                        ),
-                        t,
-                    )),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.))
+                            .w_full()
+                            .child(caption_text(
+                                join_sentence(&[
+                                    view.tr("sidebar.usbSetupTipTextBefore"),
+                                    view.tr("sidebar.usbSetupTipDeveloperOptions"),
+                                ]),
+                                t,
+                            ))
+                            .child(caption_text(
+                                join_sentence(&[
+                                    view.tr("sidebar.usbSetupTipAnd"),
+                                    view.tr("sidebar.usbSetupTipUsbDebugging"),
+                                    view.tr("sidebar.usbSetupTipTextAfter"),
+                                ]),
+                                t,
+                            )),
+                    ),
             );
         }
         SidebarTab::Wireless => {
-            hub = hub.child(render_wireless(view, t, cx));
+            column = column.child(render_wireless(view, t, cx));
         }
     }
 
-    column = column.child(hub);
-
-    // ── File drop card ──────────────────────────────────────────────────
-    // Drops are accepted on the whole window (root.rs); the card and its
-    // keyboard-reachable button both open the file picker while a device is
-    // selected. Without a device the card stays inert instead of looking
-    // clickable but doing nothing.
-    let mut drop_card = panel(t)
-        .p_4()
+    // ── File drop target ────────────────────────────────────────────────
+    let mut drop_card = div()
+        .flex()
+        .flex_col()
         .gap_2()
         .items_center()
+        .p_4()
+        .bg(t.bg_surface_alt)
+        .border_1()
+        .border_color(t.border_base)
         .border_dashed()
+        .rounded(theme::RADIUS_LG)
         .id("file-drop-card")
         .test_support()
         .role(Role::Group)
         .aria_label(view.tr("sidebar.flashPushFiles"))
+        .child(icon_tile(
+            IconName::CloudUpload,
+            t.primary_text,
+            t.primary_soft,
+            34.,
+        ))
         .child(
-            inset(t)
-                .p_2()
-                .rounded(px(9999.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    Icon::new(IconName::CloudUpload)
-                        .size(px(22.))
-                        .text_color(t.text_muted),
-                ),
+            div()
+                .text_size(px(12.5))
+                .line_height(px(17.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.text_base)
+                .child(view.tr("sidebar.flashPushFiles")),
         )
-        .child(label_text(view.tr("sidebar.flashPushFiles"), t))
-        .child(caption_text(view.tr("sidebar.flashPushSubtitle"), t))
+        .child(caption_text(view.tr("sidebar.flashPushSubtitle"), t).text_center())
         .child(
             Button::new("sidebar-browse-files")
                 .secondary()
+                .outline()
+                .small()
                 .label(view.tr("sidebar.selectFiles"))
                 .disabled(view.active_device.is_empty())
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -524,7 +567,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             .cursor_pointer()
             .focusable()
             .tab_stop(true)
-            .focus(|style| style.border_color(t.primary))
+            .focus(|style| style.border_color(t.focus_ring))
             .hover(|style| style.border_color(t.primary))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if matches!(event.keystroke.key.as_str(), "enter" | "space") {
@@ -538,32 +581,74 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     column
 }
 
+fn render_device_skeleton(t: &Tokens) -> Div {
+    let mut rows = div().flex().flex_col().gap_2();
+    for _ in 0..2 {
+        rows = rows.child(
+            div()
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .p_3()
+                .rounded(px(10.))
+                .bg(t.bg_surface_alt)
+                .child(Skeleton::new().size(px(30.)).rounded(theme::RADIUS_SM))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .flex_1()
+                        .child(Skeleton::new().h(px(10.)).w(relative(0.6)).rounded(px(4.)))
+                        .child(Skeleton::new().h(px(8.)).w(relative(0.35)).rounded(px(4.))),
+                ),
+        );
+    }
+    rows
+}
+
 fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
-    let mut section = div().flex().flex_col().gap_3().pt_2();
+    let mut section = div().flex().flex_col().gap_4();
 
     section = section.child(
-        panel(t)
-            .p_3()
-            .gap_1()
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .px(theme::SPACE_4)
+            .py(theme::SPACE_3)
+            .rounded(theme::RADIUS_MD)
+            .bg(t.bg_surface_alt)
             .child(
                 div()
                     .flex_row_dir(cx)
                     .items_center()
                     .gap_2()
-                    .child(div().size(px(8.)).rounded(px(9999.)).bg(t.border_strong))
+                    .child(status_dot(t.border_strong))
                     .child(label_text(view.tr("sidebar.wirelessSetupTip"), t)),
             )
-            .child(caption_text(
-                format!(
-                    "{} {} {} {} {}",
-                    view.tr("sidebar.wirelessSetupTipTextBefore"),
-                    view.tr("sidebar.wirelessSetupTipSameWifi"),
-                    view.tr("sidebar.wirelessSetupTipAnd"),
-                    view.tr("sidebar.wirelessSetupTipWirelessDebugging"),
-                    view.tr("sidebar.wirelessSetupTipTextAfter"),
-                ),
-                t,
-            )),
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.))
+                    .w_full()
+                    .child(caption_text(
+                        join_sentence(&[
+                            view.tr("sidebar.wirelessSetupTipTextBefore"),
+                            view.tr("sidebar.wirelessSetupTipSameWifi"),
+                        ]),
+                        t,
+                    ))
+                    .child(caption_text(
+                        join_sentence(&[
+                            view.tr("sidebar.wirelessSetupTipAnd"),
+                            view.tr("sidebar.wirelessSetupTipWirelessDebugging"),
+                            view.tr("sidebar.wirelessSetupTipTextAfter"),
+                        ]),
+                        t,
+                    )),
+            ),
     );
 
     // IP connect.
@@ -576,9 +661,22 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
             .gap_2()
             .child(
                 div().flex_1().min_w_0().child(
-                    Input::new(&view.connect_ip_input)
-                        .id("sidebar-connect-ip")
-                        .aria_label(view.tr("sidebar.ipConnect")),
+                    InputGroup::new("sidebar-connect-ip-group")
+                        .aria_label(view.tr("sidebar.ipConnect"))
+                        .bg(t.bg_input)
+                        .rounded(theme::RADIUS_MD)
+                        .input(
+                            Input::new(&view.connect_ip_input)
+                                .id("sidebar-connect-ip")
+                                .aria_label(view.tr("sidebar.ipConnect")),
+                        )
+                        .addon(
+                            InputGroupAddon::new("sidebar-connect-ip-icon").child(
+                                Icon::new(IconName::Wifi)
+                                    .size(px(13.))
+                                    .text_color(t.text_muted),
+                            ),
+                        ),
                 ),
             )
             .child(
@@ -611,24 +709,80 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
             t,
         ));
         discovered = discovered.child(caption_text(view.tr("sidebar.discoveredHint"), t));
+        let pairing_disabled = view.connecting || view.is_refreshing;
         for (index, dev) in unconnected.into_iter().enumerate() {
             let name = format_mdns_name(&dev.name);
-            let label = format!(
-                "{} ({}) — {}",
-                dev.address,
-                name,
-                view.tr("sidebar.startPairing")
-            );
-            let device_owned = dev.clone();
-            discovered = discovered.child(
-                Button::new(("mdns-pair", index))
-                    .secondary()
-                    .label(label)
-                    .disabled(view.connecting || view.is_refreshing)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_pairing(device_owned.clone(), cx);
-                    })),
-            );
+            let action = view.tr("sidebar.startPairing");
+            let label = format!("{} ({}) — {}", dev.address, name, action);
+            let device_for_click = dev.clone();
+            let device_for_key = dev.clone();
+            let card = div()
+                .id(("mdns-pair", index))
+                .test_support()
+                .role(Role::Button)
+                .aria_label(label)
+                .flex_row_dir(cx)
+                .items_center()
+                .gap_2()
+                .p(theme::SPACE_2)
+                .w_full()
+                .min_w_0()
+                .rounded(theme::RADIUS_MD)
+                .bg(t.bg_surface_alt)
+                .border_1()
+                .border_color(t.border_subtle)
+                .when(!pairing_disabled, |this| {
+                    this.cursor_pointer()
+                        .focusable()
+                        .tab_stop(true)
+                        .focus(|style| style.border_color(t.focus_ring))
+                        .hover(|style| style.bg(t.bg_hover).border_color(t.border_base))
+                        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                                cx.stop_propagation();
+                                this.open_pairing(device_for_key.clone(), cx);
+                            }
+                        }))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_pairing(device_for_click.clone(), cx);
+                        }))
+                })
+                .when(pairing_disabled, |this| this.opacity(0.55))
+                .child(icon_tile(
+                    IconName::Wifi,
+                    t.primary_text,
+                    t.primary_soft,
+                    28.,
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap(px(1.))
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .w_full()
+                                .text_size(px(12.))
+                                .line_height(px(16.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(t.text_base)
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(dev.address.clone()),
+                        )
+                        .child(
+                            caption_text(format!("{} · {}", name, action), t)
+                                .w_full()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis(),
+                        ),
+                );
+            discovered = discovered.child(card);
         }
         section = section.child(discovered);
     }
@@ -641,21 +795,23 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
                 .flex_row_dir(cx)
                 .items_center()
                 .justify_between()
-                .child(label_text(view.tr("sidebar.recentDevices"), t))
+                .child(group_label(view.tr("sidebar.recentDevices"), t))
                 .child(
                     Button::new("sidebar-clear-history")
                         .ghost()
+                        .compact()
                         .label(view.tr("sidebar.clear"))
                         .on_click(cx.listener(|this, _, _, cx| this.clear_history(cx))),
                 ),
         );
-        history = history.child(Separator::horizontal().color(t.border_base));
+        history = history.child(divider(t));
         for (index, ip) in view.history_devices.iter().enumerate() {
             let ip_owned = ip.clone();
             history = history.child(
                 Button::new(("history-device", index))
-                    .secondary()
-                    .icon(Icon::new(IconName::Wifi))
+                    .ghost()
+                    .w_full()
+                    .icon(Icon::new(IconName::Wifi).size(px(12.)))
                     .label(format!("{} — {}", ip, view.tr("sidebar.connect")))
                     .disabled(view.connecting || view.is_refreshing)
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -675,9 +831,6 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
         view.tr("sidebar.pairDeviceTitle"),
         t,
     ));
-    // Each field gets its own full-width row with a caption label above it,
-    // so localized placeholders like "Código de Pareamento" are never clipped
-    // by the narrow sidebar column.
     pair = pair.child(
         div()
             .flex()
@@ -685,9 +838,22 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
             .gap_1()
             .child(caption_text(view.tr("sidebar.ipPortPlaceholder"), t))
             .child(
-                Input::new(&view.pair_ip_input)
-                    .id("sidebar-pair-ip")
-                    .aria_label(view.tr("sidebar.ipPortPlaceholder")),
+                InputGroup::new("sidebar-pair-ip-group")
+                    .aria_label(view.tr("sidebar.ipPortPlaceholder"))
+                    .bg(t.bg_input)
+                    .rounded(theme::RADIUS_MD)
+                    .input(
+                        Input::new(&view.pair_ip_input)
+                            .id("sidebar-pair-ip")
+                            .aria_label(view.tr("sidebar.ipPortPlaceholder")),
+                    )
+                    .addon(
+                        InputGroupAddon::new("sidebar-pair-ip-icon").child(
+                            Icon::new(IconName::Smartphone)
+                                .size(px(13.))
+                                .text_color(t.text_muted),
+                        ),
+                    ),
             ),
     );
     pair = pair.child(
@@ -697,14 +863,28 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
             .gap_1()
             .child(caption_text(view.tr("sidebar.pairingCodePlaceholder"), t))
             .child(
-                Input::new(&view.pair_code_input)
-                    .id("sidebar-pair-code")
-                    .aria_label(view.tr("sidebar.pairingCodePlaceholder")),
+                InputGroup::new("sidebar-pair-code-group")
+                    .aria_label(view.tr("sidebar.pairingCodePlaceholder"))
+                    .bg(t.bg_input)
+                    .rounded(theme::RADIUS_MD)
+                    .input(
+                        Input::new(&view.pair_code_input)
+                            .id("sidebar-pair-code")
+                            .aria_label(view.tr("sidebar.pairingCodePlaceholder")),
+                    )
+                    .addon(
+                        InputGroupAddon::new("sidebar-pair-code-icon").child(
+                            Icon::new(IconName::KeyRound)
+                                .size(px(13.))
+                                .text_color(t.text_muted),
+                        ),
+                    ),
             ),
     );
     pair = pair.child(
         Button::new("sidebar-pair-btn")
             .primary()
+            .w_full()
             .label(if view.pairing {
                 view.tr("sidebar.synchronizing")
             } else {
@@ -730,8 +910,8 @@ fn wireless_section_header(label: impl Into<SharedString>, t: &Tokens) -> Div {
         .flex()
         .flex_col()
         .gap_2()
-        .child(label_text(label, t))
-        .child(Separator::horizontal().color(t.border_base))
+        .child(group_label(label, t))
+        .child(divider(t))
 }
 
 pub fn format_mdns_name(name: &str) -> String {
@@ -748,18 +928,41 @@ pub fn render_pairing_modal(view: &AppView, t: &Tokens, cx: &mut Context<AppView
     } else {
         view.tr("sidebar.pairModalNotReadyTitle")
     };
-    let mut body = div().flex().flex_col().gap_2();
+    let mut body = div().flex().flex_col().gap_3();
     body = body.child(modal_title(title, t));
-    body = body.child(caption_text(
-        format!("{} ({})", target.address, format_mdns_name(&target.name)),
-        t,
-    ));
+    body = body.child(
+        caption_text(
+            format!("{} ({})", target.address, format_mdns_name(&target.name)),
+            t,
+        )
+        .font_family(view_mono_font(cx))
+        .text_color(t.text_muted),
+    );
     if is_pairing_modal {
-        body = body.child(label_text(view.tr("sidebar.pairingCodePlaceholder"), t));
         body = body.child(
-            Input::new(&view.modal_code_input)
-                .id("sidebar-modal-code")
-                .aria_label(view.tr("sidebar.pairingCodePlaceholder")),
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(label_text(view.tr("sidebar.pairingCodePlaceholder"), t))
+                .child(
+                    InputGroup::new("sidebar-modal-code-group")
+                        .aria_label(view.tr("sidebar.pairingCodePlaceholder"))
+                        .bg(t.bg_input)
+                        .rounded(theme::RADIUS_MD)
+                        .input(
+                            Input::new(&view.modal_code_input)
+                                .id("sidebar-modal-code")
+                                .aria_label(view.tr("sidebar.pairingCodePlaceholder")),
+                        )
+                        .addon(
+                            InputGroupAddon::new("sidebar-modal-code-icon").child(
+                                Icon::new(IconName::KeyRound)
+                                    .size(px(13.))
+                                    .text_color(t.text_muted),
+                            ),
+                        ),
+                ),
         );
         if view.modal_code_error {
             body = body.child(inline_error(
@@ -780,7 +983,7 @@ pub fn render_pairing_modal(view: &AppView, t: &Tokens, cx: &mut Context<AppView
                 .gap_2()
                 .pt_3()
                 .border_t_1()
-                .border_color(t.border_base)
+                .border_color(t.border_subtle)
                 .child(
                     Button::new("pair-modal-cancel")
                         .secondary()
@@ -813,6 +1016,9 @@ pub fn render_pairing_modal(view: &AppView, t: &Tokens, cx: &mut Context<AppView
                 .flex_row_dir(cx)
                 .items_center()
                 .gap_2()
+                .p_3()
+                .rounded(theme::RADIUS_MD)
+                .bg(t.bg_surface_alt)
                 .child(
                     Spinner::new()
                         .with_size(ComponentSize::Small)
@@ -833,4 +1039,8 @@ pub fn render_pairing_modal(view: &AppView, t: &Tokens, cx: &mut Context<AppView
         );
     }
     body
+}
+
+fn view_mono_font(cx: &Context<AppView>) -> SharedString {
+    cx.theme().mono_font_family.clone()
 }
