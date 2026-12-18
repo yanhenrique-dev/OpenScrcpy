@@ -260,7 +260,11 @@ where
                                     state.note_codec();
                                 }
                             }
-                            buffer.push(line);
+                            if let Some(filtered) =
+                                openscrcpy_core::logs::filter_scrcpy_output_line(&line)
+                            {
+                                buffer.push(filtered);
+                            }
                         }
                         Ok(None) => break,
                         Err(_) => break,
@@ -513,20 +517,17 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
         "mic" => "Microphone Bridge",
         _ => "Screen Mirroring",
     };
-    state
-        .events
-        .log(format!("[SYSTEM] Starting {} session...", mode_label));
+    state.events.log(format!(
+        "[SYSTEM] Starting {} session for {}...",
+        mode_label, config.device
+    ));
     if config.session_mode == "mic" {
-        state
-            .events
-            .log(format!("[SYSTEM] Target: {}", config.device));
         let source = config.mic_source.as_deref().unwrap_or("").trim();
         let source = if source.is_empty() { "mic" } else { source };
         let source = validate::normalize_mic_source(source);
-        state.events.log(format!(
-            "[SYSTEM] Audio-only bridge (--no-window --no-video --audio-source={}).",
-            source
-        ));
+        state
+            .events
+            .log(format!("[SYSTEM] Audio-only bridge (source: {}).", source));
     } else {
         let res_label = config
             .res
@@ -536,8 +537,8 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
         let bitrate_label = format!("{}Mbps", config.bitrate.unwrap_or(8));
         let fps_label = format!("{}fps", config.fps.unwrap_or(60));
         state.events.log(format!(
-            "[SYSTEM] Target: {} | Config: {} @ {}, {}",
-            config.device, res_label, bitrate_label, fps_label
+            "[SYSTEM] Config: {} @ {}, {}",
+            res_label, bitrate_label, fps_label
         ));
         if config.session_mode == "mirror" && session_audio_enabled(&config) {
             let source = config
@@ -571,12 +572,10 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
     } else {
         None
     };
-    state
-        .events
-        .log(format!("[SYSTEM] Using scrcpy: {}", exe_path));
-    state
-        .events
-        .log(format!("[SYSTEM] Using adb: {}", adb_exe_path));
+    state.events.log(format!(
+        "[SYSTEM] Binaries: scrcpy={} | adb={}",
+        exe_path, adb_exe_path
+    ));
 
     if start_is_cancelled(&start_token) {
         release_starting_device(state, &config.device);

@@ -54,8 +54,8 @@ the workspace build stays independent.
 
 Validated in the Rust 1.98.0 toolchain on Linux:
 
-- `cargo test --workspace`: **202 tests passing**
-  (125 core + 39 platform [35 unit + 4 mock-binary integration] + 38 GPUI
+- `cargo test --workspace`: **205 tests passing**
+  (126 core + 39 platform [35 unit + 4 mock-binary integration] + 40 GPUI
   UI/unit tests).
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 - `cargo check -p openscrcpy-gpui` (without test-support) and

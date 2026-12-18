@@ -41,6 +41,29 @@ pub struct LogEntry {
     pub level: Option<LogLevel>,
 }
 
+/// Filters harmless environment noise emitted by scrcpy/SDL/adb so the
+/// console keeps actionable lines. Returns `None` for known no-op warnings.
+pub fn filter_scrcpy_output_line(line: &str) -> Option<String> {
+    let trimmed = line.trim_end_matches('\r');
+    let trimmed_ws = trimmed.trim();
+    if trimmed_ws.is_empty() {
+        return None;
+    }
+    let lower = trimmed_ws.to_ascii_lowercase();
+    if lower.starts_with("xkbcommon: error:")
+        && (lower.contains("/compose:") || lower.contains("unrecognized keysym"))
+    {
+        return None;
+    }
+    if trimmed_ws.starts_with("WARN: Could not set app name") {
+        return None;
+    }
+    if lower.contains("scrcpy-server:") && lower.contains("file pushed") {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
 fn timestamp() -> String {
     Local::now().format("%H:%M:%S").to_string()
 }
@@ -125,6 +148,34 @@ mod tests {
         store.add("two", None);
         assert_eq!(store.logs()[0].id, 2);
         assert_eq!(store.logs()[0].level, None);
+    }
+
+    #[test]
+    fn scrcpy_filter_drops_known_environment_noise_only() {
+        assert_eq!(
+            filter_scrcpy_output_line(
+                "xkbcommon: ERROR: /usr/share/X11/locale/en_US.UTF-8/Compose:1661:1: unrecognized keysym \"dead_hamza\" on left-hand side"
+            ),
+            None
+        );
+        assert_eq!(
+            filter_scrcpy_output_line("WARN: Could not set app name"),
+            None
+        );
+        assert_eq!(
+            filter_scrcpy_output_line(
+                "/home/user/.local/share/openscrcpy/scrcpy-bin/scrcpy-server: 1 file pushed, 0 skipped. 450.5 MB/s"
+            ),
+            None
+        );
+        assert_eq!(
+            filter_scrcpy_output_line("[server] INFO: Device: [samsung] SM-A055M (Android 15)"),
+            Some("[server] INFO: Device: [samsung] SM-A055M (Android 15)".to_string())
+        );
+        assert_eq!(
+            filter_scrcpy_output_line("xkbcommon: ERROR: failed to compile keymap"),
+            Some("xkbcommon: ERROR: failed to compile keymap".to_string())
+        );
     }
 
     #[test]

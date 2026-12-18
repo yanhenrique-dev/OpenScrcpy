@@ -1423,3 +1423,119 @@ fn automatic_device_poll_coalesces_in_flight_requests(cx: &mut TestAppContext) {
         });
     });
 }
+
+#[gpui_kit::test]
+fn platform_logs_are_localized_and_environment_noise_is_filtered(cx: &mut TestAppContext) {
+    use openscrcpy_core::i18n::I18n;
+    use openscrcpy_core::i18n::Locale;
+    use openscrcpy_platform::AppEvent;
+
+    let (handle, view) = test_view(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.i18n = I18n::new(Locale::PtBr);
+            view.handle_event(
+                AppEvent::Log(
+                    "[SYSTEM] Switching to wireless...\n\
+                     [SYSTEM] adbd restarting in TCP mode (Wi-Fi IP 192.168.1.6).\n\
+                     [OK] Wireless ready at 192.168.1.6:5555 — you can unplug the cable.\n\
+                     [SYSTEM] Starting Microphone Bridge session for 192.168.1.6:5555...\n\
+                     WARN: Could not set app name\n\
+                     xkbcommon: ERROR: /usr/share/X11/locale/en_US.UTF-8/Compose:1661:1: unrecognized keysym \"dead_hamza\" on left-hand side\n\
+                     [MIC] Level meter started (parec on openscrcpy_mic.monitor).\n\
+                     [MIC] Audio stream moved into the virtual sink.\n"
+                        .into(),
+                ),
+                cx,
+            );
+            let lines: Vec<String> = view
+                .logs
+                .logs()
+                .iter()
+                .map(|entry| entry.text.clone())
+                .collect();
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.contains("Alternando para Wi-Fi")),
+                "{lines:?}"
+            );
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.contains("Wi-Fi pronto em 192.168.1.6:5555")),
+                "{lines:?}"
+            );
+            assert!(
+                lines.iter().any(|line| line
+                    .contains("Iniciando sessão de Microfone para 192.168.1.6:5555")),
+                "{lines:?}"
+            );
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.contains("Áudio da sessão roteado para o sink virtual")),
+                "{lines:?}"
+            );
+            assert!(lines.iter().all(|line| !line.contains("xkbcommon")));
+            assert!(lines.iter().all(|line| !line.contains("Could not set app name")));
+            assert!(lines.iter().all(|line| !line.contains("Level meter started")));
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn wireless_handoff_logs_usb_transition_instead_of_disconnect(cx: &mut TestAppContext) {
+    use openscrcpy_core::i18n::I18n;
+    use openscrcpy_core::i18n::Locale;
+    use openscrcpy_core::models::DeviceListResult;
+
+    let (_handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.i18n = I18n::new(Locale::PtBr);
+            view.prev_devices = vec!["R9XX6058NJM".into(), "192.168.1.6:5555".into()];
+            view.devices = view.prev_devices.clone();
+            view.has_device_baseline = true;
+            view.wireless_handoff = Some((
+                "R9XX6058NJM".into(),
+                "192.168.1.6:5555".into(),
+                std::time::Instant::now(),
+            ));
+            let generation = view.device_request_generation;
+            view.handle_devices(
+                DeviceListResult {
+                    devices: vec!["192.168.1.6:5555".into()],
+                    ..Default::default()
+                },
+                None,
+                false,
+                true,
+                generation,
+                cx,
+            );
+            assert!(view.wireless_handoff.is_none());
+            let lines: Vec<String> = view
+                .logs
+                .logs()
+                .iter()
+                .map(|entry| entry.text.clone())
+                .collect();
+            assert!(
+                lines.iter().any(|line| line.contains(
+                    "Conexão USB encerrada: R9XX6058NJM (Wi-Fi 192.168.1.6:5555 conectado)"
+                )),
+                "{lines:?}"
+            );
+            assert!(
+                lines
+                    .iter()
+                    .all(|line| !line.contains("Dispositivo desconectado"))
+            );
+        });
+    });
+}

@@ -64,6 +64,12 @@ pub enum SidebarTab {
     Wireless,
 }
 
+enum LogLocalization {
+    Keep,
+    Drop,
+    Text(String),
+}
+
 /// Top-most modal surface, used to route focus trapping and focus restore.
 /// Ordered by overlay render stacking (about > help > pairing > onboarding >
 /// alert).
@@ -254,6 +260,7 @@ pub struct AppView {
     pub active_device: String,
     pub is_refreshing: bool,
     pub wireless_switching: Option<String>,
+    pub wireless_handoff: Option<(String, String, Instant)>,
     pub has_device_baseline: bool,
     pub prev_devices: Vec<String>,
     pub friendly_name_in_flight: HashSet<String>,
@@ -562,6 +569,7 @@ impl AppView {
             active_device: String::new(),
             is_refreshing: false,
             wireless_switching: None,
+            wireless_handoff: None,
             has_device_baseline: false,
             prev_devices: Vec::new(),
             friendly_name_in_flight: HashSet::new(),
@@ -1859,16 +1867,37 @@ impl AppView {
                 self.logs
                     .add(line, Some(openscrcpy_core::logs::LogLevel::Ok));
             }
+            let handoff = self
+                .wireless_handoff
+                .as_ref()
+                .filter(|(_, _, at)| at.elapsed() < Duration::from_secs(120))
+                .map(|(device, ip, _)| (device.clone(), ip.clone()));
+            let mut handoff_removed: Option<String> = None;
             for device in &removed {
-                let line = self.trf("logs.deviceDisconnected", &[("device", device)]);
-                self.logs
-                    .add(line, Some(openscrcpy_core::logs::LogLevel::Warn));
+                if let Some((old_serial, ip)) = &handoff
+                    && old_serial == device
+                {
+                    // The USB serial vanishes right after switching adbd to
+                    // TCP mode; that is expected, not a disconnect error.
+                    let line = self.trf("logs.wirelessUsbEnded", &[("device", device), ("ip", ip)]);
+                    self.logs
+                        .add(line, Some(openscrcpy_core::logs::LogLevel::System));
+                    handoff_removed = Some(device.clone());
+                    self.wireless_handoff = None;
+                } else {
+                    let line = self.trf("logs.deviceDisconnected", &[("device", device)]);
+                    self.logs
+                        .add(line, Some(openscrcpy_core::logs::LogLevel::System));
+                }
             }
             if self.has_device_baseline {
                 for device in &added {
                     self.notify(CoreNotification::DeviceAdded, device);
                 }
                 for device in &removed {
+                    if handoff_removed.as_deref() == Some(device.as_str()) {
+                        continue;
+                    }
                     self.notify(CoreNotification::DeviceRemoved, device);
                 }
             } else {
@@ -2410,13 +2439,17 @@ impl AppView {
         result: Result<serde_json::Value, String>,
         cx: &mut Context<Self>,
     ) {
-        self.wireless_switching = None;
+        let switched_from = self.wireless_switching.take();
         match result {
             Ok(value) => {
                 if value["success"].as_bool().unwrap_or(false) {
                     let ip = value["ip"].as_str().unwrap_or("");
                     if !ip.is_empty() {
-                        self.add_to_history(&format!("{ip}:5555"));
+                        let target = format!("{ip}:5555");
+                        self.add_to_history(&target);
+                        if let Some(old_serial) = switched_from {
+                            self.wireless_handoff = Some((old_serial, target, Instant::now()));
+                        }
                     }
                     self.show_alert(
                         self.tr("alerts.wirelessOkTitle"),
@@ -3562,13 +3595,144 @@ impl AppView {
     }
 
     // ── Event and message handling ───────────────────────────────────────
-    fn handle_event(&mut self, event: AppEvent, cx: &mut Context<Self>) {
+    /// Translates stable platform log lines into the active locale and drops
+    /// routine meter chatter; unknown lines pass through unchanged.
+    fn localize_platform_log(&self, text: &str) -> LogLocalization {
+        use LogLocalization::{Drop, Keep, Text};
+        if text == "[SYSTEM] Switching to wireless..." {
+            return Text(self.tr("logs.wirelessSwitching"));
+        }
+        if text.starts_with("[SYSTEM] Could not read the Wi-Fi IP") {
+            return Text(self.tr("logs.wirelessIpMissing"));
+        }
+        if let Some(ip) = text
+            .strip_prefix("[SYSTEM] adbd restarting in TCP mode (Wi-Fi IP ")
+            .and_then(|rest| rest.strip_suffix(")."))
+        {
+            return Text(self.trf("logs.wirelessRestartAdbd", &[("ip", ip)]));
+        }
+        if let Some(target) = text
+            .strip_prefix("[OK] Wireless ready at ")
+            .and_then(|rest| rest.strip_suffix(" — you can unplug the cable."))
+        {
+            return Text(self.trf("logs.wirelessReady", &[("target", target)]));
+        }
+        if let Some(rest) = text.strip_prefix("[SYSTEM] Starting ")
+            && let Some((mode, tail)) = rest.split_once(" session for ")
+            && let Some(device) = tail.strip_suffix("...")
+        {
+            let mode_key = match mode {
+                "Screen Mirroring" => "logs.modeMirror",
+                "Camera Mode" => "logs.modeCamera",
+                "Desktop Mode" => "logs.modeDesktop",
+                "Microphone Bridge" => "logs.modeMicrophone",
+                _ => return Keep,
+            };
+            let mode_label = self.tr(mode_key);
+            return Text(self.trf(
+                "logs.sessionStarting",
+                &[("mode", &mode_label), ("device", device)],
+            ));
+        }
+        if let Some(config) = text.strip_prefix("[SYSTEM] Config: ") {
+            return Text(self.trf("logs.sessionConfig", &[("config", config)]));
+        }
+        if let Some(source) = text
+            .strip_prefix("[SYSTEM] Audio-only bridge (source: ")
+            .and_then(|rest| rest.strip_suffix(")."))
+        {
+            return Text(self.trf("logs.sessionAudioOnly", &[("source", source)]));
+        }
+        if let Some(source) = text
+            .strip_prefix("[SYSTEM] Audio source: ")
+            .and_then(|rest| rest.strip_suffix('.'))
+        {
+            return Text(self.trf("logs.sessionAudioSource", &[("source", source)]));
+        }
+        if let Some(rest) = text.strip_prefix("[SYSTEM] Binaries: scrcpy=")
+            && let Some((scrcpy, adb)) = rest.split_once(" | adb=")
+        {
+            return Text(self.trf("logs.sessionBinaries", &[("scrcpy", scrcpy), ("adb", adb)]));
+        }
+        if let Some(path) = text.strip_prefix("[SYSTEM] Recording enabled -> output to ") {
+            return Text(self.trf("logs.sessionRecording", &[("path", path)]));
+        }
+        if text == "[SYSTEM] Replacing the previous session for this device." {
+            return Text(self.tr("logs.sessionReplacing"));
+        }
+        if let Some(state) = text
+            .strip_prefix("[SYSTEM] Session stopped (")
+            .and_then(|rest| rest.strip_suffix(")."))
+        {
+            let state_key = match state {
+                "graceful" => "logs.sessionStopGraceful",
+                "forced" => "logs.sessionStopForced",
+                _ => return Keep,
+            };
+            let state_label = self.tr(state_key);
+            return Text(self.trf("logs.sessionStopped", &[("state", &state_label)]));
+        }
+        if text == "[SYSTEM] Session start cancelled." {
+            return Text(self.tr("logs.sessionCancelled"));
+        }
+        if let Some(codec) = text
+            .strip_prefix("[SYSTEM] Default audio codec failed, retrying with ")
+            .and_then(|rest| rest.strip_suffix("..."))
+        {
+            return Text(self.trf("logs.audioCodecRetry", &[("codec", codec)]));
+        }
+        if text == "[MIC] Virtual sink unloaded (no active session is using it)." {
+            return Text(self.tr("logs.micSinkUnloaded"));
+        }
+        if text.starts_with("[MIC] Virtual sink \"") && text.contains("\" created") {
+            return Text(self.tr("logs.micSinkCreated"));
+        }
+        if text == "[MIC] Virtual sink OpenScrcpy Mic already loaded."
+            || text.starts_with("[MIC] Shared virtual sink OpenScrcpy Mic already loaded")
+        {
+            return Text(self.tr("logs.micSinkReused"));
+        }
+        if let Some(previous) = text
+            .strip_prefix(
+                "[MIC] Monitor of OpenScrcpy Mic is now the default source; will restore \"",
+            )
+            .and_then(|rest| rest.strip_suffix("\" when the bridge stops."))
+        {
+            return Text(self.trf("logs.micDefaultSourceSet", &[("previous", previous)]));
+        }
+        if text == "[MIC] Audio stream moved into the virtual sink." {
+            return Text(self.tr("logs.micStreamMoved"));
+        }
+        if text == "[MIC] Level meter unavailable (parec not found)." {
+            return Text(self.tr("logs.micLevelUnavailable"));
+        }
+        if text == "[MIC] pactl not found; routing skipped (audio goes to the default output)." {
+            return Text(self.tr("logs.micPactlMissing"));
+        }
+        if text.starts_with("[MIC] Level meter started")
+            || text.starts_with("[MIC] Level meter ended")
+        {
+            return Drop;
+        }
+        Keep
+    }
+
+    pub(crate) fn handle_event(&mut self, event: AppEvent, cx: &mut Context<Self>) {
         match event {
             AppEvent::Log(line) => {
                 for raw in line.split('\n') {
                     let text = raw.trim_end_matches('\r');
-                    if !text.is_empty() {
-                        self.logs.add_auto(text);
+                    if text.is_empty() {
+                        continue;
+                    }
+                    let Some(filtered) = openscrcpy_core::logs::filter_scrcpy_output_line(text)
+                    else {
+                        continue;
+                    };
+                    match self.localize_platform_log(&filtered) {
+                        LogLocalization::Drop => {}
+                        LogLocalization::Text(localized) => self.logs.add_auto(localized),
+                        LogLocalization::Keep => self.logs.add_auto(filtered),
                     }
                 }
             }

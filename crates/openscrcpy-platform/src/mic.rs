@@ -541,12 +541,6 @@ pub fn spawn_mic_level_meter(state: Arc<ScrcpyState>, device: String, generation
             );
             return;
         };
-        emit_with_session_alive(
-            &state,
-            &device,
-            generation,
-            AppEvent::Log(format!("[MIC] Level meter started (parec on {}).", monitor)),
-        );
         let Some(mut stdout) = child.stdout.take() else {
             let _ = child.kill().await;
             emit_with_session_alive(
@@ -558,7 +552,6 @@ pub fn spawn_mic_level_meter(state: Arc<ScrcpyState>, device: String, generation
             return;
         };
         let mut buf = vec![0u8; 8820];
-        let mut chunks: u32 = 0;
         loop {
             if !session_alive(&state, &device, generation) {
                 break;
@@ -570,7 +563,6 @@ pub fn spawn_mic_level_meter(state: Arc<ScrcpyState>, device: String, generation
                 Ok(Err(_)) => break,
                 Err(_) => continue,
             };
-            chunks += 1;
             let samples: Vec<f64> = buf[..(n / 2) * 2]
                 .as_chunks::<2>()
                 .0
@@ -607,12 +599,6 @@ pub fn spawn_mic_level_meter(state: Arc<ScrcpyState>, device: String, generation
             }
         }
         let _ = child.kill().await;
-        emit_with_session_alive(
-            &state,
-            &device,
-            generation,
-            AppEvent::Log(format!("[MIC] Level meter ended after {} chunks.", chunks)),
-        );
     });
 }
 
