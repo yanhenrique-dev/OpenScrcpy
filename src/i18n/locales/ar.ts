@@ -94,6 +94,8 @@ export const ar: Translations = {
         transport: 'الوسيلة',
 
         deviceHub: 'إدارة الأجهزة',
+        battery: 'البطارية',
+        charging: 'جارٍ الشحن',
         killAdb: 'إنهاء ADB',
         killAdbTitle: 'إنهاء جميع عمليات ADB بالقوة',
         syncing: 'جارٍ المزامنة…',

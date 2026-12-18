@@ -91,6 +91,8 @@ languages: {
         transport: 'Transportasi',
 
         deviceHub: 'Pusat Perangkat',
+        battery: 'Baterai',
+        charging: 'Mengisi daya',
         killAdb: 'Matikan ADB',
         killAdbTitle: 'Paksa hentikan semua operasi adb',
         syncing: 'Menyinkronkan…',

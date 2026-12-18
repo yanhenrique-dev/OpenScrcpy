@@ -91,6 +91,8 @@ export const ptBR: Translations = {
         transport: 'Transporte',
 
         deviceHub: 'Hub de Dispositivos',
+        battery: 'Bateria',
+        charging: 'Carregando',
         killAdb: 'Matar ADB',
         killAdbTitle: 'Forçar encerramento de todas as operações adb',
         syncing: 'Sincronizando…',

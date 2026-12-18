@@ -95,6 +95,8 @@ export const ru: Translations = {
     transport: 'Транспорт',
 
     deviceHub: 'Центр устройств',
+    battery: 'Батарея',
+    charging: 'Заряжается',
     killAdb: 'Остановить ADB',
     killAdbTitle: 'Принудительно завершить все операции adb',
     syncing: 'Синхронизация…',

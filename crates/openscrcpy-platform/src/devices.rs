@@ -2,7 +2,9 @@
 
 use std::time::Duration;
 
-use openscrcpy_core::adb::{find_wlan_ipv4, parse_adb_devices, parse_mdns_services};
+use openscrcpy_core::adb::{
+    BatteryInfo, find_wlan_ipv4, parse_adb_devices, parse_dumpsys_battery, parse_mdns_services,
+};
 use openscrcpy_core::models::{CommandResult, DeviceListResult, MdnsDevicesResult};
 use openscrcpy_core::process::{create_command, output_with_timeout, output_with_timeout_capped};
 use openscrcpy_core::terminal::{MAX_TERMINAL_OUTPUT_BYTES, split_args, terminal_output};
@@ -156,6 +158,23 @@ pub async fn adb_pair(
             out_text
         },
     ))
+}
+
+/// Reads the laptop-style battery summary from `dumpsys battery`. Best effort:
+/// diagnostics-only output or adb failures simply hide the indicator.
+pub async fn get_battery_info(device: String, custom_path: Option<String>) -> Option<BatteryInfo> {
+    if validate::device(&device).is_err() {
+        return None;
+    }
+    let adb_path = get_binary_path("adb", custom_path);
+    let mut cmd = create_command(&adb_path);
+    cmd.args(["-s", &device, "shell", "dumpsys", "battery"]);
+    match output_with_timeout(cmd, Duration::from_secs(5)).await {
+        Ok(output) if output.status.success() => {
+            parse_dumpsys_battery(&String::from_utf8_lossy(&output.stdout))
+        }
+        _ => None,
+    }
 }
 
 pub async fn adb_shell(

@@ -91,6 +91,8 @@ export const fr: Translations = {
         transport: 'Transport',
 
         deviceHub: 'Hub d\'Appareils',
+        battery: 'Batterie',
+        charging: 'En charge',
         killAdb: 'Tuer ADB',
         killAdbTitle: 'Forcer l\'arrêt de toutes les opérations adb',
         syncing: 'Synchronisation…',

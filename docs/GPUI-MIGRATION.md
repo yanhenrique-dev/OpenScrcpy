@@ -52,8 +52,8 @@ the workspace build stays independent.
 
 Validated in the Rust 1.98.0 toolchain on Linux:
 
-- `cargo test --workspace`: **176 tests passing**
-  (105 core + 38 platform [34 unit + 4 mock-binary integration] + 33 GPUI
+- `cargo test --workspace`: **179 tests passing**
+  (107 core + 38 platform [34 unit + 4 mock-binary integration] + 34 GPUI
   UI/unit tests).
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 - `cargo check -p openscrcpy-gpui` (without test-support) and
@@ -178,7 +178,7 @@ gaps listed in the notes, **Todo** = not started.
 | App shell | `src/App.svelte` | `root.rs`, `app.rs` | Done | Config persistence debounce (250 ms), drag/drop, polling, tray sync, modal hosts |
 | Header + title bar | `src/components/Header.svelte`, `WindowButtons.svelte` | `views/header.rs`, `views/overlays.rs`, `main.rs` | Done | Branding/version/update badge and a single settings gear popover containing color mode tabs, scrcpy engine status/actions (download/select folder/reset/help/about) and the language grid, integrated into a GPUI Kit `TitleBar` with client-side decorations (drag, double-click maximize, minimize/maximize/close), falling back to server decorations when the compositor does not support CSD |
 | Sidebar | `src/components/Sidebar.svelte` | `views/sidebar.rs` | Done | Kill ADB, refresh, USB/wireless TabBar |
-| DeviceList | `src/components/Sidebar/DeviceList.svelte` | `views/sidebar.rs`, `app.rs` | Done | Friendly names/backoff, model fallback, transport selection, Go Wireless, unavailable states |
+| DeviceList | `src/components/Sidebar/DeviceList.svelte` | `views/sidebar.rs`, `app.rs` | Done | Friendly names/backoff, model fallback, transport selection, Go Wireless, unavailable states; adds best-effort `dumpsys battery` percentage/charging indicator (refreshed every 15 s, pruned with disconnected devices) |
 | WirelessPanel | `src/components/Sidebar/WirelessPanel.svelte` | `views/sidebar.rs` | Done | IP connect, mDNS discovery + pairing modal, history, pair form |
 | FileDropCard | `src/components/Sidebar/FileDropCard.svelte` | `views/sidebar.rs` | Done | Native path prompt + GPUI drop target; live drag/drop verification pending |
 | ControlPanel | `src/components/ControlPanel.svelte` | `views/control_panel.rs` | Done | Mode TabBar, audio badge, OTG badge, start/stop labels |

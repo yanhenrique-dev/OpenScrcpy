@@ -162,6 +162,17 @@ fn sidebar_lists_devices_and_markup_switches_mode(cx: &mut TestAppContext) {
             view.devices = vec!["emulator-5554".into()];
             view.device_models
                 .insert("emulator-5554".into(), "Pixel 8".into());
+            view.device_batteries.insert(
+                "emulator-5554".into(),
+                openscrcpy_core::adb::BatteryInfo {
+                    percent: 85,
+                    state: openscrcpy_core::adb::BatteryState::Charging,
+                    ac_powered: false,
+                    usb_powered: true,
+                    wireless_powered: false,
+                    dock_powered: false,
+                },
+            );
             view.active_device = "emulator-5554".into();
             view.config.device = "emulator-5554".into();
             view.running_devices = vec!["emulator-5554".into()];
@@ -170,7 +181,7 @@ fn sidebar_lists_devices_and_markup_switches_mode(cx: &mut TestAppContext) {
     });
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        // Header renders, sidebar shows the friendly model and Live badge.
+        // Header renders, sidebar shows the friendly model, battery and Live badge.
         assert_eq!(
             window.find("stop-session-btn").label(),
             Some("Stop session")
@@ -179,8 +190,51 @@ fn sidebar_lists_devices_and_markup_switches_mode(cx: &mut TestAppContext) {
             window.find(("device-select", 0usize)).label(),
             Some("Pixel 8")
         );
+        assert_eq!(
+            window.find(("device-battery", 0usize)).label(),
+            Some("Battery: 85% (Charging)")
+        );
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn timer_tick_schedules_battery_poll_and_prunes_removed_devices(cx: &mut TestAppContext) {
+    use openscrcpy_core::models::DeviceListResult;
+
+    let (_handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.devices = vec!["device1".into()];
+            view.timer_tick(cx);
+            assert!(view.battery_in_flight.contains("device1"));
+            assert!(view.battery_last_polled.contains_key("device1"));
+
+            view.device_batteries.insert(
+                "device1".into(),
+                openscrcpy_core::adb::BatteryInfo {
+                    percent: 50,
+                    state: openscrcpy_core::adb::BatteryState::Discharging,
+                    ac_powered: false,
+                    usb_powered: false,
+                    wireless_powered: false,
+                    dock_powered: false,
+                },
+            );
+            view.battery_last_polled
+                .insert("device1".into(), std::time::Instant::now());
+            view.handle_devices(
+                DeviceListResult::default(),
+                None,
+                false,
+                true,
+                view.device_request_generation,
+                cx,
+            );
+            assert!(view.device_batteries.is_empty());
+            assert!(view.battery_last_polled.is_empty());
+        });
+    });
 }
 
 #[test]

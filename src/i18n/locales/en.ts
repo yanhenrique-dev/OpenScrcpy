@@ -92,6 +92,8 @@ export const en = {
         transport: 'Transport',
 
         deviceHub: 'Device Hub',
+        battery: 'Battery',
+        charging: 'Charging',
         killAdb: 'Kill ADB',
         killAdbTitle: 'Force kill all adb operations',
         syncing: 'Syncing…',

@@ -76,6 +76,15 @@ case "$*" in
   *"shell getprop ro.build.version.sdk"*)
     printf '34\n'
     ;;
+  *"shell dumpsys battery"*)
+    printf 'Current Battery Service state:\n'
+    printf 'AC powered: false\n'
+    printf 'USB powered: true\n'
+    printf 'Wireless powered: false\n'
+    printf 'status: 2\n'
+    printf 'level: 85\n'
+    printf 'scale: 100\n'
+    ;;
   *"shell dumpsys power"*)
     printf 'Display Power: state=ON\n'
     ;;
@@ -365,6 +374,13 @@ async fn mock_adb_devices_connect_pair_shell_and_transfers() {
     assert!(!mdns.error);
     assert_eq!(mdns.services.len(), 1);
     assert_eq!(mdns.services[0].address, "192.168.1.20:5555");
+
+    let battery = devices::get_battery_info("device1".into(), custom.clone())
+        .await
+        .expect("battery info");
+    assert_eq!(battery.percent, 85);
+    assert!(battery.is_charging());
+    assert!(battery.usb_powered);
 
     let connected = devices::adb_connect(&bus, "192.168.1.20:5555".into(), custom.clone(), true)
         .await

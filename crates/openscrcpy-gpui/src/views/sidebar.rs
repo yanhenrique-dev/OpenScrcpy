@@ -260,14 +260,15 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             }
             meta = meta.child(chips);
 
-            let mut right = div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .flex_1()
-                .min_w_0()
+            let mut name_row = div()
+                .flex_row_dir(cx)
+                .items_center()
+                .gap_2()
+                .w_full()
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .text_size(px(13.))
                         .line_height(px(16.))
                         .font_weight(FontWeight::MEDIUM)
@@ -275,7 +276,66 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .child(name.clone()),
-                )
+                );
+            if let Some(battery) = ids.iter().find_map(|id| view.device_batteries.get(id)) {
+                let charging = battery.is_charging();
+                let icon = if charging {
+                    IconName::BatteryCharging
+                } else if battery.percent >= 80 {
+                    IconName::BatteryFull
+                } else if battery.percent >= 45 {
+                    IconName::BatteryMedium
+                } else if battery.percent >= 15 {
+                    IconName::BatteryLow
+                } else {
+                    IconName::BatteryWarning
+                };
+                let color = if charging {
+                    t.status_ok
+                } else if battery.percent < 15 {
+                    t.status_err
+                } else {
+                    t.text_muted
+                };
+                let label = if charging {
+                    format!(
+                        "{}: {}% ({})",
+                        view.tr("sidebar.battery"),
+                        battery.percent,
+                        view.tr("sidebar.charging")
+                    )
+                } else {
+                    format!("{}: {}%", view.tr("sidebar.battery"), battery.percent)
+                };
+                name_row = name_row.child(
+                    div()
+                        .id(("device-battery", index))
+                        .test_support()
+                        .role(Role::Group)
+                        .aria_label(label)
+                        .flex_row_dir(cx)
+                        .items_center()
+                        .gap_1()
+                        .flex_none()
+                        .child(Icon::new(icon).size(px(12.)).text_color(color))
+                        .child(
+                            div()
+                                .text_size(px(10.))
+                                .line_height(px(12.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(color)
+                                .child(format!("{}%", battery.percent)),
+                        ),
+                );
+            }
+
+            let mut right = div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .flex_1()
+                .min_w_0()
+                .child(name_row)
                 .child(meta);
 
             if let Some(usb) = usb_id

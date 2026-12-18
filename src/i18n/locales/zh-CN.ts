@@ -91,6 +91,8 @@ export const zhCN: Translations = {
         transport: '连接方式',
 
         deviceHub: '设备中心',
+        battery: '电池',
+        charging: '充电中',
         killAdb: '结束 ADB',
         killAdbTitle: '强制结束所有 ADB 操作',
         syncing: '同步中…',

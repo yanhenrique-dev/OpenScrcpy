@@ -4,6 +4,91 @@ use std::collections::HashSet;
 
 use crate::models::{DeviceListResult, MdnsDevice, UnavailableDevice};
 
+/// Charging state reported by `dumpsys battery`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BatteryState {
+    Charging,
+    Discharging,
+    NotCharging,
+    Full,
+    Unknown,
+}
+
+/// Parsed battery snapshot for a connected Android device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatteryInfo {
+    pub percent: u8,
+    pub state: BatteryState,
+    pub ac_powered: bool,
+    pub usb_powered: bool,
+    pub wireless_powered: bool,
+    pub dock_powered: bool,
+}
+
+impl BatteryInfo {
+    pub fn is_charging(&self) -> bool {
+        self.state == BatteryState::Charging
+    }
+
+    pub fn is_plugged(&self) -> bool {
+        self.ac_powered || self.usb_powered || self.wireless_powered || self.dock_powered
+    }
+}
+
+fn dumpsys_bool(value: &str) -> bool {
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "true" | "1" | "yes"
+    )
+}
+
+/// Parses `adb shell dumpsys battery` output. `Dock powered` only appears on
+/// newer Android versions, so its absence is treated as false.
+pub fn parse_dumpsys_battery(output: &str) -> Option<BatteryInfo> {
+    let mut level: Option<u32> = None;
+    let mut scale: Option<u32> = None;
+    let mut status: Option<u32> = None;
+    let mut ac_powered = false;
+    let mut usb_powered = false;
+    let mut wireless_powered = false;
+    let mut dock_powered = false;
+    for line in output.lines() {
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        match key.trim() {
+            "level" => level = value.trim().parse().ok(),
+            "scale" => scale = value.trim().parse().ok(),
+            "status" => status = value.trim().parse().ok(),
+            "AC powered" => ac_powered = dumpsys_bool(value),
+            "USB powered" => usb_powered = dumpsys_bool(value),
+            "Wireless powered" => wireless_powered = dumpsys_bool(value),
+            "Dock powered" => dock_powered = dumpsys_bool(value),
+            _ => {}
+        }
+    }
+    let scale = scale.filter(|scale| *scale > 0)?;
+    let level = level?;
+    let percent = ((level as f64 / scale as f64) * 100.0)
+        .round()
+        .clamp(0.0, 100.0) as u8;
+    let state = match status {
+        Some(2) => BatteryState::Charging,
+        Some(3) => BatteryState::Discharging,
+        Some(4) => BatteryState::NotCharging,
+        Some(5) => BatteryState::Full,
+        _ => BatteryState::Unknown,
+    };
+    Some(BatteryInfo {
+        percent,
+        state,
+        ac_powered,
+        usb_powered,
+        wireless_powered,
+        dock_powered,
+    })
+}
+
 /// ADB device states that can appear in the second column of `adb devices -l`.
 const KNOWN_ADB_STATES: &[&str] = &[
     "device",
@@ -240,5 +325,51 @@ mod tests {
         assert_eq!(find_wlan_ipv4("inet fe80::1/64 src ::1"), None);
         assert_eq!(find_wlan_ipv4(""), None);
         assert_eq!(find_wlan_ipv4("src"), None);
+    }
+
+    #[test]
+    fn parses_dumpsys_battery_status_and_power_sources() {
+        let output = "Current Battery Service state:\n\
+            AC powered: false\n\
+            USB powered: true\n\
+            Wireless powered: false\n\
+            status: 2\n\
+            health: 2\n\
+            present: true\n\
+            level: 85\n\
+            scale: 100\n\
+            voltage: 4300\n\
+            temperature: 280\n";
+        let info = parse_dumpsys_battery(output).expect("battery info");
+        assert_eq!(info.percent, 85);
+        assert_eq!(info.state, BatteryState::Charging);
+        assert!(info.is_charging());
+        assert!(info.usb_powered);
+        assert!(!info.ac_powered);
+        assert!(!info.dock_powered);
+        assert!(info.is_plugged());
+
+        let full =
+            parse_dumpsys_battery("status: 5\nlevel: 100\nscale: 100\nAC powered: true\n").unwrap();
+        assert_eq!(full.state, BatteryState::Full);
+        assert!(!full.is_charging());
+        assert!(full.is_plugged());
+
+        let scaled =
+            parse_dumpsys_battery("status: 3\nlevel: 42\nscale: 200\nDock powered: true\n")
+                .unwrap();
+        assert_eq!(scaled.percent, 21);
+        assert_eq!(scaled.state, BatteryState::Discharging);
+        assert!(scaled.dock_powered);
+    }
+
+    #[test]
+    fn rejects_incomplete_or_invalid_battery_dumps() {
+        assert!(parse_dumpsys_battery("").is_none());
+        assert!(parse_dumpsys_battery("level: 50\n").is_none());
+        assert!(parse_dumpsys_battery("level: 50\nscale: 0\n").is_none());
+        let clamped = parse_dumpsys_battery("level: 150\nscale: 100\n").unwrap();
+        assert_eq!(clamped.percent, 100);
+        assert_eq!(clamped.state, BatteryState::Unknown);
     }
 }

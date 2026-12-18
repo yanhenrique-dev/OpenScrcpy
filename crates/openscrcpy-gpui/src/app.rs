@@ -15,6 +15,7 @@ use gpui_kit::component::searchable_list::SearchableVec;
 use gpui_kit::component::slider::{SliderEvent, SliderState, SliderValue};
 use gpui_kit::*;
 use openscrcpy_core::ColorMode;
+use openscrcpy_core::adb::BatteryInfo;
 use openscrcpy_core::config::{SESSION_MODES, ScrcpyConfig, normalize_config};
 use openscrcpy_core::i18n::{I18n, Locale, detect_locale};
 use openscrcpy_core::logs::LogStore;
@@ -118,6 +119,10 @@ pub enum UiMessage {
         serial: String,
         output: Option<String>,
         is_emulator: bool,
+    },
+    Battery {
+        device: String,
+        info: Option<BatteryInfo>,
     },
     ScrcpyChecked {
         status: DownloadStatus,
@@ -230,6 +235,9 @@ pub struct AppView {
     pub devices: Vec<String>,
     pub device_models: HashMap<String, String>,
     pub device_friendly_names: HashMap<String, String>,
+    pub device_batteries: HashMap<String, BatteryInfo>,
+    pub battery_in_flight: HashSet<String>,
+    pub battery_last_polled: HashMap<String, Instant>,
     pub unavailable_devices: Vec<UnavailableDevice>,
     pub mdns_devices: Vec<MdnsDevice>,
     pub active_device: String,
@@ -523,6 +531,9 @@ impl AppView {
             devices: Vec::new(),
             device_models: HashMap::new(),
             device_friendly_names: HashMap::new(),
+            device_batteries: HashMap::new(),
+            battery_in_flight: HashSet::new(),
+            battery_last_polled: HashMap::new(),
             unavailable_devices: Vec::new(),
             mdns_devices: Vec::new(),
             active_device: String::new(),
@@ -1060,6 +1071,31 @@ impl AppView {
         if should_poll && self.last_reconnect.elapsed() >= Duration::from_secs(25) {
             self.last_reconnect = Instant::now();
             self.try_reconnect_history(cx);
+        }
+        if should_poll {
+            let path = self.custom_path();
+            for device in self.devices.clone() {
+                if self.battery_in_flight.contains(&device) {
+                    continue;
+                }
+                let due = self
+                    .battery_last_polled
+                    .get(&device)
+                    .is_none_or(|at| at.elapsed() >= Duration::from_secs(15));
+                if !due {
+                    continue;
+                }
+                self.battery_last_polled
+                    .insert(device.clone(), Instant::now());
+                self.battery_in_flight.insert(device.clone());
+                let tx = self.ui_tx.clone();
+                let rt = self.rt.clone();
+                let path = path.clone();
+                rt.spawn(async move {
+                    let info = devices::get_battery_info(device.clone(), path).await;
+                    let _ = tx.send(UiMessage::Battery { device, info });
+                });
+            }
         }
         if (self.background_mode || self.notifications_enabled)
             && self.last_update_check.elapsed() >= Duration::from_secs(6 * 60 * 60)
@@ -1760,6 +1796,11 @@ impl AppView {
             self.devices = new_devices.clone();
             self.unavailable_devices = list.unavailable.clone();
             self.prev_devices = new_devices.clone();
+            let current: HashSet<&String> = new_devices.iter().collect();
+            self.device_batteries
+                .retain(|serial, _| current.contains(serial));
+            self.battery_last_polled
+                .retain(|serial, _| current.contains(serial));
             for device in &new_devices {
                 self.reconnect_backoff.remove(device);
             }
@@ -1780,6 +1821,8 @@ impl AppView {
             self.devices.clear();
             self.unavailable_devices.clear();
             self.mdns_devices.clear();
+            self.device_batteries.clear();
+            self.battery_last_polled.clear();
             if !silent {
                 let message = list.message.unwrap_or_else(|| "unknown error".into());
                 let line = self.trf("logs.discoveryError", &[("error", &message)]);
@@ -3454,6 +3497,20 @@ impl AppView {
                     output,
                     is_emulator,
                 } => self.handle_friendly_name(serial, output, is_emulator),
+                UiMessage::Battery { device, info } => {
+                    self.battery_in_flight.remove(&device);
+                    if self.devices.contains(&device) {
+                        match info {
+                            Some(info) => {
+                                self.device_batteries.insert(device, info);
+                            }
+                            None => {
+                                self.device_batteries.remove(&device);
+                            }
+                        }
+                        cx.notify();
+                    }
+                }
                 UiMessage::ScrcpyChecked { status, drivers } => {
                     self.handle_scrcpy_checked(status, drivers, cx)
                 }

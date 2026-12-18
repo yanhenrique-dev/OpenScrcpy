@@ -91,6 +91,8 @@ export const zhTW: Translations = {
         transport: '連接方式',
 
         deviceHub: '裝置中心',
+        battery: '電池',
+        charging: '充電中',
         killAdb: '終止 ADB',
         killAdbTitle: '強制終止所有 ADB 操作',
         syncing: '同步中…',
