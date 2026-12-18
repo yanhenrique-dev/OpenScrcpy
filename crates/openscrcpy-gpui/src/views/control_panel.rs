@@ -535,6 +535,7 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
     let ratio_lock = Button::new("ratio-lock-btn")
         .ghost()
         .compact()
+        .toggled(lock_on)
         .icon(if lock_on {
             Icon::new(IconName::Lock)
         } else {
@@ -699,7 +700,8 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
                         div().flex_1().min_w_0().child(
                             gpui_kit::component::input::Input::new(&view.background_color_input)
                                 .id("cp-background-color")
-                                .aria_label(view.tr("controlPanel.backgroundColor")),
+                                .aria_label(view.tr("controlPanel.backgroundColor"))
+                                .when(invalid_color, |input| input.border_color(t.status_err)),
                         ),
                     )
                     .child(
@@ -765,8 +767,10 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         caption_text(view.tr("controlPanel.micDestIdle"), t).text_color(t.text_muted)
     } else {
         match route {
-            Some((sink, ok)) if !sink.is_empty() => caption_text(sink.clone(), t)
-                .text_color(if ok { t.status_ok } else { t.status_warn }),
+            Some((sink, ok)) if !sink.is_empty() => {
+                let label = if ok { sink } else { format!("{sink} *") };
+                caption_text(label, t).text_color(if ok { t.status_ok } else { t.status_warn })
+            }
             _ => caption_text(view.tr("controlPanel.micDestSearching"), t).text_color(t.text_muted),
         }
     };

@@ -13,15 +13,34 @@ function cargoPackageVersion(): string | undefined {
   return block?.match(/^version = "([^"]+)"$/m)?.[1];
 }
 
+function workspaceLockVersions(): string[] {
+  const entries = read('Cargo.lock').split(/\n{2,}/);
+  return ['openscrcpy-core', 'openscrcpy-gpui', 'openscrcpy-platform'].map(name => {
+    const block = entries.find(entry => entry.includes(`name = "${name}"`));
+    return block?.match(/^version = "([^"]+)"$/m)?.[1] ?? '';
+  });
+}
+
 describe('app version', () => {
-  it('matches in package.json, tauri.conf.json, Cargo.toml and Cargo.lock', () => {
+  it('matches in package.json, package-lock.json, tauri.conf.json, Cargo.toml and Cargo.lock (Tauri + GPUI)', () => {
+    const lock = JSON.parse(read('package-lock.json'));
     const versions = {
       'package.json': JSON.parse(read('package.json')).version,
+      'package-lock.json': lock.version,
+      'package-lock.json packages[""]': lock.packages?.['']?.version,
       'tauri.conf.json': JSON.parse(read('src-tauri/tauri.conf.json')).version,
-      'Cargo.toml': read('src-tauri/Cargo.toml').match(/^version = "([^"]+)"$/m)?.[1],
-      'Cargo.lock': cargoPackageVersion(),
+      'src-tauri/Cargo.toml': read('src-tauri/Cargo.toml').match(/^version = "([^"]+)"$/m)?.[1],
+      'src-tauri/Cargo.lock': cargoPackageVersion(),
+      'Cargo.toml': read('Cargo.toml').match(/^\[workspace\.package\][\s\S]*?^version = "([^"]+)"/m)?.[1],
+      ...Object.fromEntries(
+        ['openscrcpy-core', 'openscrcpy-gpui', 'openscrcpy-platform'].map((name, i) => [
+          `Cargo.lock ${name}`,
+          workspaceLockVersions()[i],
+        ]),
+      ),
     };
 
+    expect(Object.values(versions).every(Boolean)).toBe(true);
     expect(new Set(Object.values(versions)).size).toBe(1);
   });
 

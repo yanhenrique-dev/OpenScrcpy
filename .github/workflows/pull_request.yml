@@ -82,6 +82,61 @@ jobs:
           cargo install cargo-audit --locked --version 0.23.0
           cargo audit --file src-tauri/Cargo.lock
 
+  gpui-workspace:
+    runs-on: ubuntu-22.04
+    env:
+      PKG_CONFIG_ALLOW_CROSS: 1
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - name: Check generated locale files
+        run: node scripts/extract-locales.mjs --check
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache Rust
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: gpui-pr-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: gpui-pr-${{ runner.os }}-
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential pkg-config libssl-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xkb-dev \
+            libx11-dev libvulkan-dev \
+            libayatana-appindicator3-dev libasound2-dev
+
+      - name: Check Rust formatting
+        run: cargo fmt --all --check
+
+      - name: Lint workspace
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test workspace
+        run: cargo test --workspace
+
+      - name: Audit Rust dependencies
+        run: |
+          cargo install cargo-audit --locked --version 0.23.0
+          cargo audit --file Cargo.lock
+
   build-check:
     runs-on: ubuntu-22.04
     env:

@@ -45,18 +45,29 @@ the workspace build stays independent.
 | Crate | Responsibility | Must not depend on |
 | --- | --- | --- |
 | `openscrcpy-core` | config shape + normalization (`camelCase` JSON), validation allowlists, audio fallback policy, scrcpy capabilities parsing, scrcpy argument builder, adb output parsers, render-driver detection, download/checksum helpers, log ring, notification policy, diagnostic redaction, i18n (locales embedded as JSON), session generation/window-position math, process timeout helpers | Tauri, GPUI, windowing, OS-specific UI |
-| `openscrcpy-platform` | adb/scrcpy process orchestration, session registry, audio/mic sink lifecycle (pactl), downloads and app update checks, event bus, tray (ksni), global shortcuts, notifications (notify-rust), opener, single instance, KWin Wayland bridge (D-Bus), Windows grab/position helpers | GPUI widgets; Svelte |
+| `openscrcpy-platform` | adb/scrcpy process orchestration, session registry, audio/mic sink lifecycle (pactl), downloads and app update checks, event bus, tray (ksni), global shortcuts, notifications (notify-rust), opener, single instance, KWin Wayland bridge (D-Bus), platform window position/termination helpers | GPUI widgets; Svelte |
 | `openscrcpy-gpui` | theme tokens, layout, every screen/control, keyboard/focus handling, RTL layout, drag-and-drop, UI tests | Tauri APIs, Svelte |
 
 ## Status snapshot
 
 Validated in the Rust 1.98.0 toolchain on Linux:
 
-- `cargo test --workspace`: **162 tests passing**
-  (105 core + 33 platform + 24 GPUI UI/unit tests).
+- `cargo test --workspace`: **176 tests passing**
+  (105 core + 38 platform [34 unit + 4 mock-binary integration] + 33 GPUI
+  UI/unit tests).
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 - `cargo check -p openscrcpy-gpui` (without test-support) and
   `cargo build -p openscrcpy-gpui`: compile cleanly.
+- `npm test`: 36 files / 209 tests (Svelte suite plus Rust/GPUI locale,
+  config-field, updater-key, IPC and version parity guards).
+- `node scripts/extract-locales.mjs --check`: generated Rust locale JSON is
+  byte-identical to the TypeScript locale sources (also checked in CI).
+- Automated mock environment without hardware: `crates/openscrcpy-platform/tests/mock_sessions.rs`
+  plants fake `adb`/`scrcpy` executables and drives device discovery,
+  connect/pair/shell/transfers, mirror session start/stop, start-failure
+  reporting and the AAC audio-codec fallback chain end to end. Core unit tests
+  cover the remaining parsers, validation and policy; GPUI headless tests drive
+  timers, modals, focus, sticky log scroll and keyboard/combobox flows.
 - Headless visual/interaction validation on Linux: X11 under Xvfb
   (`xdotool` + screenshots), native Wayland under Sway headless (pixman +
   `grim`), and KWin Wayland headless (`kwin_wayland --virtual`, `spectacle`,
@@ -70,8 +81,11 @@ Validated in the Rust 1.98.0 toolchain on Linux:
 
 ### Core (`crates/openscrcpy-core`)
 
-- `config.rs` — `ScrcpyConfig` (54 persisted fields, camelCase wire shape,
-  lenient normalization mirroring `src/lib/config.ts` and Tauri `ScrcpyConfig`).
+- `config.rs` — `ScrcpyConfig` (49 persisted fields, camelCase wire shape,
+  lenient normalization mirroring `src/lib/config.ts` and Tauri `ScrcpyConfig`;
+  the Tauri reference struct covers 47 backend fields and omits the two UI-only
+  preferences `aspectRatioLock`/`rememberWindowPosition`, guarded by a parity
+  test).
 - `validate.rs` — allowlists and bounds for every value that becomes a process
   argument, external URL host allowlist, tray label validation.
 - `audio.rs` — audio codec/capture error classification, fallback chain.
@@ -127,7 +141,10 @@ Locale JSON files under `crates/openscrcpy-core/locales/` are generated from
   persistence (`scrcpy_config`, locale, color mode, history, background mode,
   notifications, window positions, onboarding flag), backend task dispatch on
   a tokio runtime, event/message pump, alerts, tray sync, single-instance
-  activation, polling (devices every 5 s, history reconnect every 25 s).
+  activation, polling (devices every 5 s, history reconnect every 25 s). Timers
+  and single-instance activation run in the 40 ms UI loop (`timer_tick`)
+  independently of window rendering, so polling and background mode keep
+  working while the window is idle, unfocused or minimized.
 - `combos.rs` — persistent GPUI Kit `Combobox` states for every config
   select (resolution, codec, FPS, rotation, camera/aspect, renderer, mic
   source/bitrate/codec, virtual-display preset, audio codec/source) plus the
@@ -170,7 +187,7 @@ gaps listed in the notes, **Todo** = not started.
 | DesktopPanel | `src/components/ControlPanel/DesktopPanel.svelte` | `views/control_panel.rs`, `app.rs` | Done | 2-column grid with GPUI Kit sliders for width/height/UI scaling (ratio-lock coupling + preset sync), quick presets, name/background inputs, flex-display/lock toggles, perf/bitrate |
 | MicPanel + MicMeter | `src/components/ControlPanel/MicPanel.svelte`, `MicMeter.svelte` | `views/control_panel.rs`, `app.rs` | Done | Source/bitrate/codec/denoise/default-source, destination + dB meter from bus events |
 | PerformanceGrid + selects + BitrateSlider | `src/components/ControlPanel/*` | `views/control_panel.rs` | Done | Shared GPUI Kit `Combobox` selects (`combos.rs` + `combo_row`) |
-| LogPanel | `src/components/LogPanel.svelte` | `views/log_panel.rs` | Done | Console, report export (redacted), copy, clear, expand, terminal input |
+| LogPanel | `src/components/LogPanel.svelte` | `views/log_panel.rs` | Done | Console, report export (redacted), copy, clear, expand, terminal input, sticky auto-scroll (stops jumping when scrolled up >48 px), focusable/keyboard-scrollable log region |
 | AppBehavior + SessionBehavior | `src/components/AppBehavior.svelte`, `SessionBehavior.svelte` | `views/behavior.rs` | Done | Background mode (tray error reverts + alert), notifications, session/audio/window/record switches, folder picker |
 | ShortcutsPanel | `src/components/ShortcutsPanel.svelte` | `views/behavior.rs` | Done | 8 shortcut tiles with accessible labels |
 | WindowResizeEdges / WindowButtons | `src/components/*` | GPUI Kit `TitleBar` (CSD) | Partial | Custom title bar renders window controls on client-side decorated Wayland sessions; edge resize relies on GPUI/compositor rather than explicit resize grips |
@@ -181,7 +198,7 @@ gaps listed in the notes, **Todo** = not started.
 
 | Component | Reference | GPUI counterpart | Status |
 | --- | --- | --- | --- |
-| Modal / ThemedModal / SheetModal | `Modal.svelte`, `ThemedModal.svelte`, `SheetModal.svelte` | custom overlay `modal_panel` / `backdrop` | Done — GPUI `FocusTrapElement` traps Tab/Shift-Tab per modal, opening moves focus into the dialog (code input for pairing), closing restores the previous control, Escape/backdrop rules mirror the legacy modals (progress alerts are non-dismissible); screen-reader pass remains manual |
+| Modal / ThemedModal / SheetModal | `Modal.svelte`, `ThemedModal.svelte`, `SheetModal.svelte` | custom overlay `modal_panel` / `backdrop` | Done — GPUI `FocusTrapElement` traps Tab/Shift-Tab per modal, opening focuses the primary action (`alert-action`/Got it/Continue/Download; code input for pairing), closing restores the previous control, alerts stack above all other modals and own Escape, and progress alerts render a default OK when non-progress; screen-reader pass remains manual |
 | Select | `Select.svelte` | GPUI Kit `Combobox` (`combos.rs`, `combo_select`/`combo_row`/`combo_caption_row`) | Done — searchable single-select with matching selected check, localized search/no-results copy, anchored popup and keyboard focus; options/value resync on locale, camera and renderer changes via `AppView::sync_combos` |
 | SliderRow | `SliderRow.svelte` | GPUI Kit `Slider` (`vd_slider_row` / bitrate / zoom) | Done |
 | SwitchRow | `SwitchRow.svelte` | GPUI Kit `Switch` via `switch_row` / `switch_row_state` | Done |
@@ -274,8 +291,20 @@ A component may move from **Partial** to **Done** in manual sign-off only when:
 - **Live device/desktop verification**: tray host integration (ksni), global
   shortcuts on native Wayland, native notifications, drag-and-drop and
   `prompt_for_paths`, and real adb/scrcpy/mic sessions still need a desktop
-  session with a connected device; the headless passes cover rendering,
-  interactions, CSD and the KWin D-Bus bridge only.
+  session with a connected device; the committed mock-binary integration suite
+  covers adb/scrcpy orchestration, headless passes cover rendering,
+  interactions, CSD and the KWin D-Bus bridge.
+- **Windows borderless drag**: the Tauri backend's `grab.rs`
+  (Ctrl+Alt+Shift+W drags the focused borderless mirror window on Windows) is
+  not ported to the GPUI platform crate yet; Linux remains the first target and
+  Windows still compiles without this shortcut.
+- **Handler panic boundary**: GPUI catches panics during `Render` and shows the
+  recovery card; a panic inside an event/message handler still terminates the
+  process after writing a redacted crash report (render/export diagnostics now
+  include a captured stack and platform user-agent).
+- **Update feed**: the GPUI updater checks the GitHub releases API; the legacy
+  `latest.json` manifest is only produced by the manual legacy Tauri release
+  workflow. A static-manifest fallback for API rate limits is not implemented.
 
 ## Known risks
 

@@ -36,11 +36,12 @@ describe('IPC contract', () => {
     ).toEqual({ unused: ['orphan'], unregistered: ['ghost'] });
   });
 
-  it('subscribes to every event emitted by the backend', () => {
+  it('subscribes to every event emitted by the backend and vice versa', () => {
     const emitted = emittedEvents(rustSources());
     const listened = listenedEvents(appSources());
 
     expect(emitted.filter((name) => !listened.includes(name))).toEqual([]);
+    expect(listened.filter((name) => !emitted.includes(name))).toEqual([]);
     expect(emitted).toEqual(
       expect.arrayContaining([
         'scrcpy-status',

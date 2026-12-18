@@ -120,6 +120,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                             .compact()
                             .text_color(t.log_muted)
                             .icon(Icon::new(IconName::Trash))
+                            .label(view.tr("logPanel.clear"))
                             .tooltip(view.tr("logPanel.clear"))
                             .accessibility_label(view.tr("logPanel.clear"))
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -185,6 +186,33 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         .min_h_0()
         .overflow_y_scroll()
         .track_scroll(&view.log_scroll)
+        .focusable()
+        .tab_stop(true)
+        .focus(|style| style.border_1().border_color(t.primary))
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+            let max = this.log_scroll.max_offset().y;
+            let mut offset = this.log_scroll.offset();
+            let step = px(28.);
+            let bounds_height = this.log_scroll.bounds().size.height;
+            let page = if bounds_height > step {
+                bounds_height - step
+            } else {
+                step
+            };
+            match event.keystroke.key.as_str() {
+                "up" => offset.y = (offset.y + step).min(px(0.)),
+                "down" => offset.y = (offset.y - step).max(-max),
+                "pageup" => offset.y = (offset.y + page).min(px(0.)),
+                "pagedown" => offset.y = (offset.y - page).max(-max),
+                "home" => offset.y = px(0.),
+                "end" => offset.y = -max,
+                _ => return,
+            }
+            this.log_scroll.set_offset(offset);
+            this.log_stick = max + offset.y <= px(48.);
+            cx.stop_propagation();
+            cx.notify();
+        }))
         .p_4()
         .pt_2()
         .role(Role::Log)

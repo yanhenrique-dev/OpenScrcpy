@@ -678,6 +678,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn local_scrcpy_version_times_out_on_a_hung_binary() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "openscrcpy-version-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let fake = dir.join("scrcpy");
+        std::fs::write(&fake, "#!/bin/sh\nsleep 30\n").expect("fake scrcpy");
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+        let started = std::time::Instant::now();
+        let version = get_local_scrcpy_version(Some(dir.to_string_lossy().to_string())).await;
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(version.is_none());
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    }
+
     #[test]
     fn external_urls_are_allowlisted() {
         assert!(validate::external_url("https://github.com/Genymobile/scrcpy").is_ok());

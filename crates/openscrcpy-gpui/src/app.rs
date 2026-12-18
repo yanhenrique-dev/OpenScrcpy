@@ -134,14 +134,21 @@ pub enum UiMessage {
         total: Option<u64>,
     },
     AppUpdateInstalled(Result<String, String>),
-    StartFinished(Result<(), String>),
+    StartFinished {
+        device: String,
+        result: Result<(), String>,
+    },
     StopFinished {
         device: String,
         result: Result<(), String>,
     },
+    RefreshSettled {
+        generation: u64,
+    },
     AdbConnect {
         ip: String,
         result: Result<CommandResult, String>,
+        retried: bool,
     },
     AdbPair {
         ip: String,
@@ -250,14 +257,20 @@ pub struct AppView {
     pub onboarding_open: bool,
     pub onboarding_done: bool,
     pub error_boundary: Option<String>,
+    pub error_boundary_stack: Option<String>,
     pub error_diagnostic_status: Option<String>,
     #[cfg(test)]
     pub trigger_render_panic: bool,
     pub app_version: String,
     pub app_update: Option<AppUpdate>,
     pub is_updating_app: bool,
+    pub pending_restart_at: Option<Instant>,
     pub scrcpy_update_checked: Option<String>,
     pub pending_update_restore_path: Option<String>,
+    pub manual_refresh_generation: Option<u64>,
+    pub settle_generation: Option<u64>,
+    pub window_bounds_dirty: bool,
+    pub window_bounds_change_at: Option<Instant>,
     pub sidebar_tab: SidebarTab,
     pub combos: Combos,
     pub alert: AlertState,
@@ -275,6 +288,7 @@ pub struct AppView {
     pub mic_levels: HashMap<String, i32>,
     pub log_expanded: bool,
     pub log_copied: bool,
+    pub log_stick: bool,
     pub terminal_input: Entity<InputState>,
     pub connect_ip_input: Entity<InputState>,
     pub pair_ip_input: Entity<InputState>,
@@ -289,11 +303,16 @@ pub struct AppView {
     pub vd_dpi_slider: Entity<SliderState>,
     pub focus_handle: FocusHandle,
     pub modals: ModalFocus,
+    pub alert_action_focus: FocusHandle,
+    pub help_action_focus: FocusHandle,
+    pub about_action_focus: FocusHandle,
+    pub onboarding_action_focus: FocusHandle,
     pub active_modal: Option<ModalKind>,
     pub focus_before_modal: Option<FocusHandle>,
     pub pairing_input_focused: bool,
     pub window_handle: Option<AnyWindowHandle>,
     pub window_active: bool,
+    pub window_visible: bool,
     pub tray: TrayController,
     pub tray_tx: UnboundedSender<TrayEvent>,
     pub single_instance: Option<SingleInstance>,
@@ -405,7 +424,7 @@ impl AppView {
         let vd_name_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .default_value(config.vd_name.clone().unwrap_or_default())
-                .placeholder(i18n.t("controlPanel.virtualDisplayName"))
+                .placeholder("scrcpy")
         });
         let background_color_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -481,6 +500,10 @@ impl AppView {
         let notifications = NotificationService::new(Arc::new(DesktopNotifications));
         let focus_handle = cx.focus_handle();
         let modals = ModalFocus::new(cx);
+        let alert_action_focus = cx.focus_handle();
+        let help_action_focus = cx.focus_handle();
+        let about_action_focus = cx.focus_handle();
+        let onboarding_action_focus = cx.focus_handle();
         let combos = Combos::new(window, cx);
 
         let mut view = Self {
@@ -534,14 +557,20 @@ impl AppView {
             onboarding_open: false,
             onboarding_done,
             error_boundary: None,
+            error_boundary_stack: None,
             error_diagnostic_status: None,
             #[cfg(test)]
             trigger_render_panic: false,
             app_version: APP_VERSION.to_string(),
             app_update: None,
             is_updating_app: false,
+            pending_restart_at: None,
             scrcpy_update_checked: None,
             pending_update_restore_path: None,
+            manual_refresh_generation: None,
+            settle_generation: None,
+            window_bounds_dirty: false,
+            window_bounds_change_at: None,
             sidebar_tab: SidebarTab::Usb,
             combos,
             alert: AlertState::default(),
@@ -559,6 +588,7 @@ impl AppView {
             mic_levels: HashMap::new(),
             log_expanded: false,
             log_copied: false,
+            log_stick: true,
             terminal_input,
             connect_ip_input,
             pair_ip_input,
@@ -573,11 +603,16 @@ impl AppView {
             vd_dpi_slider,
             focus_handle,
             modals,
+            alert_action_focus,
+            help_action_focus,
+            about_action_focus,
+            onboarding_action_focus,
             active_modal: None,
             focus_before_modal: None,
             pairing_input_focused: false,
             window_handle: None,
             window_active: true,
+            window_visible: true,
             tray: TrayController::new(),
             tray_tx,
             single_instance,
@@ -626,16 +661,24 @@ impl AppView {
 
         // ── Subscriptions ────────────────────────────────────────────────
         let subs = &mut view._subs;
-        subs.push(
-            cx.subscribe(&view.vd_name_input, |this, _, event: &InputEvent, cx| {
+        subs.push(cx.subscribe_in(
+            &view.vd_name_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::Change) {
                     let value = this.vd_name_input.read(cx).value().to_string();
-                    this.config.vd_name = Some(value.chars().take(64).collect());
+                    let truncated: String = value.chars().take(64).collect();
+                    if truncated != value {
+                        this.vd_name_input.update(cx, |input, cx| {
+                            input.set_value(truncated.clone(), window, cx)
+                        });
+                    }
+                    this.config.vd_name = Some(truncated);
                     this.mark_config_dirty();
                     cx.notify();
                 }
-            }),
-        );
+            },
+        ));
         subs.push(cx.subscribe(
             &view.background_color_input,
             |this, _, event: &InputEvent, cx| {
@@ -659,11 +702,18 @@ impl AppView {
                 }
             }),
         );
-        subs.push(cx.subscribe(
+        subs.push(cx.subscribe_in(
             &view.modal_code_input,
-            |this, _, event: &InputEvent, cx| match event {
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
                     this.modal_code_error = false;
+                    let value = this.modal_code_input.read(cx).value().to_string();
+                    let truncated: String = value.chars().take(6).collect();
+                    if truncated != value {
+                        this.modal_code_input
+                            .update(cx, |input, cx| input.set_value(truncated, window, cx));
+                    }
                     cx.notify();
                 }
                 InputEvent::PressEnter { .. } => {
@@ -709,12 +759,19 @@ impl AppView {
                 _ => {}
             },
         ));
-        subs.push(cx.subscribe(
+        subs.push(cx.subscribe_in(
             &view.pair_code_input,
-            |this, _, event: &InputEvent, cx| match event {
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
                     if this.pair_error.take().is_some() {
                         cx.notify();
+                    }
+                    let value = this.pair_code_input.read(cx).value().to_string();
+                    let truncated: String = value.chars().take(6).collect();
+                    if truncated != value {
+                        this.pair_code_input
+                            .update(cx, |input, cx| input.set_value(truncated, window, cx));
                     }
                 }
                 InputEvent::PressEnter { .. } => {
@@ -821,8 +878,9 @@ impl AppView {
                 cx.stop_propagation();
             }
         }));
-        subs.push(cx.on_app_quit(|this, _cx| {
+        subs.push(cx.on_app_quit(|this, cx| {
             this.persist_config();
+            this.persist_window_geometry(cx);
             let state = this.state.clone();
             async move {
                 session::teardown_sessions(&state);
@@ -834,6 +892,21 @@ impl AppView {
                 cx.refresh_windows();
                 cx.notify();
             }
+        }));
+        subs.push(cx.observe_window_activation(window, |this, window, cx| {
+            this.window_active = window.is_window_active();
+            cx.notify();
+        }));
+        subs.push(
+            cx.observe_window_visibility(window, |this, visibility, _window, cx| {
+                this.window_visible = visibility.is_visible();
+                cx.notify();
+            }),
+        );
+        subs.push(cx.observe_window_bounds(window, |this, _window, cx| {
+            this.window_bounds_dirty = true;
+            this.window_bounds_change_at = Some(Instant::now());
+            cx.notify();
         }));
 
         window.focus(&view.focus_handle, cx);
@@ -881,23 +954,119 @@ impl AppView {
                         messages.push(message);
                     }
                 }
-                if !messages.is_empty()
-                    && let Some(entity) = this.upgrade()
-                {
-                    entity.update(cx, |view, cx| {
+                let Some(entity) = this.upgrade() else {
+                    break;
+                };
+                entity.update(cx, |view, cx| {
+                    if !messages.is_empty() {
                         view.handle_messages(messages, cx);
                         cx.notify();
-                    });
-                }
-                if this.upgrade().is_none() {
-                    break;
-                }
+                    }
+                    view.timer_tick(cx);
+                });
                 cx.background_executor()
                     .timer(Duration::from_millis(40))
                     .await;
             }
         })
         .detach();
+    }
+
+    /// Runs timers and background bookkeeping independently of window
+    /// rendering. Called every 40 ms by the UI loop so polling, reconnect,
+    /// update checks and single-instance activation keep working while the
+    /// window is idle, unfocused or minimized.
+    pub fn timer_tick(&mut self, cx: &mut Context<Self>) {
+        if self
+            .single_instance
+            .as_ref()
+            .is_some_and(|instance| instance.take_activation())
+        {
+            self.present_window(cx);
+        }
+        if self.config_dirty
+            && self
+                .config_change_at
+                .is_some_and(|at| at.elapsed() >= Duration::from_millis(250))
+        {
+            self.persist_config();
+        }
+        if self.window_bounds_dirty
+            && self
+                .window_bounds_change_at
+                .is_some_and(|at| at.elapsed() >= Duration::from_millis(350))
+        {
+            self.persist_window_geometry(cx);
+            self.window_bounds_dirty = false;
+            self.window_bounds_change_at = None;
+        }
+        if self.log_copied
+            && self
+                .log_copied_at
+                .is_some_and(|at| at.elapsed() >= Duration::from_millis(1500))
+        {
+            self.log_copied = false;
+            self.log_copied_at = None;
+            cx.notify();
+        }
+        if let Some(at) = self.pending_restart_at
+            && Instant::now() >= at
+        {
+            self.pending_restart_at = None;
+            self.persist_config();
+            self.persist_window_geometry(cx);
+            match crate::restart_process() {
+                Ok(()) => cx.quit(),
+                Err(error) => {
+                    self.show_alert(
+                        self.tr("alerts.updateInstallFailedTitle"),
+                        self.trf("alerts.updateInstallFailedMsg", &[("error", &error)]),
+                        "error",
+                    );
+                    cx.notify();
+                }
+            }
+            return;
+        }
+
+        // Paused discovery only while the window is hidden/minimized and there
+        // is no background mode, notifications or running session (mirrors
+        // `document.visibilityState !== 'hidden'` in Svelte; an unfocused but
+        // visible window keeps polling).
+        let should_poll = self.window_visible
+            || self.background_mode
+            || self.notifications_enabled
+            || !self.running_devices.is_empty();
+        if should_poll && self.last_poll.elapsed() >= Duration::from_secs(5) {
+            self.last_poll = Instant::now();
+            if !self.is_refreshing {
+                // Polling must not flip the manual refresh button into its
+                // "Syncing…" state every five seconds.
+                self.refresh_devices(cx, false, true);
+            }
+        }
+        let waiting_pairing = self.window_visible
+            && self
+                .pairing_target
+                .as_ref()
+                .is_some_and(|target| !target.service.contains("_adb-tls-pairing"));
+        if waiting_pairing
+            && self.last_pair_poll.elapsed() >= Duration::from_secs(2)
+            && !self.is_refreshing
+        {
+            self.last_pair_poll = Instant::now();
+            self.refresh_devices(cx, false, true);
+        }
+        if should_poll && self.last_reconnect.elapsed() >= Duration::from_secs(25) {
+            self.last_reconnect = Instant::now();
+            self.try_reconnect_history(cx);
+        }
+        if (self.background_mode || self.notifications_enabled)
+            && self.last_update_check.elapsed() >= Duration::from_secs(6 * 60 * 60)
+        {
+            self.last_update_check = Instant::now();
+            self.check_app_update(cx, true);
+        }
     }
 
     /// Keeps the virtual-display sliders in sync when the dimensions change
@@ -952,27 +1121,10 @@ impl AppView {
 
     pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.window_active = window.is_window_active();
+        self.window_visible = window.is_visible();
         self.sync_vd_sliders(window, cx);
         self.sync_combos(window, cx);
         self.sync_modal_focus(window, cx);
-        if self
-            .single_instance
-            .as_ref()
-            .is_some_and(|instance| instance.take_activation())
-        {
-            self.present_window(cx);
-        }
-        if self.config_dirty {
-            // The debounce must keep rendering until it fires; otherwise a
-            // config change with no later UI event would never be persisted.
-            window.request_animation_frame();
-            if self
-                .config_change_at
-                .is_some_and(|at| at.elapsed() >= Duration::from_millis(250))
-            {
-                self.persist_config();
-            }
-        }
         if self.clear_terminal_input {
             self.clear_terminal_input = false;
             self.terminal_input
@@ -989,14 +1141,20 @@ impl AppView {
                 .update(cx, |input, cx| input.set_value("", window, cx));
         }
 
-        // Follow the console tail and drive the 2 s "live" pulse.
+        // Follow the console tail only while the user is near the bottom, and
+        // drive the 2 s "live" pulse.
+        let max_scroll = self.log_scroll.max_offset().y;
+        let offset = self.log_scroll.offset().y;
+        self.log_stick = max_scroll + offset <= px(48.);
         let latest_log = self.logs.logs().last().map(|entry| entry.id).unwrap_or(0);
         if latest_log != self.last_log_id {
             if latest_log > self.last_log_id {
                 self.log_live_until = Some(Instant::now() + Duration::from_secs(2));
+                if self.log_stick {
+                    self.log_scroll.scroll_to_bottom();
+                }
             }
             self.last_log_id = latest_log;
-            self.log_scroll.scroll_to_bottom();
         }
         if let Some(until) = self.log_live_until {
             if Instant::now() < until {
@@ -1006,51 +1164,23 @@ impl AppView {
             }
         }
         if self.log_copied {
+            window.request_animation_frame();
+        }
+        if self.config_dirty {
+            // Fallback animation while the debounced save is pending; the UI
+            // loop also persists it independently of rendering.
+            window.request_animation_frame();
+        }
+        if self.window_bounds_dirty {
+            window.request_animation_frame();
             if self
-                .log_copied_at
-                .is_some_and(|at| at.elapsed() >= Duration::from_millis(1500))
+                .window_bounds_change_at
+                .is_some_and(|at| at.elapsed() >= Duration::from_millis(350))
             {
-                self.log_copied = false;
-                self.log_copied_at = None;
-            } else {
-                window.request_animation_frame();
+                crate::save_main_window_geometry(&self.store, window);
+                self.window_bounds_dirty = false;
+                self.window_bounds_change_at = None;
             }
-        }
-
-        // Legacy paused discovery when hidden with no background mode,
-        // notifications or running sessions.
-        let should_poll = self.window_active
-            || self.background_mode
-            || self.notifications_enabled
-            || !self.running_devices.is_empty();
-        if should_poll && self.last_poll.elapsed() >= Duration::from_secs(5) {
-            self.last_poll = Instant::now();
-            if !self.is_refreshing {
-                // Polling must not flip the manual refresh button into its
-                // "Syncing…" state every five seconds.
-                self.refresh_devices(cx, false, true);
-            }
-        }
-        let waiting_pairing = self
-            .pairing_target
-            .as_ref()
-            .is_some_and(|target| !target.service.contains("_adb-tls-pairing"));
-        if waiting_pairing
-            && self.last_pair_poll.elapsed() >= Duration::from_secs(2)
-            && !self.is_refreshing
-        {
-            self.last_pair_poll = Instant::now();
-            self.refresh_devices(cx, false, true);
-        }
-        if self.last_reconnect.elapsed() >= Duration::from_secs(25) {
-            self.last_reconnect = Instant::now();
-            self.try_reconnect_history(cx);
-        }
-        if (self.background_mode || self.notifications_enabled)
-            && self.last_update_check.elapsed() >= Duration::from_secs(6 * 60 * 60)
-        {
-            self.last_update_check = Instant::now();
-            self.check_app_update(cx, true);
         }
         if self.is_downloading {
             window.request_animation_frame();
@@ -1063,16 +1193,18 @@ impl AppView {
     }
 
     pub fn active_modal(&self) -> Option<ModalKind> {
-        if self.show_about {
-            Some(ModalKind::About)
-        } else if self.show_help {
-            Some(ModalKind::Help)
+        // Matches the legacy stacking order: alert (z 300, rendered last) >
+        // pairing modal (z 300) > onboarding (z 200) > help/about (z 100).
+        if self.alert.open {
+            Some(ModalKind::Alert)
         } else if self.pairing_target.is_some() {
             Some(ModalKind::Pairing)
         } else if self.onboarding_open {
             Some(ModalKind::Onboarding)
-        } else if self.alert.open {
-            Some(ModalKind::Alert)
+        } else if self.show_help {
+            Some(ModalKind::Help)
+        } else if self.show_about {
+            Some(ModalKind::About)
         } else {
             None
         }
@@ -1080,6 +1212,20 @@ impl AppView {
 
     pub fn modal_focus_handle(&self, kind: ModalKind) -> &FocusHandle {
         self.modals.handle(kind)
+    }
+
+    /// The element that receives initial focus for a modal, mirroring the
+    /// legacy `[data-autofocus]` primary actions.
+    fn modal_initial_focus(&self, kind: ModalKind) -> Option<&FocusHandle> {
+        match kind {
+            ModalKind::Alert if self.alert.open && self.alert.progress.is_none() => {
+                Some(&self.alert_action_focus)
+            }
+            ModalKind::Help => Some(&self.help_action_focus),
+            ModalKind::About => Some(&self.about_action_focus),
+            ModalKind::Onboarding => Some(&self.onboarding_action_focus),
+            _ => None,
+        }
     }
 
     /// Moves focus into a newly opened modal (with the focus trap container
@@ -1091,7 +1237,10 @@ impl AppView {
             match (self.active_modal, current) {
                 (None, Some(kind)) => {
                     self.focus_before_modal = window.focused(cx);
-                    let handle = self.modals.handle(kind).clone();
+                    let handle = self
+                        .modal_initial_focus(kind)
+                        .cloned()
+                        .unwrap_or_else(|| self.modals.handle(kind).clone());
                     handle.focus(window, cx);
                 }
                 (Some(_), None) => {
@@ -1102,7 +1251,10 @@ impl AppView {
                     restore.focus(window, cx);
                 }
                 (Some(_), Some(kind)) => {
-                    let handle = self.modals.handle(kind).clone();
+                    let handle = self
+                        .modal_initial_focus(kind)
+                        .cloned()
+                        .unwrap_or_else(|| self.modals.handle(kind).clone());
                     handle.focus(window, cx);
                 }
                 _ => {}
@@ -1144,6 +1296,15 @@ impl AppView {
                 None
             },
         );
+    }
+
+    pub(crate) fn persist_window_geometry(&self, cx: &mut Context<Self>) {
+        if let Some(handle) = self.window_handle {
+            let store = self.store.clone();
+            let _ = handle.update(cx, |_, window, _| {
+                crate::save_main_window_geometry(store.as_ref(), window);
+            });
+        }
     }
 
     pub fn persist_window_positions(&self) {
@@ -1235,10 +1396,6 @@ impl AppView {
         });
         self.modal_code_input.update(cx, |input, cx| {
             input.set_placeholder(code_placeholder, window, cx)
-        });
-        let vd_name_placeholder = self.tr("controlPanel.virtualDisplayName");
-        self.vd_name_input.update(cx, |input, cx| {
-            input.set_placeholder(vd_name_placeholder, window, cx)
         });
         if self.background_mode {
             self.sync_tray();
@@ -1417,11 +1574,23 @@ impl AppView {
         self.device_request_generation
     }
 
+    fn sync_refreshing(&mut self) {
+        self.is_refreshing =
+            self.manual_refresh_generation.is_some() || self.settle_generation.is_some();
+    }
+
     pub fn refresh_devices(&mut self, cx: &mut Context<Self>, manual: bool, silent: bool) {
-        if manual {
-            self.is_refreshing = true;
+        // Mirrors the Svelte refresh lease: a manual/auto-settled refresh owns
+        // discovery while it is running, and a manual refresh is skipped while
+        // busy instead of orphaning the busy state.
+        if self.is_refreshing {
+            return;
         }
         let generation = self.begin_device_request();
+        if manual {
+            self.manual_refresh_generation = Some(generation);
+            self.sync_refreshing();
+        }
         let tx = self.ui_tx.clone();
         let path = self.custom_path();
         let rt = self.rt.clone();
@@ -1451,7 +1620,12 @@ impl AppView {
         cx: &mut Context<Self>,
         initial_delay: Duration,
     ) {
+        if self.is_refreshing {
+            return;
+        }
         let generation = self.begin_device_request();
+        self.settle_generation = Some(generation);
+        self.sync_refreshing();
         let tx = self.ui_tx.clone();
         let path = self.custom_path();
         let rt = self.rt.clone();
@@ -1467,11 +1641,21 @@ impl AppView {
                 } else {
                     Some(devices::get_mdns_devices(path.clone()).await)
                 };
-                let snapshot = format!(
-                    "{:?}|{:?}",
-                    list.devices,
-                    mdns.as_ref().map(|result| result.services.clone())
-                );
+                let filtered_mdns: Vec<_> = mdns
+                    .as_ref()
+                    .map(|result| {
+                        result
+                            .services
+                            .iter()
+                            .filter(|service| {
+                                service.service.contains("_adb-tls-connect")
+                                    || service.service.contains("_adb-tls-pairing")
+                            })
+                            .cloned()
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                let snapshot = format!("{:?}|{:?}", list.devices, filtered_mdns);
                 let _ = tx.send(UiMessage::Devices {
                     list,
                     mdns,
@@ -1485,6 +1669,7 @@ impl AppView {
                 previous = Some(snapshot);
                 tokio::time::sleep(Duration::from_secs(2)).await;
             }
+            let _ = tx.send(UiMessage::RefreshSettled { generation });
         });
         cx.notify();
     }
@@ -1521,13 +1706,16 @@ impl AppView {
         generation: u64,
         cx: &mut Context<Self>,
     ) {
+        // Clear a manual refresh even when its response was superseded, so the
+        // refresh button and polling can never get stuck in "Syncing…".
+        if manual && self.manual_refresh_generation == Some(generation) {
+            self.manual_refresh_generation = None;
+            self.sync_refreshing();
+        }
         // Ignore responses from superseded requests so a slow poll cannot
         // overwrite a newer manual refresh or connection result.
         if generation != self.device_request_generation {
             return;
-        }
-        if manual {
-            self.is_refreshing = false;
         }
         if !list.error {
             let new_devices = list.devices.clone();
@@ -1826,6 +2014,7 @@ impl AppView {
             {
                 retry = true;
             }
+            let retried = retry;
             if retry {
                 let disconnect = format!("adb disconnect {}", target_owned);
                 let _ = devices::run_terminal_command(None, disconnect, path.clone()).await;
@@ -1835,6 +2024,7 @@ impl AppView {
             let _ = tx.send(UiMessage::AdbConnect {
                 ip: target_owned,
                 result: res,
+                retried,
             });
         });
         cx.notify();
@@ -1844,9 +2034,16 @@ impl AppView {
         &mut self,
         ip: String,
         result: Result<CommandResult, String>,
+        retried: bool,
         cx: &mut Context<Self>,
     ) {
         self.connecting = false;
+        if retried {
+            self.logs.add(
+                self.tr("logs.connectionFailedRetrying"),
+                Some(openscrcpy_core::logs::LogLevel::Warn),
+            );
+        }
         match result {
             Ok(res) if res.success => {
                 self.connect_error = None;
@@ -2002,14 +2199,22 @@ impl AppView {
     }
 
     pub fn kill_adb(&mut self, cx: &mut Context<Self>) {
+        let refresh = !self.is_refreshing;
+        let generation = if refresh {
+            self.begin_device_request()
+        } else {
+            self.device_request_generation
+        };
         let tx = self.ui_tx.clone();
         let rt = self.rt.clone();
         let state = self.state.clone();
         let path = self.custom_path();
         let refresh_tx = tx.clone();
-        let generation = self.begin_device_request();
         rt.spawn(async move {
             let _ = devices::kill_adb(&state.events, path.clone()).await;
+            if !refresh {
+                return;
+            }
             let list = devices::get_devices(path.clone()).await;
             let mdns = if list.error {
                 None
@@ -2357,7 +2562,7 @@ impl AppView {
         let state = self.state.clone();
         rt.spawn(async move {
             let result = session::run_scrcpy(&state, config).await;
-            let _ = tx.send(UiMessage::StartFinished(result));
+            let _ = tx.send(UiMessage::StartFinished { device, result });
         });
         cx.notify();
     }
@@ -2493,6 +2698,7 @@ impl AppView {
         self.is_downloading = false;
         self.download_error = None;
         self.download_progress = 100;
+        self.pending_update_restore_path = None;
         self.check_scrcpy(cx, None);
         self.refresh_devices_until_settled(cx, Duration::ZERO);
     }
@@ -2716,8 +2922,8 @@ impl AppView {
         self.is_updating_app = true;
         self.alert = AlertState {
             open: true,
-            title: self.tr("alerts.newAppVersionTitle"),
-            message: self.tr("alerts.updateDownloadingMsg"),
+            title: self.tr("header.autoDownloading"),
+            message: self.trf("header.autoProgress", &[("p", "0")]),
             kind: "info".into(),
             eyebrow: Some(format!("v{} → v{}", self.app_version, info.latest)),
             progress: Some(0.0),
@@ -2750,15 +2956,20 @@ impl AppView {
         let percent = total
             .filter(|total| *total > 0)
             .map(|total| (downloaded as f32 / total as f32 * 100.0).clamp(0.0, 100.0));
-        self.alert.progress = Some(percent.unwrap_or(0.0));
-        self.alert.progress_detail = Some(match total {
-            Some(total) if total > 0 => format!(
-                "{:.1} / {:.1} MB",
-                downloaded as f64 / 1_048_576.0,
-                total as f64 / 1_048_576.0
-            ),
-            _ => format!("{:.1} MB", downloaded as f64 / 1_048_576.0),
-        });
+        let p = percent.map(|value| value.round() as u32).unwrap_or(0);
+        self.alert.title = self.tr("header.autoDownloading");
+        self.alert.message = self.trf("header.autoProgress", &[("p", &p.to_string())]);
+        self.alert.progress = Some(p as f32 / 100.0);
+        self.alert.progress_detail = match total {
+            Some(total) if total > 0 => Some(self.trf(
+                "header.autoProgressDetail",
+                &[
+                    ("done", &format!("{:.1}", downloaded as f64 / 1_048_576.0)),
+                    ("total", &format!("{:.1}", total as f64 / 1_048_576.0)),
+                ],
+            )),
+            _ => None,
+        };
         cx.notify();
     }
 
@@ -2769,21 +2980,15 @@ impl AppView {
     ) {
         self.is_updating_app = false;
         match result {
-            Ok(path) => {
-                self.logs.add(
-                    format!("[SYSTEM] App update installed at {path}. Restarting..."),
-                    Some(openscrcpy_core::logs::LogLevel::System),
-                );
-                match crate::restart_process() {
-                    Ok(()) => cx.quit(),
-                    Err(error) => {
-                        self.show_alert(
-                            self.tr("alerts.updateInstallFailedTitle"),
-                            self.trf("alerts.updateInstallFailedMsg", &[("error", &error)]),
-                            "error",
-                        );
-                    }
-                }
+            Ok(_path) => {
+                self.alert = AlertState {
+                    open: true,
+                    title: self.tr("header.autoInstalled"),
+                    message: self.tr("header.autoRestarting"),
+                    kind: "success".into(),
+                    ..AlertState::default()
+                };
+                self.pending_restart_at = Some(Instant::now() + Duration::from_millis(1200));
             }
             Err(error) => {
                 self.show_alert(
@@ -2893,12 +3098,20 @@ impl AppView {
                 .as_deref()
                 .unwrap_or("Unknown render error"),
         );
+        let stack = redact_diagnostic_text(self.error_boundary_stack.as_deref().unwrap_or(""));
+        let user_agent = format!(
+            "OpenScrcpy GPUI {} ({}/{})",
+            self.app_version,
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        );
         let data = serde_json::json!({
             "timestamp": chrono::Utc::now().to_rfc3339(),
             "appVersion": self.app_version,
+            "userAgent": user_agent,
             "localStorage": snapshot,
             "error": error,
-            "stack": "",
+            "stack": stack,
             "logs": logs,
         });
         let file_name = format!(
@@ -2925,6 +3138,8 @@ impl AppView {
     }
 
     pub fn restart_app(&mut self, cx: &mut Context<Self>) {
+        self.persist_config();
+        self.persist_window_geometry(cx);
         match crate::restart_process() {
             Ok(()) => cx.quit(),
             Err(error) => {
@@ -2997,11 +3212,6 @@ impl AppView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.show_settings_menu && key == "escape" {
-            self.show_settings_menu = false;
-            cx.notify();
-            return true;
-        }
         if self.alert.open && key == "escape" {
             // Progress alerts own the modal until the install finishes, like
             // the legacy ThemedModal (closeOnEscape disabled while progress).
@@ -3009,6 +3219,11 @@ impl AppView {
                 self.close_alert();
                 cx.notify();
             }
+            return true;
+        }
+        if self.pairing_target.is_some() && key == "escape" {
+            self.pairing_target = None;
+            cx.notify();
             return true;
         }
         if self.onboarding_open && key == "escape" {
@@ -3026,8 +3241,8 @@ impl AppView {
             cx.notify();
             return true;
         }
-        if self.pairing_target.is_some() && key == "escape" {
-            self.pairing_target = None;
+        if self.show_settings_menu && key == "escape" {
+            self.show_settings_menu = false;
             cx.notify();
             return true;
         }
@@ -3216,8 +3431,7 @@ impl AppView {
             let failed = data.reason.as_deref() == Some("error")
                 || (data.reason.as_deref() == Some("exited") && data.success == Some(false));
             if failed {
-                let name = self.friendly_name(&device);
-                self.notify(CoreNotification::SessionEnded, &name);
+                self.notify(CoreNotification::SessionEnded, &device);
             }
         }
         cx.notify();
@@ -3254,22 +3468,24 @@ impl AppView {
                 UiMessage::AppUpdateInstalled(result) => {
                     self.handle_app_update_installed(result, cx)
                 }
-                UiMessage::StartFinished(result) => {
+                UiMessage::StartFinished { device, result } => {
                     self.is_starting = false;
                     if let Err(error) = result {
                         let line = self.trf("logs.failedToStartScrcpy", &[("error", &error)]);
                         self.logs
                             .add(line, Some(openscrcpy_core::logs::LogLevel::Err));
-                        let device = self.active_device.clone();
-                        if !device.is_empty() {
-                            let name = self.friendly_name(&device);
-                            self.notify(CoreNotification::SessionFailed, &name);
-                        }
+                        self.notify(CoreNotification::SessionFailed, &device);
                         self.show_alert(
                             self.tr("alerts.startFailedTitle"),
                             self.trf("alerts.startFailedMsg", &[("error", &error)]),
                             "error",
                         );
+                    }
+                }
+                UiMessage::RefreshSettled { generation } => {
+                    if self.settle_generation == Some(generation) {
+                        self.settle_generation = None;
+                        self.sync_refreshing();
                     }
                 }
                 UiMessage::StopFinished { device, result } => {
@@ -3286,7 +3502,11 @@ impl AppView {
                         self.started_mode_by_device.remove(&device);
                     }
                 }
-                UiMessage::AdbConnect { ip, result } => self.handle_adb_connect(ip, result, cx),
+                UiMessage::AdbConnect {
+                    ip,
+                    result,
+                    retried,
+                } => self.handle_adb_connect(ip, result, retried, cx),
                 UiMessage::AdbPair { ip, result } => self.handle_adb_pair(ip, result, cx),
                 UiMessage::Wireless(result) => self.handle_wireless(result, cx),
                 UiMessage::DeviceOp(res) => {

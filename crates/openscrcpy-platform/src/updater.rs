@@ -352,23 +352,49 @@ pub async fn download_and_install_app_update(
 
 /// Cleans release notes for display in the update modal (strips Markdown
 /// markers the same way the Svelte engine store did).
+/// Cleans GitHub release notes for display, matching the Svelte
+/// `openAppUpdateModal` pipeline:
+/// - strips 1–4 leading `#` headings and one leading `>` quote per line,
+/// - removes `*` and backticks,
+/// - drops empty lines, "What's changed" and any "Full changelog: …" line.
 pub fn clean_release_notes(notes: &str) -> String {
     let stripped: Vec<String> = notes
         .lines()
         .map(|line| {
-            let line = line.trim_start_matches(['#', '>']).trim();
-            line.replace(['*', '`'], "")
+            let trimmed = line.trim_start();
+            let hash_count = trimmed.chars().take_while(|c| *c == '#').count();
+            let mut rest = if hash_count > 0 {
+                let mut chars = trimmed.chars();
+                for _ in 0..hash_count.min(4) {
+                    chars.next();
+                }
+                // `/^#{1,4}\s?/` consumes at most one whitespace character.
+                if chars.clone().next().is_some_and(char::is_whitespace) {
+                    chars.next();
+                }
+                chars.as_str()
+            } else {
+                trimmed
+            };
+            if let Some(after) = rest.strip_prefix('>') {
+                rest = after
+                    .strip_prefix(|c: char| c.is_whitespace())
+                    .unwrap_or(after);
+            }
+            rest.replace(['*', '`'], "").trim().to_string()
         })
-        .map(|line| line.trim().to_string())
         .filter(|line| !line.is_empty())
         .filter(|line| {
             let lower = line.to_lowercase();
-            lower != "what's changed" && lower != "whats changed" && lower != "full changelog:"
+            let whats_changed = lower == "what's changed" || lower == "whats changed";
+            !whats_changed && !lower.starts_with("full changelog:")
         })
         .collect();
     let joined = stripped.join("\n");
     let trimmed = joined.trim();
-    if trimmed.eq_ignore_ascii_case("see the assets below for the release.") {
+    let placeholder = trimmed.to_lowercase();
+    let placeholder = placeholder.strip_suffix('.').unwrap_or(&placeholder);
+    if placeholder == "see the assets below for the release" {
         String::new()
     } else {
         trimmed.to_string()
@@ -381,10 +407,17 @@ mod tests {
 
     #[test]
     fn cleans_release_notes() {
-        let notes = "# What's changed\n- **Fix** `audio`\n> note\n\nFull changelog:";
-        assert_eq!(clean_release_notes(notes), "- Fix audio\nnote");
+        let notes = "# What's changed\n- **Fix** `audio`\n> note\n\nFull changelog: https://example.test/x\n#### Heading\n##### Keep one hash";
+        assert_eq!(
+            clean_release_notes(notes),
+            "- Fix audio\nnote\nHeading\n# Keep one hash"
+        );
         assert_eq!(
             clean_release_notes("See the assets below for the release."),
+            ""
+        );
+        assert_eq!(
+            clean_release_notes("see the assets below for the release"),
             ""
         );
     }

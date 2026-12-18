@@ -122,7 +122,11 @@ npm run tauri build -- --config src-tauri/tauri.local.conf.json
 
 ```bash
 npm run lint          # TypeScript + Svelte checks
-npm test              # frontend tests (Vitest)
+npm test              # frontend tests + Rust/GPUI parity guards (Vitest)
+npm run check:locales # generated Rust locale JSON matches src/i18n/locales
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace # core + platform (mock adb/scrcpy) + GPUI headless tests
 (cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test)
 ```
 
@@ -139,8 +143,9 @@ is never written by the release bot.
 The manual and automated release steps are documented in
 [docs/RELEASING.md](docs/RELEASING.md).
 
-The app version must match in `package.json`, `src-tauri/tauri.conf.json`,
-`src-tauri/Cargo.toml` and `src-tauri/Cargo.lock`.
+The app version must match in `package.json`, `package-lock.json`,
+`src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`,
+root `Cargo.toml` and root `Cargo.lock`.
 `scripts/__tests__/version-consistency.test.ts` enforces it.
 The live updater manifest is generated at release time;
 `scripts/__tests__/fixtures/latest.json` is only a fixture for the tests.

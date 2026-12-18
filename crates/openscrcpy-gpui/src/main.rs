@@ -58,15 +58,12 @@ pub(crate) fn save_main_window_geometry(store: &FileStore, window: &Window) {
     let maximized = window.is_maximized();
     let bounds = window.bounds();
     if maximized {
-        let mut state = load_main_window_state(store).unwrap_or(MainWindowState {
-            width: bounds.size.width.as_f32() as f64,
-            height: bounds.size.height.as_f32() as f64,
-            x: bounds.origin.x.as_f32() as f64,
-            y: bounds.origin.y.as_f32() as f64,
-            maximized: true,
-        });
-        state.maximized = true;
-        save_main_window_state(store, &state);
+        // Preserve the previous normal bounds; when there is no history yet
+        // (first run starts maximized), keep the default until unmaximized.
+        if let Some(mut state) = load_main_window_state(store) {
+            state.maximized = true;
+            save_main_window_state(store, &state);
+        }
     } else {
         save_main_window_state(
             store,
@@ -99,7 +96,16 @@ fn write_crash_report(app_data_dir: &std::path::Path, message: &str) {
     let report = serde_json::json!({
         "timestamp": chrono::Utc::now().to_rfc3339(),
         "appVersion": env!("CARGO_PKG_VERSION"),
+        "userAgent": format!(
+            "OpenScrcpy GPUI {} ({}/{})",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        ),
         "error": openscrcpy_core::storage::redact_diagnostic_text(message),
+        "stack": openscrcpy_core::storage::redact_diagnostic_text(
+            &std::backtrace::Backtrace::force_capture().to_string()
+        ),
     });
     let path = app_data_dir.join(format!("openscrcpy-crash-{timestamp}.json"));
     if let Some(parent) = path.parent() {
@@ -233,6 +239,8 @@ fn main() {
                     window.on_window_should_close(cx, move |window, cx| {
                         let background = view_for_close.read(cx).background_active();
                         if background {
+                            let store = view_for_close.read(cx).store.clone();
+                            save_main_window_geometry(store.as_ref(), window);
                             window.minimize_window();
                             return false;
                         }

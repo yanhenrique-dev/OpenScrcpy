@@ -304,23 +304,6 @@ pub fn detect_locale(stored: Option<&str>, system_tags: &[String]) -> Locale {
 mod tests {
     use super::*;
 
-    fn all_leaf_keys(value: &Value, prefix: &str, out: &mut Vec<String>) {
-        if let Value::Object(map) = value {
-            for (key, child) in map {
-                let path = if prefix.is_empty() {
-                    key.clone()
-                } else {
-                    format!("{prefix}.{key}")
-                };
-                if child.is_object() {
-                    all_leaf_keys(child, &path, out);
-                } else {
-                    out.push(path);
-                }
-            }
-        }
-    }
-
     #[test]
     fn translates_from_the_english_base() {
         let i18n = I18n::new(Locale::En);
@@ -333,28 +316,87 @@ mod tests {
     }
 
     #[test]
-    fn loads_protuguese_bundle_and_falls_back_to_english() {
+    fn loads_protuguese_bundle() {
         let i18n = I18n::new(Locale::PtBr);
         assert_eq!(i18n.t("controlPanel.micBridgeTitle"), "Ponte de Microfone");
         assert_eq!(
             i18n.tf("logs.newDeviceDiscovered", &[("device", "phone")]),
-            i18n.t("logs.newDeviceDiscovered")
-                .replace("{device}", "phone")
+            "[SYSTEM] Novo dispositivo descoberto: phone"
         );
+        assert_eq!(i18n.t("missing.key"), "missing.key");
+    }
+
+    fn flatten_leaves(
+        value: &Value,
+        prefix: &str,
+        out: &mut std::collections::BTreeMap<String, String>,
+    ) {
+        if let Value::Object(map) = value {
+            for (key, child) in map {
+                let path = if prefix.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{prefix}.{key}")
+                };
+                if child.is_object() {
+                    flatten_leaves(child, &path, out);
+                } else if let Some(text) = child.as_str() {
+                    out.insert(path, text.to_string());
+                }
+            }
+        }
+    }
+
+    fn placeholders(text: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut rest = text;
+        while let Some(start) = rest.find('{') {
+            let after = &rest[start + 1..];
+            let Some(end) = after.find('}') else { break };
+            let key = &after[..end];
+            if !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                out.push(key.to_string());
+            }
+            rest = &after[end + 1..];
+        }
+        out.sort();
+        out
     }
 
     #[test]
     fn every_locale_covers_every_english_key() {
-        let mut english_keys = Vec::new();
-        all_leaf_keys(english(), "", &mut english_keys);
-        assert!(!english_keys.is_empty());
+        let mut english_leaves = std::collections::BTreeMap::new();
+        flatten_leaves(english(), "", &mut english_leaves);
+        assert!(english_leaves.len() > 300);
+
         for locale in Locale::ALL {
-            let bundle = translations_for(locale);
-            for key in &english_keys {
-                let localized = resolve_by_path(bundle, key);
+            // Check the raw JSON, not the deep-merged view, so a missing or
+            // empty translation cannot hide behind the English fallback.
+            let raw: Value = serde_json::from_str(locale_json(locale))
+                .unwrap_or_else(|error| panic!("{} is invalid JSON: {error}", locale.code()));
+            let mut leaves = std::collections::BTreeMap::new();
+            flatten_leaves(&raw, "", &mut leaves);
+
+            for (key, english_text) in &english_leaves {
+                let localized = leaves
+                    .get(key)
+                    .unwrap_or_else(|| panic!("{} is missing {key}", locale.code()));
                 assert!(
-                    localized.is_some_and(|text| !text.is_empty()),
-                    "{} is missing {key}",
+                    !localized.trim().is_empty(),
+                    "{} has an empty {key}",
+                    locale.code()
+                );
+                assert_eq!(
+                    placeholders(localized),
+                    placeholders(english_text),
+                    "{} changes placeholders in {key}",
+                    locale.code()
+                );
+            }
+            for key in leaves.keys() {
+                assert!(
+                    english_leaves.contains_key(key),
+                    "{} has an extra key not in English: {key}",
                     locale.code()
                 );
             }

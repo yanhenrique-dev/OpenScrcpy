@@ -143,6 +143,7 @@ fn alert_overlay_renders_and_closes(cx: &mut TestAppContext) {
             Some(gpui_kit::Role::Dialog)
         );
         assert!(window.try_find("alert-close").is_some());
+        assert_eq!(window.find("alert-action").label(), Some("OK"));
     })
     .unwrap();
     cx.update(|cx| view.update(cx, |view, _| view.close_alert()));
@@ -634,8 +635,12 @@ fn modal_focus_traps_tab_and_restores_previous_focus(cx: &mut TestAppContext) {
         assert!(
             view.read(cx)
                 .modal_focus_handle(ModalKind::Alert)
-                .is_focused(window),
+                .contains_focused(window, cx),
             "opening a modal moves focus into its focus-trap container"
+        );
+        assert!(
+            view.read(cx).alert_action_focus.is_focused(window),
+            "the primary alert action receives initial focus"
         );
     })
     .unwrap();
@@ -801,4 +806,253 @@ fn inline_connect_and_pair_errors_render_as_alerts(cx: &mut TestAppContext) {
         assert!(window.try_find("pair-error").is_some());
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn superseded_manual_refresh_never_sticks_the_busy_state(cx: &mut TestAppContext) {
+    use openscrcpy_core::models::DeviceListResult;
+
+    let (_handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.refresh_devices(cx, true, false);
+            assert!(view.is_refreshing);
+            let manual_generation = view.manual_refresh_generation.expect("manual lease");
+            // A competing request supersedes the manual response.
+            view.device_request_generation += 1;
+            view.handle_devices(
+                DeviceListResult::default(),
+                None,
+                true,
+                false,
+                manual_generation,
+                cx,
+            );
+            assert!(!view.is_refreshing);
+            assert!(view.manual_refresh_generation.is_none());
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn settled_refresh_owns_busy_state_until_its_completion_message(cx: &mut TestAppContext) {
+    use crate::app::UiMessage;
+
+    let (_handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.refresh_devices_until_settled(cx, std::time::Duration::ZERO);
+            let generation = view.settle_generation.expect("settle lease");
+            assert!(view.is_refreshing);
+            // Manual/background refreshes are ignored while a lease is held.
+            view.refresh_devices(cx, true, false);
+            assert_eq!(view.manual_refresh_generation, None);
+            view.handle_messages(vec![UiMessage::RefreshSettled { generation }], cx);
+            assert!(!view.is_refreshing);
+            assert!(view.settle_generation.is_none());
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn timer_tick_persists_config_without_rendering(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("hid-keyboard", cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.config_dirty);
+            view.config_change_at =
+                Some(std::time::Instant::now() - std::time::Duration::from_secs(1));
+            view.timer_tick(cx);
+            assert!(!view.config_dirty);
+            let stored = view
+                .store
+                .get(openscrcpy_core::storage::CONFIG_KEY)
+                .expect("config persisted by timer");
+            let parsed: openscrcpy_core::ScrcpyConfig = serde_json::from_str(&stored).unwrap();
+            assert_eq!(parsed.hid_keyboard, Some(true));
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn waiting_pairing_poll_only_runs_while_window_is_visible(cx: &mut TestAppContext) {
+    let (_handle, view) = test_view(cx);
+    let target = MdnsDevice {
+        name: "adb-phone".into(),
+        service: "_adb-tls-connect._tcp".into(),
+        address: "192.168.0.10:37000".into(),
+    };
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.pairing_target = Some(target);
+            view.window_visible = false;
+            view.last_pair_poll = std::time::Instant::now() - std::time::Duration::from_secs(10);
+            view.timer_tick(cx);
+            let paused = view.last_pair_poll;
+
+            view.window_visible = true;
+            view.last_pair_poll = std::time::Instant::now() - std::time::Duration::from_secs(10);
+            view.timer_tick(cx);
+            assert!(view.last_pair_poll > paused);
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn pairing_modal_caps_code_to_six_digits_and_disables_empty_ok(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    let target = MdnsDevice {
+        name: "adb-phone".into(),
+        service: "_adb-tls-pairing._tcp".into(),
+        address: "192.168.0.10:37123".into(),
+    };
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.pairing_target = Some(target);
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("pair-modal-confirm").disabled(), Some(true));
+    })
+    .unwrap();
+    cx.simulate_input(handle, "1234567");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            view.read(cx).modal_code_input.read(cx).value().as_ref(),
+            "123456"
+        );
+        assert_ne!(window.find("pair-modal-confirm").disabled(), Some(true));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn log_console_does_not_yank_scrollback_when_user_scrolled_up(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            for i in 0..80 {
+                view.logs.add(format!("line {i}"), None);
+            }
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // Let prepaint apply the initial scroll-to-bottom, then render once more
+        // so the stick flag reflects the bottom offset.
+        window.render_frame(cx);
+        assert!(view.read(cx).log_stick);
+        let max = view.read(cx).log_scroll.max_offset().y;
+        assert!(max > gpui_kit::px(0.));
+
+        view.update(cx, |view, cx| {
+            view.log_scroll
+                .set_offset(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)));
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(!view.read(cx).log_stick, "scrolled-up console unsticks");
+
+        view.update(cx, |view, cx| {
+            view.logs.add("new line while reading", None);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            view.read(cx).log_scroll.offset().y,
+            gpui_kit::px(0.),
+            "new logs must not jump the console to the bottom"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn desktop_display_name_input_caps_at_64_chars(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.config.session_mode = "desktop".into();
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("cp-vd-name").placeholder(), Some("scrcpy"));
+        window.click("cp-vd-name", cx);
+    })
+    .unwrap();
+    let long = "a".repeat(70);
+    cx.simulate_input(handle, &long);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            view.read(cx).vd_name_input.read(cx).value().to_string(),
+            "a".repeat(64)
+        );
+        assert_eq!(
+            view.read(cx).config.vd_name.clone().unwrap(),
+            "a".repeat(64)
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn alerts_stack_above_other_modals_and_own_escape(cx: &mut TestAppContext) {
+    use crate::app::ModalKind;
+
+    let (handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.show_about = true;
+            view.show_alert("Update".into(), "Message".into(), "info");
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(view.read(cx).active_modal(), Some(ModalKind::Alert));
+        let handled = view.update(cx, |view, cx| view.handle_overlay_key("escape", window, cx));
+        assert!(handled);
+        assert!(!view.read(cx).alert.open);
+        assert!(view.read(cx).show_about);
+        let handled = view.update(cx, |view, cx| view.handle_overlay_key("escape", window, cx));
+        assert!(handled);
+        assert!(!view.read(cx).show_about);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn start_failure_notifies_the_device_that_failed(cx: &mut TestAppContext) {
+    use crate::app::UiMessage;
+
+    let (_handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.running_devices = vec!["other".into()];
+            view.active_device = "other".into();
+            view.is_starting = true;
+            view.handle_messages(
+                vec![UiMessage::StartFinished {
+                    device: "phone-serial".into(),
+                    result: Err("boom".into()),
+                }],
+                cx,
+            );
+            assert!(!view.is_starting);
+            assert!(view.alert.open);
+            assert_eq!(view.alert.kind, "error");
+        });
+    });
 }

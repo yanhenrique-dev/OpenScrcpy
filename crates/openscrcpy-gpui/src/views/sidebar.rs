@@ -130,17 +130,27 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 .as_ref()
                 .is_some_and(|switching| ids.contains(switching));
 
-            let mut row = panel(t).p_2().gap_2().flex_row_dir(cx).items_start();
+            let mut row = panel(t).p_2().gap_2().flex_row_dir(cx).items_center();
             if is_selected {
                 row = row.border_color(t.primary);
             }
             let primary_for_click = primary.clone();
+            let primary_for_key = primary.clone();
             let mut row = row
                 .id(("device-select", index))
                 .test_support()
                 .role(Role::Group)
                 .aria_label(name.clone())
                 .cursor_pointer()
+                .focusable()
+                .tab_stop(true)
+                .focus(|style| style.border_color(t.primary))
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        cx.stop_propagation();
+                        this.set_active_device(primary_for_key.clone(), cx);
+                    }
+                }))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.set_active_device(primary_for_click.clone(), cx);
                 }));
@@ -206,6 +216,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                         .compact()
                         .label(label)
                         .accessibility_label(aria)
+                        .toggled(selected_transport)
                         .icon(
                             Icon::new(if wireless {
                                 IconName::Wifi
@@ -275,6 +286,8 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                     Button::new(ElementId::Name(format!("goto-wireless-{}", usb).into()))
                         .secondary()
                         .compact()
+                        .w_full()
+                        .mt_1()
                         .icon(Icon::new(IconName::Wifi))
                         .label(if switching {
                             view.tr("sidebar.switching")
@@ -449,7 +462,16 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     if !view.active_device.is_empty() {
         drop_card = drop_card
             .cursor_pointer()
+            .focusable()
+            .tab_stop(true)
+            .focus(|style| style.border_color(t.primary))
             .hover(|style| style.border_color(t.primary))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    cx.stop_propagation();
+                    this.browse_files(cx);
+                }
+            }))
             .on_click(cx.listener(|this, _, _, cx| this.browse_files(cx)));
     }
     column = column.child(drop_card);
@@ -502,9 +524,13 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
             .child(
                 Button::new("sidebar-connect-btn")
                     .secondary()
-                    .label(view.tr("sidebar.connect"))
+                    .label(if view.connecting {
+                        view.tr("sidebar.connecting")
+                    } else {
+                        view.tr("sidebar.connect")
+                    })
                     .loading(view.connecting)
-                    .disabled(view.connecting || view.is_refreshing)
+                    .disabled(view.connecting)
                     .on_click(cx.listener(|this, _, _, cx| {
                         let ip = this.connect_ip_input.read(cx).value().trim().to_string();
                         this.connect_device(ip, cx);
@@ -619,7 +645,11 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
     pair = pair.child(
         Button::new("sidebar-pair-btn")
             .primary()
-            .label(view.tr("sidebar.startPairing"))
+            .label(if view.pairing {
+                view.tr("sidebar.synchronizing")
+            } else {
+                view.tr("sidebar.startPairing")
+            })
             .loading(view.pairing)
             .disabled(view.pairing || view.is_refreshing)
             .on_click(cx.listener(|this, _, _, cx| {
@@ -700,9 +730,16 @@ pub fn render_pairing_modal(view: &AppView, t: &Tokens, cx: &mut Context<AppView
                 .child(
                     Button::new("pair-modal-confirm")
                         .primary()
-                        .label(view.tr("common.ok"))
+                        .label(if view.modal_submitting {
+                            view.tr("sidebar.synchronizing")
+                        } else {
+                            view.tr("common.ok")
+                        })
                         .loading(view.modal_submitting)
-                        .disabled(view.modal_submitting)
+                        .disabled(
+                            view.modal_submitting
+                                || view.modal_code_input.read(cx).value().trim().is_empty(),
+                        )
                         .on_click(cx.listener(|this, _, _, cx| {
                             let code = this.modal_code_input.read(cx).value().trim().to_string();
                             this.submit_pairing_modal(code);

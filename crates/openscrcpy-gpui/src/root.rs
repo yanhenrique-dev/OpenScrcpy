@@ -25,6 +25,8 @@ impl Render for AppView {
             Ok(element) => element,
             Err(payload) => {
                 self.error_boundary = Some(crate::panic_payload_message(payload.as_ref()));
+                self.error_boundary_stack =
+                    Some(std::backtrace::Backtrace::force_capture().to_string());
                 self.render_error_boundary(cx).into_any_element()
             }
         }
