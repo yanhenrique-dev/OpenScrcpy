@@ -29,6 +29,10 @@ The workspace is a three-pane, resizable workbench inside a custom title bar:
   the right, inspector on the left), logical borders, icon/text order and
   navigation. Arabic sidebar copy gets a wider default pane (320 px) so longer
   phrases do not clip.
+- **Capability-aware options:** the selected device card shows its Android
+  version; unsupported capture modes are disabled with an inline reason and
+  obsolete options (codecs, audio sources, camera controls, host flags) are
+  hidden or disabled. See `docs/GPUI-OPTIONS-AUDIT.md`.
 - **Pane resizing:** GPUI Kit `Resizable` (`h_resizable` + `resizable_panel`)
   keeps fixed side panes and a flexible centre pane with sensible min/max
   ranges.
@@ -51,8 +55,9 @@ The workspace is a three-pane, resizable workbench inside a custom title bar:
 
 ## Spacing and radii
 
-- Spacing scale: **4 · 8 · 12 · 16 · 20 · 24 · 32 px** (`theme::SPACE_1` …
-  `SPACE_8`). Panes use 16 px padding (24 px centre gutter on wide windows).
+- Spacing scale: **8 · 12 · 16 · 20 · 24 px** (`theme::SPACE_2` …
+  `SPACE_6`), with 4 px/32 px used for compact gaps and large drop targets.
+  Panes use 16 px padding (24 px centre gutter on wide windows).
 - Radii: **6 px** controls/chips, **8 px** inputs, panels and tiles,
   **12 px** cards, console and modal surfaces.
 - Borders are hairline (`1 px`) and token-based; focus rings use the focus
@@ -174,3 +179,6 @@ components:
 | `crates/openscrcpy-gpui/src/views/log_panel.rs` | dark console, toolbar, logs, command line |
 | `crates/openscrcpy-gpui/src/views/behavior.rs` | inspector accordions (app/session/shortcuts) |
 | `crates/openscrcpy-gpui/src/views/overlays.rs` | settings popover, modals, alerts |
+| `crates/openscrcpy-gpui/src/capability_policy.rs` | mode/audio/codec/source capability rules, config reconciliation and effective start config |
+| `crates/openscrcpy-core/src/device_caps.rs` | pure device capability parsers and Android version floors |
+| `docs/GPUI-OPTIONS-AUDIT.md` | option-by-option audit and capability-gating matrix |

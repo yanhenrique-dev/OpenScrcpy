@@ -257,6 +257,30 @@ pub fn apply_android_audio_gate(
     )))
 }
 
+/// Enforces the Android version floors required by scrcpy modes before
+/// spawning. Mirrors the checks in the scrcpy server so the GPUI shell and a
+/// stale configuration cannot ask an old phone for an impossible mode.
+pub fn apply_android_mode_gate(config: &ScrcpyConfig, sdk: Option<u32>) -> Result<(), String> {
+    let Some(sdk) = sdk else {
+        return Ok(());
+    };
+    match config.session_mode.as_str() {
+        "camera" if sdk < crate::device_caps::MIN_CAMERA_ANDROID_SDK => Err(format!(
+            "Camera mode requires Android 12 or newer (device reports SDK {}).",
+            sdk
+        )),
+        "desktop" if sdk < crate::device_caps::MIN_VIRTUAL_DISPLAY_ANDROID_SDK => Err(format!(
+            "Virtual display requires Android 10 or newer (device reports SDK {}).",
+            sdk
+        )),
+        "mic" if sdk < crate::device_caps::MIN_AUDIO_ANDROID_SDK => Err(format!(
+            "Microphone bridge requires Android 11 or newer (device reports SDK {}).",
+            sdk
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// Fails before spawning when the selected mode needs a flag this scrcpy build
 /// does not have. Cosmetic flags are filtered separately with a warning.
 pub fn ensure_mode_supported(config: &ScrcpyConfig, caps: &Capabilities) -> Result<(), String> {
@@ -279,6 +303,7 @@ pub fn ensure_mode_supported(config: &ScrcpyConfig, caps: &Capabilities) -> Resu
             required.extend(["no-video", "no-audio", "keyboard", "mouse"]);
         } else {
             required.push("otg");
+            required.extend(["keyboard", "mouse"]);
         }
     } else if hid {
         if config.hid_keyboard.unwrap_or(false) {
@@ -430,13 +455,30 @@ pub fn build_scrcpy_args(
     let hid_mouse = config.hid_mouse.unwrap_or(false);
 
     if config.session_mode == "mirror" && (hid_keyboard || hid_mouse) && otg_pure {
-        if config.device.contains('.') || config.device.contains(':') {
+        if is_wireless_device(&config.device) {
+            // UHID works over TCP, but scrcpy needs video/audio explicitly
+            // off and each unselected input explicitly disabled.
             args.push("--no-video".to_string());
             args.push("--no-audio".to_string());
-            args.push("--keyboard=uhid".to_string());
-            args.push("--mouse=uhid".to_string());
+            args.push(if hid_keyboard {
+                "--keyboard=uhid".to_string()
+            } else {
+                "--keyboard=disabled".to_string()
+            });
+            args.push(if hid_mouse {
+                "--mouse=uhid".to_string()
+            } else {
+                "--mouse=disabled".to_string()
+            });
         } else {
+            // AOA/OTG is USB-only; disable the input the user did not pick.
             args.push("--otg".to_string());
+            if !hid_keyboard {
+                args.push("--keyboard=disabled".to_string());
+            }
+            if !hid_mouse {
+                args.push("--mouse=disabled".to_string());
+            }
         }
     } else {
         if config.session_mode == "mic" {
@@ -1175,6 +1217,57 @@ mod tests {
         config.require_audio = Some(true);
         let args = build_scrcpy_args(&config, None, None);
         assert!(!args.iter().any(|a| a == "--require-audio"));
+    }
+
+    #[test]
+    fn android_mode_gate_checks_camera_desktop_and_mic_floors() {
+        assert!(apply_android_mode_gate(&base_config("mirror"), Some(21)).is_ok());
+        assert!(apply_android_mode_gate(&base_config("camera"), Some(31)).is_ok());
+        assert!(
+            apply_android_mode_gate(&base_config("camera"), Some(30))
+                .unwrap_err()
+                .contains("Android 12")
+        );
+        assert!(apply_android_mode_gate(&base_config("desktop"), Some(29)).is_ok());
+        assert!(
+            apply_android_mode_gate(&base_config("desktop"), Some(28))
+                .unwrap_err()
+                .contains("Android 10")
+        );
+        assert!(apply_android_mode_gate(&base_config("mic"), Some(30)).is_ok());
+        assert!(
+            apply_android_mode_gate(&base_config("mic"), Some(29))
+                .unwrap_err()
+                .contains("Android 11")
+        );
+        assert!(apply_android_mode_gate(&base_config("camera"), None).is_ok());
+    }
+
+    #[test]
+    fn pure_hid_disables_unselected_inputs() {
+        // USB OTG: AOA only for the selected device, the other disabled.
+        let mut usb = base_config("mirror");
+        usb.device = "usb-serial".to_string();
+        usb.hid_keyboard = Some(true);
+        usb.hid_mouse = Some(false);
+        usb.otg_pure = Some(true);
+        let args = build_scrcpy_args(&usb, None, None);
+        assert!(args.contains(&"--otg".to_string()));
+        assert!(args.contains(&"--mouse=disabled".to_string()));
+        assert!(!args.contains(&"--keyboard=disabled".to_string()));
+
+        // TCP pure HID: UHID plus both no-video/no-audio, selected input only.
+        let mut tcp = base_config("mirror");
+        tcp.device = "192.168.0.42:5555".to_string();
+        tcp.hid_keyboard = Some(false);
+        tcp.hid_mouse = Some(true);
+        tcp.otg_pure = Some(true);
+        let args = build_scrcpy_args(&tcp, None, None);
+        assert!(args.contains(&"--no-video".to_string()));
+        assert!(args.contains(&"--no-audio".to_string()));
+        assert!(args.contains(&"--keyboard=disabled".to_string()));
+        assert!(args.contains(&"--mouse=uhid".to_string()));
+        assert!(!args.contains(&"--keyboard=uhid".to_string()));
     }
 
     #[test]

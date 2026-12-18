@@ -5,6 +5,10 @@ use std::time::Duration;
 use openscrcpy_core::adb::{
     BatteryInfo, find_wlan_ipv4, parse_adb_devices, parse_dumpsys_battery, parse_mdns_services,
 };
+use openscrcpy_core::device_caps::{
+    DeviceCapabilities, MIN_CAMERA_ANDROID_SDK, parse_android_props, parse_camera_list,
+    parse_encoder_capabilities,
+};
 use openscrcpy_core::models::{CommandResult, DeviceListResult, MdnsDevicesResult};
 use openscrcpy_core::process::{create_command, output_with_timeout, output_with_timeout_capped};
 use openscrcpy_core::terminal::{MAX_TERMINAL_OUTPUT_BYTES, split_args, terminal_output};
@@ -175,6 +179,79 @@ pub async fn get_battery_info(device: String, custom_path: Option<String>) -> Op
         }
         _ => None,
     }
+}
+
+/// Probes a connected device for the capabilities that gate UI options:
+/// Android SDK/release, declared video/audio encoders and (on Android 12+)
+/// cameras with their declared frame rates/zoom range. Individual probes
+/// degrade gracefully and stay permissive when they fail.
+pub async fn probe_device_capabilities(
+    device: String,
+    custom_path: Option<String>,
+    probe_encoders: bool,
+    probe_cameras: bool,
+    camera_fallback_label: String,
+) -> DeviceCapabilities {
+    if validate::device(&device).is_err() {
+        return DeviceCapabilities::default();
+    }
+    let adb_path = get_binary_path("adb", custom_path.clone());
+    let mut caps = DeviceCapabilities::default();
+
+    let mut props = create_command(&adb_path);
+    props.args([
+        "-s",
+        &device,
+        "shell",
+        "getprop ro.build.version.sdk; getprop ro.build.version.release",
+    ]);
+    if let Ok(output) = output_with_timeout(props, Duration::from_secs(5)).await
+        && output.status.success()
+    {
+        let (sdk, release) = parse_android_props(&String::from_utf8_lossy(&output.stdout));
+        caps.android_sdk = sdk;
+        caps.android_release = release;
+    }
+
+    let probe_cameras = probe_cameras
+        && caps
+            .android_sdk
+            .is_none_or(|sdk| sdk >= MIN_CAMERA_ANDROID_SDK);
+    let mut flags: Vec<&str> = Vec::new();
+    if probe_encoders {
+        flags.push("--list-encoders");
+    }
+    if probe_cameras {
+        flags.push("--list-cameras");
+    }
+    if flags.is_empty() {
+        return caps;
+    }
+
+    let scrcpy_path = get_binary_path("scrcpy", custom_path);
+    let mut command = create_command(&scrcpy_path);
+    command.arg("-s").arg(&device);
+    command.args(&flags);
+    if let Ok(output) = output_with_timeout(command, Duration::from_secs(20)).await {
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        if probe_encoders {
+            let (video, audio) = parse_encoder_capabilities(&text);
+            caps.video_codecs = video;
+            caps.audio_codecs = audio;
+            caps.encoders_probed = true;
+        }
+        if probe_cameras {
+            if let Some(cameras) = parse_camera_list(&text, &camera_fallback_label) {
+                caps.cameras = Some(cameras);
+            }
+            caps.cameras_probed = true;
+        }
+    }
+    caps
 }
 
 pub async fn adb_shell(
@@ -446,6 +523,46 @@ mod tests {
                 .await
                 .success
         );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn probe_device_capabilities_reads_sdk_encoders_and_cameras() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir =
+            std::env::temp_dir().join(format!("openscrcpy-probe-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let adb = dir.join("adb");
+        std::fs::write(&adb, "#!/bin/sh\nprintf '34\\n14\\n'\n").unwrap();
+        std::fs::set_permissions(&adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let scrcpy = dir.join("scrcpy");
+        std::fs::write(
+            &scrcpy,
+            "#!/bin/sh\nprintf 'List of video encoders:\\n    --video-codec=h264 --video-encoder=x (hw)\\nList of audio encoders:\\n    --audio-codec=opus --audio-encoder=y (hw)\\nList of cameras:\\n    --camera-id=0    (back, 4080x3060, fps=[15, 24, 30], zoom-range=[1.0, 8.0])\\n'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&scrcpy, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let caps = probe_device_capabilities(
+            "device1".into(),
+            Some(dir.to_string_lossy().to_string()),
+            true,
+            true,
+            "Camera".into(),
+        )
+        .await;
+        assert_eq!(caps.android_sdk, Some(34));
+        assert_eq!(caps.android_release.as_deref(), Some("14"));
+        assert_eq!(caps.video_codecs, Some(vec!["h264".to_string()]));
+        assert_eq!(caps.audio_codecs, Some(vec!["opus".to_string()]));
+        assert!(caps.encoders_probed);
+        assert!(caps.cameras_probed);
+        let cameras = caps.cameras.expect("cameras");
+        assert_eq!(cameras.len(), 1);
+        assert_eq!(cameras[0].id, "0");
+        assert_eq!(cameras[0].fps, vec![15, 24, 30]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

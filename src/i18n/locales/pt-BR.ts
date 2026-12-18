@@ -149,6 +149,10 @@ export const ptBR: Translations = {
     },
     controlPanel: {
         captureSource: 'Fonte de Captura',
+        requiresAndroid: 'requer Android {version}+',
+        unsupportedByEngine: 'não suportado por esta versão do scrcpy',
+        noCamerasDetected: 'nenhuma câmera detectada',
+        audioRequiresAndroid11: 'O encaminhamento de áudio requer Android 11 ou mais recente.',
         screen: 'Tela',
         camera: 'Câmera',
         desktop: 'Área de Trabalho',

@@ -146,6 +146,10 @@
   },
   "controlPanel": {
     "captureSource": "مصدر الالتقاط",
+    "requiresAndroid": "يتطلب Android {version}+",
+    "unsupportedByEngine": "غير مدعوم في إصدار scrcpy هذا",
+    "noCamerasDetected": "لم يتم اكتشاف كاميرات",
+    "audioRequiresAndroid11": "يتطلب تمرير الصوت Android 11 أو أحدث.",
     "screen": "الشاشة",
     "camera": "الكاميرا",
     "desktop": "سطح المكتب",

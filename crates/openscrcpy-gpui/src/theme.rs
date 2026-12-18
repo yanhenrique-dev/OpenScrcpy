@@ -28,17 +28,12 @@ pub const RADIUS_SM: Pixels = px(6.);
 pub const RADIUS_MD: Pixels = px(8.);
 pub const RADIUS_LG: Pixels = px(12.);
 
-/// Base spacing scale (px): 4, 8, 12, 16, 20, 24, 32.
-#[allow(dead_code)]
-pub const SPACE_1: Pixels = px(4.);
-#[allow(dead_code)]
+/// Base spacing scale used across the shell (px): 8, 12, 16, 20, 24.
 pub const SPACE_2: Pixels = px(8.);
 pub const SPACE_3: Pixels = px(12.);
 pub const SPACE_4: Pixels = px(16.);
 pub const SPACE_5: Pixels = px(20.);
 pub const SPACE_6: Pixels = px(24.);
-#[allow(dead_code)]
-pub const SPACE_8: Pixels = px(32.);
 
 #[derive(Clone, Copy)]
 pub struct Tokens {

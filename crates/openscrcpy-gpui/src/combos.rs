@@ -278,18 +278,33 @@ pub fn options_for(view: &AppView, field: SelectField) -> Vec<(String, String)> 
             ("1024".into(), "576p".into()),
             ("800".into(), "480p".into()),
         ],
-        SelectField::Codec => vec![
-            ("h264".into(), "H.264".into()),
-            ("h265".into(), "H.265".into()),
-            ("av1".into(), "AV1".into()),
-        ],
-        SelectField::Fps => vec![
-            ("".into(), view.tr("controlPanel.rendererAuto")),
-            ("30".into(), "30".into()),
-            ("60".into(), "60".into()),
-            ("90".into(), "90".into()),
-            ("120".into(), "120".into()),
-        ],
+        SelectField::Codec => {
+            let mut options: Vec<(String, String)> =
+                [("h264", "H.264"), ("h265", "H.265"), ("av1", "AV1")]
+                    .into_iter()
+                    .filter(|(value, _)| view.video_codec_available(value))
+                    .map(|(value, label)| (value.to_string(), label.to_string()))
+                    .collect();
+            if options.is_empty() {
+                options.push(("h264".into(), "H.264".into()));
+            }
+            options
+        }
+        SelectField::Fps => {
+            let mut options = vec![("".into(), view.tr("controlPanel.rendererAuto"))];
+            if view.config.session_mode == "camera"
+                && let Some(fps_values) = view.active_camera_fps()
+            {
+                for value in fps_values {
+                    options.push((value.to_string(), value.to_string()));
+                }
+            } else {
+                for value in ["30", "60", "90", "120"] {
+                    options.push((value.into(), value.into()));
+                }
+            }
+            options
+        }
         SelectField::Rotation => vec![
             ("0".into(), "0°".into()),
             ("270".into(), "-90°".into()),
@@ -308,57 +323,86 @@ pub fn options_for(view: &AppView, field: SelectField) -> Vec<(String, String)> 
         ],
         SelectField::Renderer => {
             let mut options = vec![("auto".into(), view.tr("controlPanel.rendererAuto"))];
-            for driver in &view.render_driver_support.supported_drivers {
-                options.push((driver.id.clone(), driver.label.clone()));
+            if view.render_driver_support.supports_render_driver {
+                for driver in &view.render_driver_support.supported_drivers {
+                    options.push((driver.id.clone(), driver.label.clone()));
+                }
             }
             options
         }
-        SelectField::MicSource => vec![
-            ("mic".into(), view.tr("controlPanel.micSourceMic")),
-            (
-                "mic-voice-communication".into(),
-                view.tr("controlPanel.micSourceVoiceComm"),
-            ),
-        ],
+        SelectField::MicSource => {
+            let mut options = Vec::new();
+            if view.mic_source_available("mic") {
+                options.push(("mic".into(), view.tr("controlPanel.micSourceMic")));
+            }
+            if view.mic_source_available("mic-voice-communication") {
+                options.push((
+                    "mic-voice-communication".into(),
+                    view.tr("controlPanel.micSourceVoiceComm"),
+                ));
+            }
+            if options.is_empty() {
+                options.push(("mic".into(), view.tr("controlPanel.micSourceMic")));
+            }
+            options
+        }
         SelectField::MicBitrate => vec![
             ("64".into(), "64 kbps".into()),
             ("128".into(), "128 kbps".into()),
             ("192".into(), "192 kbps".into()),
             ("256".into(), "256 kbps".into()),
         ],
-        SelectField::MicCodec => vec![("opus".into(), "Opus".into()), ("aac".into(), "AAC".into())],
+        SelectField::MicCodec => {
+            let mut options: Vec<(String, String)> = [("opus", "Opus"), ("aac", "AAC")]
+                .into_iter()
+                .filter(|(value, _)| view.mic_codec_available(value))
+                .map(|(value, label)| (value.to_string(), label.to_string()))
+                .collect();
+            if options.is_empty() {
+                options.push(("opus".into(), "Opus".into()));
+            }
+            options
+        }
         SelectField::VdPreset => vec![
             ("1080p".into(), view.tr("controlPanel.preset1080p")),
             ("1440p".into(), view.tr("controlPanel.preset1440p")),
             ("4k".into(), view.tr("controlPanel.preset4k")),
             ("ultrawide".into(), view.tr("controlPanel.presetUltrawide")),
         ],
-        SelectField::AudioCodec => vec![
-            ("auto".into(), view.tr("sessionBehavior.audioCodecAuto")),
-            ("opus".into(), view.tr("sessionBehavior.audioCodecOpus")),
-            ("aac".into(), view.tr("sessionBehavior.audioCodecAac")),
-            ("flac".into(), view.tr("sessionBehavior.audioCodecFlac")),
-            ("raw".into(), view.tr("sessionBehavior.audioCodecRaw")),
-        ],
-        SelectField::AudioSource => vec![
-            (
+        SelectField::AudioCodec => {
+            let mut options = vec![("auto".into(), view.tr("sessionBehavior.audioCodecAuto"))];
+            for (value, key) in [
+                ("opus", "sessionBehavior.audioCodecOpus"),
+                ("aac", "sessionBehavior.audioCodecAac"),
+                ("flac", "sessionBehavior.audioCodecFlac"),
+                ("raw", "sessionBehavior.audioCodecRaw"),
+            ] {
+                if view.audio_codec_available(value) {
+                    options.push((value.into(), view.tr(key)));
+                }
+            }
+            options
+        }
+        SelectField::AudioSource => {
+            let mut options = vec![(
                 "output".into(),
                 view.tr("sessionBehavior.audioSourceOutput"),
-            ),
-            (
-                "playback".into(),
-                view.tr("sessionBehavior.audioSourcePlayback"),
-            ),
-            ("mic".into(), view.tr("sessionBehavior.audioSourceMic")),
-            (
-                "voice-call".into(),
-                view.tr("sessionBehavior.audioSourceVoiceCall"),
-            ),
-            (
-                "voice-performance".into(),
-                view.tr("sessionBehavior.audioSourceVoicePerformance"),
-            ),
-        ],
+            )];
+            for (value, key) in [
+                ("playback", "sessionBehavior.audioSourcePlayback"),
+                ("mic", "sessionBehavior.audioSourceMic"),
+                ("voice-call", "sessionBehavior.audioSourceVoiceCall"),
+                (
+                    "voice-performance",
+                    "sessionBehavior.audioSourceVoicePerformance",
+                ),
+            ] {
+                if view.audio_source_available(value) {
+                    options.push((value.into(), view.tr(key)));
+                }
+            }
+            options
+        }
     }
 }
 

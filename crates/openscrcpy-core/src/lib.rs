@@ -9,6 +9,7 @@ pub mod adb;
 pub mod audio;
 pub mod capabilities;
 pub mod config;
+pub mod device_caps;
 pub mod download;
 pub mod i18n;
 pub mod logs;

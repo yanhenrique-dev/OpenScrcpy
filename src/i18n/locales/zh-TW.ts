@@ -149,6 +149,10 @@ export const zhTW: Translations = {
     },
     controlPanel: {
         captureSource: '擷取來源',
+        requiresAndroid: '需要 Android {version}+',
+        unsupportedByEngine: '目前 scrcpy 版本不支援',
+        noCamerasDetected: '未偵測到相機',
+        audioRequiresAndroid11: '音訊轉送需要 Android 11 或更新版本。',
         screen: '螢幕',
         camera: '相機',
         desktop: '桌面',

@@ -36,6 +36,7 @@
 - **Wireless pairing with history** — pair Android 11+ devices over Wi-Fi and reconnect in one click.
 - **One-click core setup** — automatic core binary download and update checks, right from the header.
 - **Render driver selection** — capability-aware graphics backends, filtered by OS.
+- **Device-aware options** — before connecting, OpenScrcpy reads the selected phone's Android version, encoders and cameras and disables impossible modes/obsolete options across Mirror, Camera, Desktop and Microphone.
 - **Drag and drop files** — drop an APK to install it, or push any file to `/sdcard/Download/`.
 - **Runs in the background** — close the window to the tray and keep mirror, camera, desktop and microphone sessions alive; quit from the tray to stop them.
 - **Native notifications** — device connections, unexpected session ends and update notices through the system notification center.

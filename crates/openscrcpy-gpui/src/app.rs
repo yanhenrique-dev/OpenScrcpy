@@ -16,7 +16,9 @@ use gpui_kit::component::slider::{SliderEvent, SliderState, SliderValue};
 use gpui_kit::*;
 use openscrcpy_core::ColorMode;
 use openscrcpy_core::adb::BatteryInfo;
+use openscrcpy_core::capabilities::Capabilities;
 use openscrcpy_core::config::{SESSION_MODES, ScrcpyConfig, normalize_config};
+use openscrcpy_core::device_caps::{DeviceCapabilities, parse_camera_list};
 use openscrcpy_core::i18n::{I18n, Locale, detect_locale};
 use openscrcpy_core::logs::LogStore;
 use openscrcpy_core::models::{
@@ -127,6 +129,12 @@ pub enum UiMessage {
     ScrcpyChecked {
         status: DownloadStatus,
         drivers: Option<RenderDriverSupport>,
+        capabilities: Option<Capabilities>,
+    },
+    DeviceCapabilities {
+        device: String,
+        generation: u64,
+        capabilities: DeviceCapabilities,
     },
     DownloadDone(Result<(), String>),
     ScrcpyUpdate(serde_json::Value),
@@ -254,7 +262,12 @@ pub struct AppView {
     pub running_devices: Vec<String>,
     pub is_starting: bool,
     pub audio_status: HashMap<String, String>,
-    pub detected_cameras: HashMap<String, Vec<(String, String)>>,
+    pub scrcpy_capabilities: Capabilities,
+    pub device_capabilities: HashMap<String, DeviceCapabilities>,
+    pub capabilities_in_flight: HashSet<String>,
+    pub capabilities_next_at: HashMap<String, Instant>,
+    pub capability_generation: u64,
+    pub scrcpy_checked_once: bool,
     pub started_mode_by_device: HashMap<String, String>,
     pub download_progress: u64,
     pub download_error: Option<String>,
@@ -550,7 +563,12 @@ impl AppView {
             running_devices: Vec::new(),
             is_starting: false,
             audio_status: HashMap::new(),
-            detected_cameras: HashMap::new(),
+            scrcpy_capabilities: Capabilities::default(),
+            device_capabilities: HashMap::new(),
+            capabilities_in_flight: HashSet::new(),
+            capabilities_next_at: HashMap::new(),
+            capability_generation: 0,
+            scrcpy_checked_once: false,
             started_mode_by_device: HashMap::new(),
             download_progress: 0,
             download_error: None,
@@ -812,7 +830,8 @@ impl AppView {
             cx.subscribe(&view.zoom_slider, |this, _, event: &SliderEvent, cx| {
                 let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
                 if let SliderValue::Single(v) = value {
-                    let zoom = (v.clamp(1.0, 5.0) * 10.0).round() / 10.0;
+                    let max_zoom = this.active_camera_zoom_max().unwrap_or(5.0).clamp(1.0, 5.0);
+                    let zoom = (v.clamp(1.0, max_zoom) * 10.0).round() / 10.0;
                     if this.config.camera_zoom != Some(zoom) {
                         this.config.camera_zoom = Some(zoom);
                         this.mark_config_dirty();
@@ -1073,6 +1092,7 @@ impl AppView {
             self.try_reconnect_history(cx);
         }
         if should_poll {
+            self.ensure_device_capabilities();
             let path = self.custom_path();
             for device in self.devices.clone() {
                 if self.battery_in_flight.contains(&device) {
@@ -1131,12 +1151,30 @@ impl AppView {
     fn sync_combos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for field in SelectField::ALL {
             let mut options = combos::options_for(self, field);
-            let selected = combos::value_for(self, field);
+            let mut selected = combos::value_for(self, field);
             if !options.iter().any(|(value, _)| value == &selected) {
-                options.push((
-                    selected.clone(),
-                    combos::fallback_label(self, field, &selected),
-                ));
+                let keep_fallback = (field == SelectField::VdPreset && selected == "custom")
+                    || (field == SelectField::CameraId && self.active_camera_caps().is_none());
+                if keep_fallback {
+                    options.push((
+                        selected.clone(),
+                        combos::fallback_label(self, field, &selected),
+                    ));
+                } else if let Some((value, _)) = options.first().cloned() {
+                    // Capability filters changed: replace a stale persisted
+                    // value with the first supported option instead of
+                    // offering an obsolete choice.
+                    if value != selected {
+                        self.apply_field_select(field.key(), &value);
+                        self.mark_config_dirty();
+                        selected = value;
+                    }
+                } else {
+                    options.push((
+                        selected.clone(),
+                        combos::fallback_label(self, field, &selected),
+                    ));
+                }
             }
             let signature = format!("{}|{}|{:?}", self.i18n.locale().code(), selected, options);
             if self.combos.binding(field).signature() == signature {
@@ -1730,6 +1768,10 @@ impl AppView {
                 None
             },
         );
+        if !self.active_device.is_empty() {
+            self.ensure_device_capabilities();
+        }
+        self.reconcile_with_capabilities(cx);
         cx.notify();
     }
 
@@ -1801,6 +1843,12 @@ impl AppView {
                 .retain(|serial, _| current.contains(serial));
             self.battery_last_polled
                 .retain(|serial, _| current.contains(serial));
+            self.device_capabilities
+                .retain(|serial, _| current.contains(serial));
+            self.capabilities_in_flight
+                .retain(|serial| current.contains(serial));
+            self.capabilities_next_at
+                .retain(|serial, _| current.contains(serial));
             for device in &new_devices {
                 self.reconnect_backoff.remove(device);
             }
@@ -1823,6 +1871,9 @@ impl AppView {
             self.mdns_devices.clear();
             self.device_batteries.clear();
             self.battery_last_polled.clear();
+            self.device_capabilities.clear();
+            self.capabilities_in_flight.clear();
+            self.capabilities_next_at.clear();
             if !silent {
                 let message = list.message.unwrap_or_else(|| "unknown error".into());
                 let line = self.trf("logs.discoveryError", &[("error", &message)]);
@@ -1850,6 +1901,9 @@ impl AppView {
                 }
                 self.mdns_devices.clear();
             }
+        }
+        if !self.active_device.is_empty() {
+            self.ensure_device_capabilities();
         }
         cx.notify();
     }
@@ -2514,19 +2568,34 @@ impl AppView {
             }
             if arg == "--list-cameras" {
                 let camera_label = self.tr("controlPanel.camera");
-                let cameras = parse_cameras(output, &camera_label);
-                if cameras.is_empty() {
-                    self.detected_cameras.remove(&device);
+                if let Some(cameras) = parse_camera_list(output, &camera_label) {
+                    if cameras.is_empty() {
+                        self.logs.add(
+                            self.tr("logs.noCamerasParsed"),
+                            Some(openscrcpy_core::logs::LogLevel::Warn),
+                        );
+                    }
+                    self.device_capabilities
+                        .entry(device.clone())
+                        .or_default()
+                        .cameras = Some(cameras);
+                    self.device_capabilities
+                        .entry(device)
+                        .or_default()
+                        .cameras_probed = true;
+                } else {
                     self.logs.add(
                         self.tr("logs.noCamerasParsed"),
                         Some(openscrcpy_core::logs::LogLevel::Warn),
                     );
-                } else {
-                    self.detected_cameras.insert(device, cameras);
                 }
+                self.reconcile_with_capabilities_quiet();
             }
         } else if arg == "--list-cameras" && !res.success {
-            self.detected_cameras.remove(&device);
+            if let Some(caps) = self.device_capabilities.get_mut(&device) {
+                caps.cameras = None;
+            }
+            self.reconcile_with_capabilities_quiet();
         } else if let Some(message) = res.message {
             let line = self.trf("logs.genericError", &[("error", &message)]);
             self.logs
@@ -2584,7 +2653,7 @@ impl AppView {
         self.logs
             .add(line, Some(openscrcpy_core::logs::LogLevel::System));
 
-        let mut config = self.config.clone();
+        let mut config = self.effective_config();
         config.device = device.clone();
         if config.remember_window_position.unwrap_or(true)
             && let Some(pos) = self.window_positions.get(&device)
@@ -2594,10 +2663,6 @@ impl AppView {
         } else {
             config.window_x = None;
             config.window_y = None;
-        }
-        if config.session_mode == "mirror" && !config.fullscreen.unwrap_or(false) {
-            // keep the saved position; camera/desktop/fullscreen omit it in the
-            // argument builder.
         }
         self.is_starting = true;
         let tx = self.ui_tx.clone();
@@ -2641,13 +2706,6 @@ impl AppView {
             .unwrap_or("off")
     }
 
-    pub fn active_cameras(&self) -> Vec<(String, String)> {
-        self.detected_cameras
-            .get(&self.active_device)
-            .cloned()
-            .unwrap_or_default()
-    }
-
     // ── Engine, downloads and updates ────────────────────────────────────
     pub fn check_scrcpy(&mut self, cx: &mut Context<Self>, custom_path: Option<String>) {
         let tx = self.ui_tx.clone();
@@ -2655,6 +2713,11 @@ impl AppView {
         let path = custom_path.or_else(|| self.config.scrcpy_path.clone());
         rt.spawn(async move {
             let status = binaries::check_scrcpy(path.clone()).await;
+            let capabilities = if status.found {
+                Some(binaries::get_scrcpy_capabilities(path.clone()).await)
+            } else {
+                None
+            };
             let drivers = if status.found {
                 let value = binaries::get_render_drivers(path).await;
                 let host_os = value["hostOs"].as_str().unwrap_or("unknown").to_string();
@@ -2681,7 +2744,11 @@ impl AppView {
             } else {
                 None
             };
-            let _ = tx.send(UiMessage::ScrcpyChecked { status, drivers });
+            let _ = tx.send(UiMessage::ScrcpyChecked {
+                status,
+                drivers,
+                capabilities,
+            });
         });
         cx.notify();
     }
@@ -2690,21 +2757,36 @@ impl AppView {
         &mut self,
         status: DownloadStatus,
         drivers: Option<RenderDriverSupport>,
+        capabilities: Option<Capabilities>,
         cx: &mut Context<Self>,
     ) {
         let found = status.found;
         self.scrcpy_status = status;
+        self.scrcpy_checked_once = true;
+        self.scrcpy_capabilities = if found {
+            capabilities.unwrap_or_default()
+        } else {
+            Capabilities::default()
+        };
         self.render_driver_support = drivers.unwrap_or(RenderDriverSupport {
             host_os: "unknown".into(),
             supports_render_driver: false,
             supported_drivers: Vec::new(),
         });
+        // A binary check may follow a path change or an install: invalidate
+        // per-device capability probes so they are rerun against this build.
+        self.capability_generation = self.capability_generation.wrapping_add(1);
+        self.device_capabilities.clear();
+        self.capabilities_in_flight.clear();
+        self.capabilities_next_at.clear();
         if !found && !self.onboarding_done {
             self.onboarding_open = true;
         }
         if found {
             self.check_scrcpy_update(true, cx);
         }
+        self.reconcile_with_capabilities(cx);
+        self.ensure_device_capabilities();
         cx.notify();
     }
 
@@ -3511,9 +3593,16 @@ impl AppView {
                         cx.notify();
                     }
                 }
-                UiMessage::ScrcpyChecked { status, drivers } => {
-                    self.handle_scrcpy_checked(status, drivers, cx)
-                }
+                UiMessage::ScrcpyChecked {
+                    status,
+                    drivers,
+                    capabilities,
+                } => self.handle_scrcpy_checked(status, drivers, capabilities, cx),
+                UiMessage::DeviceCapabilities {
+                    device,
+                    generation,
+                    capabilities,
+                } => self.handle_device_capabilities(device, generation, capabilities, cx),
                 UiMessage::DownloadDone(result) => self.handle_download_done(result, cx),
                 UiMessage::ScrcpyUpdate(value) => self.handle_scrcpy_update(value, cx),
                 UiMessage::AppUpdate { result, silent } => {
@@ -3712,62 +3801,4 @@ pub fn unique_unconnected_mdns(mdns: &[MdnsDevice], connected: &[String]) -> Vec
         .into_iter()
         .filter(|dev| !is_mdns_device_connected(dev, connected))
         .collect()
-}
-
-pub fn parse_cameras(output: &str, fallback_label: &str) -> Vec<(String, String)> {
-    let mut cameras = Vec::new();
-    for line in output.lines() {
-        let trimmed = line.trim();
-        // New format: `--camera-id=0 (Back camera)`
-        if let Some(rest) = trimmed.strip_prefix("--camera-id=")
-            && let Some(open) = rest.find(" (")
-            && let Some(close) = rest.rfind(')')
-            && close > open + 2
-        {
-            let id = rest[..open].trim().to_string();
-            let name = rest[open + 2..close].to_string();
-            cameras.push((id.clone(), format!("{id}: {name}")));
-            continue;
-        }
-        // Old format: `- [0] (1920x1080) Back camera` or `[0] (...) ...`
-        if let Some(rest) = trimmed.strip_prefix("- ") {
-            if let Some((id, name)) = parse_old_camera(rest, fallback_label) {
-                cameras.push((id, name));
-            }
-        } else if let Some((id, name)) = parse_old_camera(trimmed, fallback_label) {
-            cameras.push((id, name));
-        }
-    }
-    cameras
-}
-
-fn parse_old_camera(line: &str, fallback_label: &str) -> Option<(String, String)> {
-    let rest = line.strip_prefix('[')?;
-    let close = rest.find(']')?;
-    let id = rest[..close].to_string();
-    if id.is_empty() {
-        return None;
-    }
-    let after = rest[close + 1..].trim_start();
-    if let Some(after_paren) = after.strip_prefix('(') {
-        let close_paren = after_paren.find(')')?;
-        let resolution = &after_paren[..close_paren];
-        let metadata = after_paren[close_paren + 1..].trim_end_matches('\r').trim();
-        let label = if metadata.is_empty() {
-            format!("{id}: {fallback_label} ({resolution})")
-        } else {
-            format!("{id}: {metadata} ({resolution})")
-        };
-        Some((id, label))
-    } else {
-        let label = after.trim();
-        Some((
-            id.clone(),
-            if label.is_empty() {
-                id
-            } else {
-                format!("{id}: {label}")
-            },
-        ))
-    }
 }

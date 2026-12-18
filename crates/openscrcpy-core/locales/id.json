@@ -146,6 +146,10 @@
   },
   "controlPanel": {
     "captureSource": "Sumber Input",
+    "requiresAndroid": "memerlukan Android {version}+",
+    "unsupportedByEngine": "tidak didukung versi scrcpy ini",
+    "noCamerasDetected": "tidak ada kamera terdeteksi",
+    "audioRequiresAndroid11": "Penerusan audio membutuhkan Android 11 atau lebih baru.",
     "screen": "Layar",
     "camera": "Kamera",
     "desktop": "Desktop",

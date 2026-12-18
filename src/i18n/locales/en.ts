@@ -150,6 +150,10 @@ export const en = {
     },
     controlPanel: {
         captureSource: 'Capture source',
+        requiresAndroid: 'requires Android {version}+',
+        unsupportedByEngine: 'not supported by this scrcpy version',
+        noCamerasDetected: 'no cameras detected',
+        audioRequiresAndroid11: 'Audio forwarding requires Android 11 or newer.',
         screen: 'Screen',
         camera: 'Camera',
         desktop: 'Desktop',

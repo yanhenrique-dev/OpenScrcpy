@@ -154,6 +154,10 @@ export const ru: Translations = {
 
   controlPanel: {
     captureSource: 'Источник захвата',
+    requiresAndroid: 'требуется Android {version}+',
+    unsupportedByEngine: 'не поддерживается этой версией scrcpy',
+    noCamerasDetected: 'камеры не обнаружены',
+    audioRequiresAndroid11: 'Для передачи звука требуется Android 11 или новее.',
     screen: 'Экран',
     camera: 'Камера',
     desktop: 'Рабочий стол',

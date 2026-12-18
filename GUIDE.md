@@ -18,7 +18,7 @@ This guide provides everything you need to know to get started with OpenScrcpy, 
 
 Before using OpenScrcpy, ensure you have the following:
 
-- **Android Device**: Running Android 5.0 or higher (Android 12+ required for Camera Mode, Android 11+ for Desktop Mode).
+- **Android Device**: Running Android 5.0 or higher (Android 12+ required for Camera Mode, Android 10+ for Desktop Mode, Android 11+ for Audio and Microphone Bridge).
 - **USB Cable**: A high-quality data cable (avoid charging-only cables).
 - **PC**: Windows, macOS, or Linux.
 - **Core Binaries**: The app can download these for you automatically, but you can also provide your own.

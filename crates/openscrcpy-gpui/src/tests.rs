@@ -8,6 +8,8 @@ use gpui_kit::{
     AppContext, Bounds, Entity, Point, TestAppContext, WindowBounds, WindowOptions, px, size,
 };
 use openscrcpy_core::ColorMode;
+use openscrcpy_core::capabilities::Capabilities;
+use openscrcpy_core::device_caps::{CameraCapability, DeviceCapabilities, parse_camera_list};
 use openscrcpy_core::i18n::Locale;
 use openscrcpy_core::models::MdnsDevice;
 use openscrcpy_core::storage::KeyValueStore as _;
@@ -16,8 +18,8 @@ use openscrcpy_platform::{HostPaths, ScrcpyState};
 use tokio::sync::mpsc::unbounded_channel;
 
 use crate::app::{
-    AlertAction, AlertState, AppView, device_groups, format_device_label, parse_cameras,
-    unique_unconnected_mdns, upgrade_pairing_target,
+    AlertAction, AlertState, AppView, device_groups, format_device_label, unique_unconnected_mdns,
+    upgrade_pairing_target,
 };
 
 fn test_view(cx: &mut TestAppContext) -> (gpui_kit::AnyWindowHandle, Entity<AppView>) {
@@ -75,6 +77,198 @@ fn join_sentence_attaches_closing_punctuation() {
         joined,
         "Ative as Opções de Desenvolvedor e a Depuração USB."
     );
+}
+
+const HOST_FLAGS: &[&str] = &[
+    "video-codec",
+    "video-bit-rate",
+    "max-size",
+    "max-fps",
+    "camera-fps",
+    "orientation",
+    "audio-codec",
+    "audio-source",
+    "audio-dup",
+    "require-audio",
+    "keyboard",
+    "mouse",
+    "otg",
+    "no-video",
+    "no-audio",
+    "no-window",
+    "always-on-top",
+    "fullscreen",
+    "window-borderless",
+    "record",
+    "stay-awake",
+    "keep-active",
+    "turn-screen-off",
+    "render-driver",
+    "new-display",
+    "flex-display",
+    "vd-name",
+    "background-color",
+    "camera-torch",
+    "camera-zoom",
+    "camera-ar",
+    "camera-id",
+    "camera-facing",
+    "camera-high-speed",
+    "camera-size",
+    "video-source",
+    "list-cameras",
+    "list-encoders",
+    "ignore-video-encoder-constraints",
+    "require-audio",
+];
+
+fn host_caps(options: &[&str], audio_sources: &[&str]) -> Capabilities {
+    Capabilities::for_test(options, audio_sources)
+}
+
+#[gpui_kit::test]
+fn device_capabilities_gate_modes_options_and_codecs(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.devices = vec!["old".into(), "modern".into()];
+            view.active_device = "old".into();
+            view.config.device = "old".into();
+            view.scrcpy_status.found = true;
+            view.scrcpy_checked_once = true;
+            view.scrcpy_capabilities = host_caps(HOST_FLAGS, &["output", "mic", "playback"]);
+            view.device_capabilities.insert(
+                "old".into(),
+                DeviceCapabilities {
+                    android_sdk: Some(29),
+                    android_release: Some("10".into()),
+                    video_codecs: Some(vec!["h264".into()]),
+                    audio_codecs: Some(vec!["opus".into()]),
+                    cameras: None,
+                    encoders_probed: true,
+                    cameras_probed: false,
+                },
+            );
+            view.config.session_mode = "camera".into();
+            view.reconcile_with_capabilities(cx);
+            assert_eq!(view.config.session_mode, "mirror");
+            assert!(!view.mode_available("camera"));
+            assert!(!view.mode_available("mic"));
+            assert!(view.mode_available("desktop"));
+            assert!(!view.audio_available());
+            assert!(!view.video_codec_available("h265"));
+            assert!(view.video_codec_available("h264"));
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("audio-enabled").is_none());
+        assert!(window.try_find("audio-unavailable-panel").is_some());
+        window.within("capture-tabs").click(1, cx);
+        assert_eq!(view.read(cx).config.session_mode, "mirror");
+        window.within("capture-tabs").click(3, cx);
+        assert_eq!(view.read(cx).config.session_mode, "mirror");
+    })
+    .unwrap();
+
+    // Modern Android 12+ device: camera works, but host capabilities and
+    // device-reported codecs still trim obsolete options.
+    let mut limited_host = HOST_FLAGS.to_vec();
+    limited_host.retain(|flag| {
+        !matches!(
+            *flag,
+            "camera-torch"
+                | "camera-zoom"
+                | "ignore-video-encoder-constraints"
+                | "audio-dup"
+                | "flex-display"
+                | "background-color"
+                | "vd-name"
+        )
+    });
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.active_device = "modern".into();
+            view.config.device = "modern".into();
+            view.scrcpy_capabilities = host_caps(&limited_host, &["output", "mic", "playback"]);
+            view.device_capabilities.insert(
+                "modern".into(),
+                DeviceCapabilities {
+                    android_sdk: Some(31),
+                    android_release: Some("12".into()),
+                    video_codecs: Some(vec!["h264".into(), "h265".into()]),
+                    audio_codecs: Some(vec!["opus".into(), "aac".into()]),
+                    cameras: Some(vec![CameraCapability {
+                        id: "0".into(),
+                        label: "0: back · 4080x3060 · fps 15/24/30".into(),
+                        facing: Some("back".into()),
+                        width: Some(4080),
+                        height: Some(3060),
+                        fps: vec![15, 24, 30],
+                        zoom_max: Some(1.0),
+                    }]),
+                    encoders_probed: true,
+                    cameras_probed: true,
+                },
+            );
+            view.config.session_mode = "camera".into();
+            view.config.camera_id = Some("0".into());
+            view.config.fps = Some(15);
+            view.reconcile_with_capabilities(cx);
+            assert_eq!(view.config.session_mode, "camera");
+            assert!(view.mode_available("camera"));
+            assert!(view.audio_available());
+            assert!(!view.audio_source_available("playback"));
+            assert!(view.audio_source_available("output"));
+            assert!(view.video_codec_available("h264"));
+            assert!(view.video_codec_available("h265"));
+            assert!(!view.video_codec_available("av1"));
+            assert!(view.mic_codec_available("aac"));
+            assert!(!view.audio_dup_available());
+            let fps_options = crate::combos::options_for(view, crate::combos::SelectField::Fps);
+            let fps_values: Vec<&str> = fps_options.iter().map(|(v, _)| v.as_str()).collect();
+            assert_eq!(fps_values, vec!["", "15", "24", "30"]);
+            let codec_options = crate::combos::options_for(view, crate::combos::SelectField::Codec);
+            let codec_values: Vec<&str> = codec_options.iter().map(|(v, _)| v.as_str()).collect();
+            assert_eq!(codec_values, vec!["h264", "h265"]);
+            // Persisted unsupported FPS is reset to Auto.
+            view.config.fps = Some(120);
+            view.reconcile_with_capabilities(cx);
+            assert_eq!(view.config.fps, None);
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("camera-codec-select").is_some());
+        assert!(
+            window.try_find("codec-select").is_none(),
+            "camera mode must not render a duplicate codec selector"
+        );
+        assert!(window.try_find("camera-torch").is_none());
+        assert!(window.try_find("camera-zoom-help").is_none());
+        assert!(window.try_find("ignore-constraints-switch").is_none());
+    })
+    .unwrap();
+
+    // Effective config strips persisted flags the host does not support.
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.config.session_mode = "desktop".into();
+            view.config.flex_display = Some(true);
+            view.config.background_color = Some("#123456".into());
+            view.config.vd_name = Some("My Display".into());
+            view.config.ignore_video_encoder_constraints = Some(true);
+            let effective = view.effective_config();
+            assert_eq!(effective.session_mode, "desktop");
+            assert_eq!(effective.flex_display, Some(false));
+            assert_eq!(effective.background_color, Some(String::new()));
+            assert_eq!(effective.vd_name, Some(String::new()));
+            assert_eq!(effective.ignore_video_encoder_constraints, Some(false));
+            let _ = cx;
+        });
+    });
 }
 
 #[gpui_kit::test]
@@ -260,7 +454,11 @@ fn cameras_parse_both_scrcpy_help_formats() {
 --camera-id=1 (Front camera)\n\
 - [2] (1920x1080) Ultra-wide camera\n\
 [3] (1280x720)\n";
-    let cameras = parse_cameras(output, "Camera");
+    let cameras: Vec<(String, String)> = parse_camera_list(output, "Camera")
+        .unwrap()
+        .into_iter()
+        .map(|camera| (camera.id, camera.label))
+        .collect();
     assert_eq!(
         cameras,
         vec![

@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use openscrcpy_core::capabilities::{self, Capabilities};
 use openscrcpy_core::download;
 use openscrcpy_core::models::{CommandResult, DownloadStatus, SessionStatusEvent};
 use openscrcpy_core::process::{create_command, output_with_timeout};
@@ -126,6 +127,13 @@ pub async fn list_scrcpy_options(
             ..CommandResult::default()
         },
     }
+}
+
+/// Detects the long options and audio sources supported by the configured
+/// scrcpy binary. Unknown/failed detection is permissive.
+pub async fn get_scrcpy_capabilities(custom_path: Option<String>) -> Capabilities {
+    let exe_path = get_binary_path("scrcpy", custom_path);
+    capabilities::detect(&exe_path).await
 }
 
 pub async fn get_render_drivers(custom_path: Option<String>) -> serde_json::Value {

@@ -18,8 +18,8 @@ use openscrcpy_core::models::SessionStatusEvent;
 use openscrcpy_core::process::create_command;
 use openscrcpy_core::session::{
     RetryGate, RetryOrigin, RetryOutcome, SessionEndReason, StopRequest, WindowPositionSamples,
-    apply_android_audio_gate, build_scrcpy_args, bump_session_generation, check_retry_gate,
-    ensure_mode_supported, normalize_mic_source, normalize_mirror_audio,
+    apply_android_audio_gate, apply_android_mode_gate, build_scrcpy_args, bump_session_generation,
+    check_retry_gate, ensure_mode_supported, normalize_mic_source, normalize_mirror_audio,
     resolve_window_pos_to_persist, retry_gate_outcome, session_audio_enabled, session_end_payload,
     session_generation_is_current, should_auto_fallback, start_failure_payloads,
     stop_window_position_samples, tracks_window_position, validate_scrcpy_config,
@@ -467,7 +467,10 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
         return Ok(());
     }
 
-    let android_sdk = if session_audio_enabled(&config) && !config.device.is_empty() {
+    let needs_android_sdk = !config.device.is_empty()
+        && (session_audio_enabled(&config)
+            || matches!(config.session_mode.as_str(), "camera" | "desktop" | "mic"));
+    let android_sdk = if needs_android_sdk {
         window::detect_android_sdk(&adb_exe_path, &config.device).await
     } else {
         None
@@ -475,6 +478,10 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
     if start_is_cancelled(&start_token) {
         release_starting_device(state, &config.device);
         return Ok(());
+    }
+    if let Err(error) = apply_android_mode_gate(&config, android_sdk) {
+        release_starting_device(state, &config.device);
+        return Err(error);
     }
     match apply_android_audio_gate(&mut config, android_sdk) {
         Ok(Some(message)) => state.events.log(message),

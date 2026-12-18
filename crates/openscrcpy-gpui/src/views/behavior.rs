@@ -11,7 +11,7 @@ use gpui_kit::*;
 
 use crate::app::AppView;
 use crate::theme::{self, Tokens};
-use crate::widgets::{caption_text, combo_caption_row, divider, label_text, switch_row};
+use crate::widgets::{caption_text, combo_caption_row, divider, group_box, label_text, switch_row};
 
 pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     let mut accordion = Accordion::new("inspector-accordion")
@@ -75,123 +75,145 @@ fn session_behavior_content(view: &AppView, t: &Tokens, cx: &mut Context<AppView
     let mode = view.config.session_mode.as_str();
 
     if mode == "mirror" || mode == "desktop" {
-        content = content.child(switch_row(
-            "stay-awake",
-            view.tr("sessionBehavior.stayAwake"),
-            Some(view.tr("sessionBehavior.stayAwakeTooltip")),
-            None,
-            view.config.stay_awake.unwrap_or(false),
-            t,
-            cx.listener(|this, checked, _, cx| {
-                this.update_config(|c| c.stay_awake = Some(*checked));
-                cx.notify();
-            }),
-        ));
-        content = content.child(switch_row(
-            "keep-active",
-            view.tr("sessionBehavior.keepActive"),
-            Some(view.tr("sessionBehavior.keepActiveTooltip")),
-            None,
-            view.config.keep_active.unwrap_or(false),
-            t,
-            cx.listener(|this, checked, _, cx| {
-                this.update_config(|c| c.keep_active = Some(*checked));
-                cx.notify();
-            }),
-        ));
-        content = content.child(switch_row(
-            "turn-off",
-            view.tr("sessionBehavior.screenOff"),
-            Some(view.tr("sessionBehavior.screenOffTooltip")),
-            None,
-            view.config.turn_off.unwrap_or(false),
-            t,
-            cx.listener(|this, checked, _, cx| {
-                this.update_config(|c| c.turn_off = Some(*checked));
-                cx.notify();
-            }),
-        ));
+        if view.host_supports("stay-awake") {
+            content = content.child(switch_row(
+                "stay-awake",
+                view.tr("sessionBehavior.stayAwake"),
+                Some(view.tr("sessionBehavior.stayAwakeTooltip")),
+                None,
+                view.config.stay_awake.unwrap_or(false),
+                t,
+                cx.listener(|this, checked, _, cx| {
+                    this.update_config(|c| c.stay_awake = Some(*checked));
+                    cx.notify();
+                }),
+            ));
+        }
+        if view.host_supports("keep-active") {
+            content = content.child(switch_row(
+                "keep-active",
+                view.tr("sessionBehavior.keepActive"),
+                Some(view.tr("sessionBehavior.keepActiveTooltip")),
+                None,
+                view.config.keep_active.unwrap_or(false),
+                t,
+                cx.listener(|this, checked, _, cx| {
+                    this.update_config(|c| c.keep_active = Some(*checked));
+                    cx.notify();
+                }),
+            ));
+        }
+        if view.host_supports("turn-screen-off") {
+            content = content.child(switch_row(
+                "turn-off",
+                view.tr("sessionBehavior.screenOff"),
+                Some(view.tr("sessionBehavior.screenOffTooltip")),
+                None,
+                view.config.turn_off.unwrap_or(false),
+                t,
+                cx.listener(|this, checked, _, cx| {
+                    this.update_config(|c| c.turn_off = Some(*checked));
+                    cx.notify();
+                }),
+            ));
+        }
     }
-    content = content.child(switch_row(
-        "audio-enabled",
-        view.tr("sessionBehavior.forwardAudio"),
-        Some(view.tr("sessionBehavior.forwardAudioTooltip")),
-        None,
-        view.config.audio_enabled.unwrap_or(false),
-        t,
-        cx.listener(|this, checked, _, cx| {
-            this.update_config(|c| c.audio_enabled = Some(*checked));
-            cx.notify();
-        }),
-    ));
 
-    if view.config.audio_enabled.unwrap_or(true) {
-        let mut nested = div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .ps(px(10.), cx)
-            .pb(px(4.))
-            .border_s(px(1.), cx)
-            .border_color(t.border_subtle)
-            .child(combo_caption_row(
-                "audio-codec-select",
-                view.tr("sessionBehavior.audioCodec"),
-                Some(view.tr("sessionBehavior.audioCodecTooltip")),
-                &view.combos.audio_codec.state,
-                view,
-                t,
-                false,
-            ));
-        if mode == "mirror" {
-            nested = nested.child(combo_caption_row(
-                "audio-source-select",
-                view.tr("sessionBehavior.audioSource"),
-                Some(view.tr("sessionBehavior.audioSourceTooltip")),
-                &view.combos.audio_source.state,
-                view,
-                t,
-                false,
-            ));
-            if view
-                .config
-                .mirror_audio_source
-                .as_deref()
-                .unwrap_or("output")
-                == "playback"
-            {
+    if view.audio_available() {
+        content = content.child(switch_row(
+            "audio-enabled",
+            view.tr("sessionBehavior.forwardAudio"),
+            Some(view.tr("sessionBehavior.forwardAudioTooltip")),
+            None,
+            view.config.audio_enabled.unwrap_or(true),
+            t,
+            cx.listener(|this, checked, _, cx| {
+                this.update_config(|c| c.audio_enabled = Some(*checked));
+                cx.notify();
+            }),
+        ));
+
+        if view.config.audio_enabled.unwrap_or(true) {
+            let mut nested = div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .ps(px(10.), cx)
+                .pb(px(4.))
+                .border_s(px(1.), cx)
+                .border_color(t.border_subtle)
+                .child(combo_caption_row(
+                    "audio-codec-select",
+                    view.tr("sessionBehavior.audioCodec"),
+                    Some(view.tr("sessionBehavior.audioCodecTooltip")),
+                    &view.combos.audio_codec.state,
+                    view,
+                    t,
+                    false,
+                ));
+            if mode == "mirror" {
+                nested = nested.child(combo_caption_row(
+                    "audio-source-select",
+                    view.tr("sessionBehavior.audioSource"),
+                    Some(view.tr("sessionBehavior.audioSourceTooltip")),
+                    &view.combos.audio_source.state,
+                    view,
+                    t,
+                    false,
+                ));
+                if view.config.mirror_audio_source.as_deref() == Some("playback")
+                    && view.audio_dup_available()
+                {
+                    nested = nested.child(switch_row(
+                        "audio-dup",
+                        view.tr("sessionBehavior.audioDup"),
+                        Some(view.tr("sessionBehavior.audioDupTooltip")),
+                        None,
+                        view.config.audio_dup.unwrap_or(false),
+                        t,
+                        cx.listener(|this, checked, _, cx| {
+                            this.update_config(|c| c.audio_dup = Some(*checked));
+                            cx.notify();
+                        }),
+                    ));
+                }
+            }
+            if view.host_supports("require-audio") {
                 nested = nested.child(switch_row(
-                    "audio-dup",
-                    view.tr("sessionBehavior.audioDup"),
-                    Some(view.tr("sessionBehavior.audioDupTooltip")),
+                    "require-audio",
+                    view.tr("sessionBehavior.requireAudio"),
+                    Some(view.tr("sessionBehavior.requireAudioTooltip")),
                     None,
-                    view.config.audio_dup.unwrap_or(false),
+                    view.config.require_audio.unwrap_or(false),
                     t,
                     cx.listener(|this, checked, _, cx| {
-                        this.update_config(|c| c.audio_dup = Some(*checked));
+                        this.update_config(|c| c.require_audio = Some(*checked));
                         cx.notify();
                     }),
                 ));
             }
+            content = content.child(nested);
         }
-        nested = nested.child(switch_row(
-            "require-audio",
-            view.tr("sessionBehavior.requireAudio"),
-            Some(view.tr("sessionBehavior.requireAudioTooltip")),
-            None,
-            view.config.require_audio.unwrap_or(false),
-            t,
-            cx.listener(|this, checked, _, cx| {
-                this.update_config(|c| c.require_audio = Some(*checked));
-                cx.notify();
-            }),
-        ));
-        content = content.child(nested);
+    } else {
+        let reason = view.audio_unavailable_reason();
+        content = content.child(
+            div().id("audio-unavailable-panel").test_support().child(
+                group_box(t).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(label_text(view.tr("sessionBehavior.forwardAudio"), t))
+                        .child(caption_text(reason, t)),
+                ),
+            ),
+        );
     }
 
-    content = content
-        .child(divider(t))
-        .child(switch_row(
+    let mut window_options = div().flex().flex_col().gap(px(2.));
+    let mut has_window_options = false;
+    if view.host_supports("always-on-top") {
+        window_options = window_options.child(switch_row(
             "always-on-top",
             view.tr("sessionBehavior.alwaysOnTop"),
             Some(view.tr("sessionBehavior.alwaysOnTopTooltip")),
@@ -202,8 +224,11 @@ fn session_behavior_content(view: &AppView, t: &Tokens, cx: &mut Context<AppView
                 this.update_config(|c| c.always_on_top = Some(*checked));
                 cx.notify();
             }),
-        ))
-        .child(switch_row(
+        ));
+        has_window_options = true;
+    }
+    if view.host_supports("fullscreen") {
+        window_options = window_options.child(switch_row(
             "fullscreen-mode",
             view.tr("sessionBehavior.fullScreen"),
             Some(view.tr("sessionBehavior.fullScreenTooltip")),
@@ -214,8 +239,11 @@ fn session_behavior_content(view: &AppView, t: &Tokens, cx: &mut Context<AppView
                 this.update_config(|c| c.fullscreen = Some(*checked));
                 cx.notify();
             }),
-        ))
-        .child(switch_row(
+        ));
+        has_window_options = true;
+    }
+    if view.host_supports("window-borderless") {
+        window_options = window_options.child(switch_row(
             "borderless-mode",
             view.tr("sessionBehavior.borderless"),
             Some(view.tr("sessionBehavior.borderlessTooltip")),
@@ -227,8 +255,10 @@ fn session_behavior_content(view: &AppView, t: &Tokens, cx: &mut Context<AppView
                 cx.notify();
             }),
         ));
+        has_window_options = true;
+    }
     if mode == "mirror" {
-        content = content.child(switch_row(
+        window_options = window_options.child(switch_row(
             "remember-window-position",
             view.tr("sessionBehavior.rememberWindowPosition"),
             Some(view.tr("sessionBehavior.rememberWindowPositionTooltip")),
@@ -240,63 +270,72 @@ fn session_behavior_content(view: &AppView, t: &Tokens, cx: &mut Context<AppView
                 cx.notify();
             }),
         ));
+        has_window_options = true;
     }
-    content = content.child(divider(t)).child(switch_row(
-        "record-feed",
-        view.tr("sessionBehavior.recordFeed"),
-        Some(view.tr("sessionBehavior.recordFeedTooltip")),
-        None,
-        view.config.record.unwrap_or(false),
-        t,
-        cx.listener(|this, checked, _, cx| {
-            this.update_config(|c| c.record = Some(*checked));
-            cx.notify();
-        }),
-    ));
+    if has_window_options {
+        content = content.child(divider(t)).child(window_options);
+    }
 
-    let record_path = view
-        .config
-        .record_path
-        .clone()
-        .filter(|p| !p.is_empty())
-        .unwrap_or_else(|| view.tr("sessionBehavior.defaultVideosFolder"));
-    content = content.child(
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .px_2()
-            .child(
-                div()
-                    .flex_row_dir(cx)
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(caption_text(view.tr("sessionBehavior.recordPath"), t))
-                    .child(
-                        Button::new("record-path-change")
-                            .ghost()
-                            .compact()
-                            .label(view.tr("sessionBehavior.change"))
-                            .on_click(cx.listener(|this, _, _, cx| this.pick_record_folder(cx))),
-                    ),
-            )
-            .child(
-                div()
-                    .px(px(8.))
-                    .py(px(6.))
-                    .rounded(theme::RADIUS_SM)
-                    .bg(t.bg_surface_alt)
-                    .border_1()
-                    .border_color(t.border_subtle)
-                    .text_size(px(11.))
-                    .line_height(px(15.))
-                    .text_color(t.text_muted)
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .child(record_path),
-            ),
-    );
+    if view.host_supports("record") {
+        content = content.child(divider(t)).child(switch_row(
+            "record-feed",
+            view.tr("sessionBehavior.recordFeed"),
+            Some(view.tr("sessionBehavior.recordFeedTooltip")),
+            None,
+            view.config.record.unwrap_or(false),
+            t,
+            cx.listener(|this, checked, _, cx| {
+                this.update_config(|c| c.record = Some(*checked));
+                cx.notify();
+            }),
+        ));
+
+        let record_path = view
+            .config
+            .record_path
+            .clone()
+            .filter(|p| !p.is_empty())
+            .unwrap_or_else(|| view.tr("sessionBehavior.defaultVideosFolder"));
+        content = content.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .px_2()
+                .child(
+                    div()
+                        .flex_row_dir(cx)
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(caption_text(view.tr("sessionBehavior.recordPath"), t))
+                        .child(
+                            Button::new("record-path-change")
+                                .ghost()
+                                .compact()
+                                .label(view.tr("sessionBehavior.change"))
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.pick_record_folder(cx)),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .px(px(8.))
+                        .py(px(6.))
+                        .rounded(theme::RADIUS_SM)
+                        .bg(t.bg_surface_alt)
+                        .border_1()
+                        .border_color(t.border_subtle)
+                        .text_size(px(11.))
+                        .line_height(px(15.))
+                        .text_color(t.text_muted)
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .child(record_path),
+                ),
+        );
+    }
     content
 }
 

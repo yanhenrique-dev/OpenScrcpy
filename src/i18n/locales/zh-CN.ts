@@ -149,6 +149,10 @@ export const zhCN: Translations = {
     },
     controlPanel: {
         captureSource: '捕获来源',
+        requiresAndroid: '需要 Android {version}+',
+        unsupportedByEngine: '当前 scrcpy 版本不支持',
+        noCamerasDetected: '未检测到摄像头',
+        audioRequiresAndroid11: '音频转发需要 Android 11 或更高版本。',
         screen: '屏幕',
         camera: '摄像头',
         desktop: '桌面',

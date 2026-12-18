@@ -35,6 +35,7 @@ scripts/
   extract-locales.mjs          src/i18n/locales/*.ts -> core/locales/*.json
 docs/GPUI-MIGRATION.md         this document
 docs/GPUI-DESIGN.md           tokens, typography, spacing, components, visual validation
+docs/GPUI-OPTIONS-AUDIT.md   option-by-option audit + device capability gating
 ```
 
 `src-tauri` remains a separate Cargo package and is excluded from the root
@@ -45,7 +46,7 @@ the workspace build stays independent.
 
 | Crate | Responsibility | Must not depend on |
 | --- | --- | --- |
-| `openscrcpy-core` | config shape + normalization (`camelCase` JSON), validation allowlists, audio fallback policy, scrcpy capabilities parsing, scrcpy argument builder, adb output parsers, render-driver detection, download/checksum helpers, log ring, notification policy, diagnostic redaction, i18n (locales embedded as JSON), session generation/window-position math, process timeout helpers | Tauri, GPUI, windowing, OS-specific UI |
+| `openscrcpy-core` | config shape + normalization (`camelCase` JSON), validation allowlists, audio fallback policy, scrcpy capabilities parsing, device capability parsing (SDK/encoders/cameras), mode/SDK gates, scrcpy argument builder, adb output parsers, render-driver detection, download/checksum helpers, log ring, notification policy, diagnostic redaction, i18n (locales embedded as JSON), session generation/window-position math, process timeout helpers | Tauri, GPUI, windowing, OS-specific UI |
 | `openscrcpy-platform` | adb/scrcpy process orchestration, session registry, audio/mic sink lifecycle (pactl), downloads and app update checks, event bus, tray (ksni), global shortcuts, notifications (notify-rust), opener, single instance, KWin Wayland bridge (D-Bus), platform window position/termination helpers | GPUI widgets; Svelte |
 | `openscrcpy-gpui` | theme tokens, layout, every screen/control, keyboard/focus handling, RTL layout, drag-and-drop, UI tests | Tauri APIs, Svelte |
 
@@ -53,8 +54,8 @@ the workspace build stays independent.
 
 Validated in the Rust 1.98.0 toolchain on Linux:
 
-- `cargo test --workspace`: **180 tests passing**
-  (107 core + 38 platform [34 unit + 4 mock-binary integration] + 35 GPUI
+- `cargo test --workspace`: **191 tests passing**
+  (116 core + 39 platform [35 unit + 4 mock-binary integration] + 36 GPUI
   UI/unit tests).
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 - `cargo check -p openscrcpy-gpui` (without test-support) and
@@ -93,7 +94,9 @@ Validated in the Rust 1.98.0 toolchain on Linux:
 - `capabilities.rs` — `scrcpy --help` parsing, unsupported flag filtering.
 - `download.rs` — platform asset resolution, SHA256SUMS parsing, archive
   extraction, install-dir selection, traversal protection, temp cleanup.
-- `session.rs` — `build_scrcpy_args`, Android SDK audio gate, mode/capability
+- `device_caps.rs` — pure Android capability parsers (`getprop`, encoders,
+  cameras/fps/zoom) and version floors (Android 10/11/12/13).
+- `session.rs` — `build_scrcpy_args`, Android SDK audio + mode gates, mode/capability
   guard, mirror/mic audio normalization, virtual mic policy, window-position
   tracking/resolution, session generation bookkeeping, retry gate, failure
   payloads, sink user counting, pid matching.
@@ -138,6 +141,10 @@ Locale JSON files under `crates/openscrcpy-core/locales/` are generated from
   applied to GPUI's component theme (`Theme::change` + semantic overrides);
   `theme.colors.info` is wired to the original `status_info` token so GPUI Kit
   tags/alerts stay inside the same palette.
+- `capability_policy.rs` — device/scrcpy capability policy extracted from
+  `app.rs`: mode/audio/codec/source availability, persisted-config
+  reconciliation, effective config for spawning and capability-aware option
+  fallbacks.
 - `app.rs` — one GPUI entity replacing the Svelte stores: settings/config
   persistence (`scrcpy_config`, locale, color mode, history, background mode,
   notifications, window positions, onboarding flag), backend task dispatch on

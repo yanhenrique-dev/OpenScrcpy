@@ -271,6 +271,13 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                     .aria_label(view.tr("sidebar.transport"));
             }
             meta = meta.child(chips);
+            if let Some(android) = ids.iter().find_map(|id| {
+                view.device_capabilities
+                    .get(id)
+                    .and_then(|caps| caps.short_android_label())
+            }) {
+                meta = meta.child(caption_text(android, t));
+            }
 
             let mut name_row = div()
                 .flex_row_dir(cx)

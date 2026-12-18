@@ -21,6 +21,12 @@ use crate::widgets::{
     switch_row_state, text_input,
 };
 
+fn pure_hid_active(view: &AppView) -> bool {
+    (view.config.hid_keyboard.unwrap_or(false) || view.config.hid_mouse.unwrap_or(false))
+        && view.config.otg_pure.unwrap_or(false)
+        && view.pure_hid_supported()
+}
+
 pub fn render(view: &AppView, t: &Tokens, gutter: Pixels, cx: &mut Context<AppView>) -> Div {
     let root = div().flex().flex_col().flex_1().min_h_0().w_full();
 
@@ -31,7 +37,7 @@ pub fn render(view: &AppView, t: &Tokens, gutter: Pixels, cx: &mut Context<AppVi
 
 fn render_capture_tabs(
     view: &AppView,
-    _t: &Tokens,
+    t: &Tokens,
     gutter: Pixels,
     cx: &mut Context<AppView>,
 ) -> Div {
@@ -49,10 +55,23 @@ fn render_capture_tabs(
         .pill()
         .with_size(gpui_kit::component::Size::Small)
         .selected_index(selected_index)
-        .children(modes.iter().map(|(_, label_key, icon)| {
+        .children(modes.iter().map(|(id, label_key, icon)| {
+            let label = view.tr(label_key);
+            let available = view.mode_available(id);
+            let aria = if available {
+                label.clone()
+            } else {
+                format!(
+                    "{}: {}",
+                    label,
+                    view.mode_unavailable_reason(id).unwrap_or_default()
+                )
+            };
             Tab::new()
                 .prefix(Icon::new(*icon).size(px(13.)))
-                .label(view.tr(label_key))
+                .label(label)
+                .aria_label(aria)
+                .disabled(!available)
         }))
         .on_click(cx.listener(|this, index: &usize, _, cx| {
             let mode = match *index {
@@ -61,22 +80,43 @@ fn render_capture_tabs(
                 3 => "mic",
                 _ => "mirror",
             };
+            if !this.mode_available(mode) {
+                return;
+            }
             this.apply_field_select("sessionMode", mode);
             this.mark_config_dirty();
             cx.notify();
         }))
         .min_w_0();
 
+    let unavailable: Vec<String> = modes
+        .iter()
+        .filter_map(|(id, label_key, _)| {
+            let reason = view.mode_unavailable_reason(id)?;
+            Some(format!("{}: {}", view.tr(label_key), reason))
+        })
+        .collect();
+
+    let mut column = div()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .min_w_0()
+        .flex_1()
+        .child(tabs);
+    if !unavailable.is_empty() {
+        column = column.child(caption_text(unavailable.join(" · "), t));
+    }
+
     div()
         .flex_row_dir(cx)
         .items_center()
-        .justify_between()
         .gap_3()
         .flex_none()
         .px(gutter)
         .pt(theme::SPACE_3)
         .pb(theme::SPACE_3)
-        .child(tabs)
+        .child(column)
 }
 
 fn render_scroll_body(
@@ -86,11 +126,8 @@ fn render_scroll_body(
     cx: &mut Context<AppView>,
 ) -> impl IntoElement {
     let is_running = view.session_running();
-    let pure_hid = (view.config.hid_keyboard.unwrap_or(false)
-        || view.config.hid_mouse.unwrap_or(false))
-        && view.config.otg_pure.unwrap_or(false);
     let mut badges = div().flex_row_dir(cx).items_center().gap_1();
-    if view.config.session_mode == "mirror" && pure_hid {
+    if view.config.session_mode == "mirror" && pure_hid_active(view) {
         badges = badges.child(status_tag(
             view.tr("controlPanel.otgOnly"),
             TagVariant::Secondary,
@@ -180,9 +217,7 @@ fn render_scroll_body(
 
 fn render_action_bar(view: &AppView, t: &Tokens, gutter: Pixels, cx: &mut Context<AppView>) -> Div {
     let is_running = view.session_running();
-    let pure_hid = (view.config.hid_keyboard.unwrap_or(false)
-        || view.config.hid_mouse.unwrap_or(false))
-        && view.config.otg_pure.unwrap_or(false);
+    let pure_hid = pure_hid_active(view);
     let start_label = match view.config.session_mode.as_str() {
         "camera" => view.tr("controlPanel.engageCamera"),
         "mic" => view.tr("controlPanel.startMicBridge"),
@@ -233,92 +268,101 @@ fn render_action_bar(view: &AppView, t: &Tokens, gutter: Pixels, cx: &mut Contex
 }
 
 fn render_mirror(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
-    let pure_hid = (view.config.hid_keyboard.unwrap_or(false)
-        || view.config.hid_mouse.unwrap_or(false))
-        && view.config.otg_pure.unwrap_or(false);
+    let pure_hid = pure_hid_active(view);
     let mut section = div().flex().flex_col().gap(px(16.));
 
-    let mut input_panel = group_box(t).id("input-enhancements-panel");
-    input_panel = input_panel.child(
-        div()
-            .flex_row_dir(cx)
-            .items_center()
-            .gap_2()
-            .child(icon_tile(
-                IconName::Keyboard,
-                t.text_secondary,
-                t.bg_surface,
-                26.,
-            ))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(1.))
-                    .min_w_0()
-                    .child(label_text(view.tr("controlPanel.inputEnhancements"), t))
-                    .child(caption_text(
-                        view.tr("controlPanel.inputEnhancementsDescription"),
-                        t,
-                    )),
-            ),
-    );
-    let mut hid_row = div().flex_row_dir(cx).items_start().gap_3();
-    hid_row = hid_row
-        .child(div().flex_1().min_w_0().child(switch_row(
-            "hid-keyboard",
-            view.tr("controlPanel.hidKeyboard"),
-            Some(view.tr("controlPanel.hidKeyboardTooltip")),
-            None,
-            view.config.hid_keyboard.unwrap_or(false),
-            t,
-            cx.listener(|this, checked, _, cx| {
-                this.update_config(|c| {
-                    c.hid_keyboard = Some(*checked);
-                    if !c.hid_keyboard.unwrap_or(false) && !c.hid_mouse.unwrap_or(false) {
-                        c.otg_pure = Some(false);
-                    }
-                });
-                cx.notify();
-            }),
-        )))
-        .child(div().flex_1().min_w_0().child(switch_row(
-            "hid-mouse",
-            view.tr("controlPanel.hidMouse"),
-            Some(view.tr("controlPanel.hidMouseTooltip")),
-            None,
-            view.config.hid_mouse.unwrap_or(false),
-            t,
-            cx.listener(|this, checked, _, cx| {
-                this.update_config(|c| {
-                    c.hid_mouse = Some(*checked);
-                    if !c.hid_keyboard.unwrap_or(false) && !c.hid_mouse.unwrap_or(false) {
-                        c.otg_pure = Some(false);
-                    }
-                });
-                cx.notify();
-            }),
-        )));
-    input_panel = input_panel.child(hid_row);
-    if view.config.hid_keyboard.unwrap_or(false) || view.config.hid_mouse.unwrap_or(false) {
-        input_panel = input_panel.child(switch_row(
-            "otg-pure",
-            view.tr("controlPanel.pureHid"),
-            Some(view.tr("controlPanel.pureHidTooltip")),
-            None,
-            view.config.otg_pure.unwrap_or(false),
-            t,
-            cx.listener(|this, checked, _, cx| {
-                this.update_config(|c| c.otg_pure = Some(*checked));
-                cx.notify();
-            }),
-        ));
+    let show_keyboard = view.host_supports("keyboard");
+    let show_mouse = view.host_supports("mouse");
+    if show_keyboard || show_mouse {
+        let mut input_panel = group_box(t).id("input-enhancements-panel");
+        input_panel = input_panel.child(
+            div()
+                .flex_row_dir(cx)
+                .items_center()
+                .gap_2()
+                .child(icon_tile(
+                    IconName::Keyboard,
+                    t.text_secondary,
+                    t.bg_surface,
+                    26.,
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.))
+                        .min_w_0()
+                        .child(label_text(view.tr("controlPanel.inputEnhancements"), t))
+                        .child(caption_text(
+                            view.tr("controlPanel.inputEnhancementsDescription"),
+                            t,
+                        )),
+                ),
+        );
+        let mut hid_row = div().flex_row_dir(cx).items_start().gap_3();
+        if show_keyboard {
+            hid_row = hid_row.child(div().flex_1().min_w_0().child(switch_row(
+                "hid-keyboard",
+                view.tr("controlPanel.hidKeyboard"),
+                Some(view.tr("controlPanel.hidKeyboardTooltip")),
+                None,
+                view.config.hid_keyboard.unwrap_or(false),
+                t,
+                cx.listener(|this, checked, _, cx| {
+                    this.update_config(|c| {
+                        c.hid_keyboard = Some(*checked);
+                        if !c.hid_keyboard.unwrap_or(false) && !c.hid_mouse.unwrap_or(false) {
+                            c.otg_pure = Some(false);
+                        }
+                    });
+                    cx.notify();
+                }),
+            )));
+        }
+        if show_mouse {
+            hid_row = hid_row.child(div().flex_1().min_w_0().child(switch_row(
+                "hid-mouse",
+                view.tr("controlPanel.hidMouse"),
+                Some(view.tr("controlPanel.hidMouseTooltip")),
+                None,
+                view.config.hid_mouse.unwrap_or(false),
+                t,
+                cx.listener(|this, checked, _, cx| {
+                    this.update_config(|c| {
+                        c.hid_mouse = Some(*checked);
+                        if !c.hid_keyboard.unwrap_or(false) && !c.hid_mouse.unwrap_or(false) {
+                            c.otg_pure = Some(false);
+                        }
+                    });
+                    cx.notify();
+                }),
+            )));
+        }
+        input_panel = input_panel.child(hid_row);
+        let hid_active = (show_keyboard && view.config.hid_keyboard.unwrap_or(false))
+            || (show_mouse && view.config.hid_mouse.unwrap_or(false));
+        if hid_active && view.pure_hid_supported() {
+            input_panel = input_panel.child(switch_row(
+                "otg-pure",
+                view.tr("controlPanel.pureHid"),
+                Some(view.tr("controlPanel.pureHidTooltip")),
+                None,
+                view.config.otg_pure.unwrap_or(false),
+                t,
+                cx.listener(|this, checked, _, cx| {
+                    this.update_config(|c| c.otg_pure = Some(*checked));
+                    cx.notify();
+                }),
+            ));
+        }
+        section = section.child(input_panel);
     }
-    section = section.child(input_panel);
 
     let mut perf = div().flex().flex_col().gap(px(16.));
     perf = perf.child(performance_grid(view, t, cx, true, true, pure_hid));
-    perf = perf.child(bitrate_slider(view, t, cx, pure_hid));
+    if view.host_supports("video-bit-rate") {
+        perf = perf.child(bitrate_slider(view, t, cx, pure_hid));
+    }
     if pure_hid {
         perf = perf.opacity(0.5);
     }
@@ -383,128 +427,150 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             ),
     );
 
-    let camera_select = combo_select(
-        "camera-device-select",
-        &view.combos.camera_id.state,
-        view,
-        t,
-        false,
-    );
-    section = section.child(
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .flex_row_dir(cx)
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(label_with_tooltip(
-                        "camera-device-help",
-                        view.tr("controlPanel.cameraDevice"),
-                        view.tr("controlPanel.cameraDeviceTooltip"),
-                        t,
-                    ))
-                    .child(
-                        Button::new("refresh-lenses-btn")
-                            .ghost()
-                            .compact()
-                            .icon(Icon::new(IconName::RefreshCw).size(px(12.)))
-                            .label(view.tr("controlPanel.refreshLenses"))
-                            .tooltip(view.tr("controlPanel.refreshLensesTooltip"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let device = this.active_device.clone();
-                                this.list_scrcpy_options(device, "--list-cameras".into(), cx);
-                            })),
-                    ),
-            )
-            .child(camera_select),
-    );
-
-    section = section.child(
-        div()
+    let show_camera_id = view.host_supports("camera-id");
+    let show_refresh = view.host_supports("list-cameras");
+    if show_camera_id || show_refresh {
+        let mut header = div()
             .flex_row_dir(cx)
-            .gap_3()
-            .child(div().flex_1().min_w_0().child(combo_row(
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(label_with_tooltip(
+                "camera-device-help",
+                view.tr("controlPanel.cameraDevice"),
+                view.tr("controlPanel.cameraDeviceTooltip"),
+                t,
+            ));
+        if show_refresh {
+            header = header.child(
+                Button::new("refresh-lenses-btn")
+                    .ghost()
+                    .compact()
+                    .icon(Icon::new(IconName::RefreshCw).size(px(12.)))
+                    .label(view.tr("controlPanel.refreshLenses"))
+                    .tooltip(view.tr("controlPanel.refreshLensesTooltip"))
+                    .disabled(view.active_device.is_empty())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let device = this.active_device.clone();
+                        this.list_scrcpy_options(device, "--list-cameras".into(), cx);
+                    })),
+            );
+        }
+        let mut block = div().flex().flex_col().gap_2().child(header);
+        if show_camera_id {
+            block = block.child(combo_select(
+                "camera-device-select",
+                &view.combos.camera_id.state,
+                view,
+                t,
+                false,
+            ));
+        }
+        section = section.child(block);
+    }
+
+    let show_codec = view.host_supports("video-codec");
+    let show_aspect = view.host_supports("camera-ar");
+    if show_codec || show_aspect {
+        let mut row = div().flex_row_dir(cx).gap_3();
+        if show_codec {
+            row = row.child(div().flex_1().min_w_0().child(combo_row(
                 "camera-codec-select",
                 view.tr("controlPanel.codec"),
                 &view.combos.codec.state,
                 view,
                 t,
                 false,
-            )))
-            .child(div().flex_1().min_w_0().child(combo_row(
+            )));
+        }
+        if show_aspect {
+            row = row.child(div().flex_1().min_w_0().child(combo_row(
                 "camera-aspect-select",
                 view.tr("controlPanel.aspect"),
                 &view.combos.camera_aspect.state,
                 view,
                 t,
                 false,
-            ))),
-    );
+            )));
+        }
+        section = section.child(row);
+    }
 
-    let mut controls = group_box(t).id("camera-controls-panel");
-    controls = controls.child(
-        div()
-            .flex_row_dir(cx)
-            .items_center()
-            .gap_2()
-            .child(group_label(view.tr("controlPanel.cameraControls"), t))
-            .child(status_tag(
-                view.tr("controlPanel.badgeNew"),
-                TagVariant::Primary,
+    let show_torch = view.host_supports("camera-torch");
+    let zoom_max = view.active_camera_zoom_max().unwrap_or(5.0);
+    let show_zoom = view.host_supports("camera-zoom") && zoom_max > 1.005;
+    if show_torch || show_zoom {
+        let mut controls = group_box(t).id("camera-controls-panel");
+        controls = controls.child(
+            div()
+                .flex_row_dir(cx)
+                .items_center()
+                .gap_2()
+                .child(group_label(view.tr("controlPanel.cameraControls"), t))
+                .child(status_tag(
+                    view.tr("controlPanel.badgeNew"),
+                    TagVariant::Primary,
+                    t,
+                )),
+        );
+        if show_torch {
+            controls = controls.child(switch_row(
+                "camera-torch",
+                view.tr("controlPanel.cameraTorch"),
+                Some(view.tr("controlPanel.cameraTorchTooltip")),
+                None,
+                view.config.camera_torch.unwrap_or(false),
                 t,
-            )),
-    );
-    controls = controls.child(switch_row(
-        "camera-torch",
-        view.tr("controlPanel.cameraTorch"),
-        Some(view.tr("controlPanel.cameraTorchTooltip")),
-        None,
-        view.config.camera_torch.unwrap_or(false),
-        t,
-        cx.listener(|this, checked, _, cx| {
-            this.update_config(|c| c.camera_torch = Some(*checked));
-            cx.notify();
-        }),
-    ));
-    controls = controls.child(
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .px_2()
-            .pt_1()
-            .child(
+                cx.listener(|this, checked, _, cx| {
+                    this.update_config(|c| c.camera_torch = Some(*checked));
+                    cx.notify();
+                }),
+            ));
+        }
+        if show_zoom {
+            controls = controls.child(
                 div()
-                    .flex_row_dir(cx)
-                    .items_center()
-                    .justify_between()
-                    .child(label_with_tooltip(
-                        "camera-zoom-help",
-                        view.tr("controlPanel.cameraZoom"),
-                        view.tr("controlPanel.cameraZoomTooltip"),
-                        t,
-                    ))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .px_2()
+                    .pt_1()
                     .child(
                         div()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(t.primary_text)
-                            .child(format!("{:.1}×", view.config.camera_zoom.unwrap_or(1.0))),
+                            .flex_row_dir(cx)
+                            .items_center()
+                            .justify_between()
+                            .child(label_with_tooltip(
+                                "camera-zoom-help",
+                                view.tr("controlPanel.cameraZoom"),
+                                view.tr("controlPanel.cameraZoomTooltip"),
+                                t,
+                            ))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(t.primary_text)
+                                    .child(format!(
+                                        "{:.1}×",
+                                        view.config
+                                            .camera_zoom
+                                            .unwrap_or(1.0)
+                                            .min(zoom_max.max(1.0))
+                                    )),
+                            ),
+                    )
+                    .child(
+                        Slider::new(&view.zoom_slider)
+                            .accessibility_label(view.tr("controlPanel.cameraZoom")),
                     ),
-            )
-            .child(
-                Slider::new(&view.zoom_slider)
-                    .accessibility_label(view.tr("controlPanel.cameraZoom")),
-            ),
-    );
-    section = section.child(controls);
+            );
+        }
+        section = section.child(controls);
+    }
 
     #[cfg(target_os = "linux")]
-    if view.config.audio_enabled.unwrap_or(true) {
+    if view.config.audio_enabled.unwrap_or(true) && view.audio_available() {
         section = section.child(group_box(t).id("camera-mic-sink-panel").child(switch_row(
             "camera-mic-sink",
             view.tr("controlPanel.cameraMicSink"),
@@ -519,8 +585,10 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         )));
     }
 
-    section = section.child(performance_grid(view, t, cx, false, true, false));
-    section = section.child(bitrate_slider(view, t, cx, false));
+    section = section.child(performance_grid(view, t, cx, false, false, false));
+    if view.host_supports("video-bit-rate") {
+        section = section.child(bitrate_slider(view, t, cx, false));
+    }
     section
 }
 
@@ -577,23 +645,7 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
     let mut section = div().flex().flex_col().gap(px(16.));
     let mut engine = group_box(t).id("virtual-display-panel");
 
-    let flex_on = view.config.flex_display.unwrap_or(false);
     let lock_on = view.config.aspect_ratio_lock.unwrap_or(true);
-    let flex_toggle = Button::new("flex-display-btn")
-        .ghost()
-        .compact()
-        .label(view.tr("controlPanel.flexDisplay"))
-        .accessibility_label(view.tr("controlPanel.flexDisplay"))
-        .tooltip(view.tr("controlPanel.flexDisplayTooltip"))
-        .toggled(flex_on)
-        .when(flex_on, |button| {
-            button.bg(t.primary_soft).text_color(t.primary_text)
-        })
-        .on_click(cx.listener(|this, _, _, cx| {
-            let next = !this.config.flex_display.unwrap_or(false);
-            this.update_config(|c| c.flex_display = Some(next));
-            cx.notify();
-        }));
     let ratio_lock = Button::new("ratio-lock-btn")
         .ghost()
         .compact()
@@ -611,6 +663,27 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
             this.update_config(|c| c.aspect_ratio_lock = Some(next));
             cx.notify();
         }));
+    let mut header_actions = div().flex_row_dir(cx).items_center().gap_2();
+    if view.host_supports("flex-display") {
+        let flex_on = view.config.flex_display.unwrap_or(false);
+        let flex_toggle = Button::new("flex-display-btn")
+            .ghost()
+            .compact()
+            .label(view.tr("controlPanel.flexDisplay"))
+            .accessibility_label(view.tr("controlPanel.flexDisplay"))
+            .tooltip(view.tr("controlPanel.flexDisplayTooltip"))
+            .toggled(flex_on)
+            .when(flex_on, |button| {
+                button.bg(t.primary_soft).text_color(t.primary_text)
+            })
+            .on_click(cx.listener(|this, _, _, cx| {
+                let next = !this.config.flex_display.unwrap_or(false);
+                this.update_config(|c| c.flex_display = Some(next));
+                cx.notify();
+            }));
+        header_actions = header_actions.child(flex_toggle);
+    }
+    header_actions = header_actions.child(ratio_lock);
     engine = engine.child(
         div()
             .flex_row_dir(cx)
@@ -630,14 +703,7 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
                     ))
                     .child(label_text(view.tr("controlPanel.virtualDisplayEngine"), t)),
             )
-            .child(
-                div()
-                    .flex_row_dir(cx)
-                    .items_center()
-                    .gap_2()
-                    .child(flex_toggle)
-                    .child(ratio_lock),
-            ),
+            .child(header_actions),
     );
 
     let width_row = vd_slider_row(
@@ -706,93 +772,101 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
             ),
     );
 
-    engine = engine.child(
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(label_with_tooltip(
-                "vd-name-help",
-                view.tr("controlPanel.virtualDisplayName"),
-                view.tr("controlPanel.virtualDisplayNameTooltip"),
-                t,
-            ))
-            .child(text_input(
-                "cp-vd-name",
-                &view.vd_name_input,
-                view.tr("controlPanel.virtualDisplayName"),
-                t,
-            )),
-    );
+    if view.host_supports("vd-name") {
+        engine = engine.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(label_with_tooltip(
+                    "vd-name-help",
+                    view.tr("controlPanel.virtualDisplayName"),
+                    view.tr("controlPanel.virtualDisplayNameTooltip"),
+                    t,
+                ))
+                .child(text_input(
+                    "cp-vd-name",
+                    &view.vd_name_input,
+                    view.tr("controlPanel.virtualDisplayName"),
+                    t,
+                )),
+        );
+    }
     section = section.child(engine);
     section = section.child(performance_grid(view, t, cx, false, true, false));
-    section = section.child(bitrate_slider(view, t, cx, false));
+    if view.host_supports("video-bit-rate") {
+        section = section.child(bitrate_slider(view, t, cx, false));
+    }
 
-    let color = view.config.background_color.clone().unwrap_or_default();
-    let valid_color = color.trim().is_empty()
-        || openscrcpy_core::validate::is_valid_background_color(color.trim());
-    let invalid_color = !color.trim().is_empty() && !valid_color;
-    let swatch = if valid_color && !color.trim().is_empty() {
-        parse_hex_color(color.trim()).unwrap_or(t.text_base)
-    } else {
-        t.bg_input
-    };
-    section = section.child(
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(label_with_tooltip(
-                "bg-color-help",
-                view.tr("controlPanel.backgroundColor"),
-                view.tr("controlPanel.backgroundColorTooltip"),
-                t,
-            ))
-            .child(
-                div()
-                    .flex_row_dir(cx)
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .size(px(34.))
-                            .flex_none()
-                            .rounded(theme::RADIUS_SM)
-                            .border_1()
-                            .border_color(if invalid_color {
-                                t.status_err
-                            } else {
-                                t.border_base
-                            })
-                            .bg(swatch),
-                    )
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            text_input(
-                                "cp-background-color",
-                                &view.background_color_input,
-                                view.tr("controlPanel.backgroundColor"),
-                                t,
-                            )
-                            .when(invalid_color, |input| input.border_color(t.status_err)),
+    if view.host_supports("background-color") {
+        let color = view.config.background_color.clone().unwrap_or_default();
+        let valid_color = color.trim().is_empty()
+            || openscrcpy_core::validate::is_valid_background_color(color.trim());
+        let invalid_color = !color.trim().is_empty() && !valid_color;
+        let swatch = if valid_color && !color.trim().is_empty() {
+            parse_hex_color(color.trim()).unwrap_or(t.text_base)
+        } else {
+            t.bg_input
+        };
+        section = section.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(label_with_tooltip(
+                    "bg-color-help",
+                    view.tr("controlPanel.backgroundColor"),
+                    view.tr("controlPanel.backgroundColorTooltip"),
+                    t,
+                ))
+                .child(
+                    div()
+                        .flex_row_dir(cx)
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .size(px(34.))
+                                .flex_none()
+                                .rounded(theme::RADIUS_SM)
+                                .border_1()
+                                .border_color(if invalid_color {
+                                    t.status_err
+                                } else {
+                                    t.border_base
+                                })
+                                .bg(swatch),
+                        )
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                text_input(
+                                    "cp-background-color",
+                                    &view.background_color_input,
+                                    view.tr("controlPanel.backgroundColor"),
+                                    t,
+                                )
+                                .when(invalid_color, |input| input.border_color(t.status_err)),
+                            ),
+                        )
+                        .child(
+                            Button::new("bg-color-clear")
+                                .ghost()
+                                .compact()
+                                .label(view.tr("controlPanel.backgroundColorNone"))
+                                .disabled(color.is_empty())
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.background_color_input.update(cx, |input, cx| {
+                                        input.set_value("", window, cx);
+                                    });
+                                    this.update_config(|c| {
+                                        c.background_color = Some(String::new())
+                                    });
+                                    cx.notify();
+                                })),
                         ),
-                    )
-                    .child(
-                        Button::new("bg-color-clear")
-                            .ghost()
-                            .compact()
-                            .label(view.tr("controlPanel.backgroundColorNone"))
-                            .disabled(color.is_empty())
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.background_color_input.update(cx, |input, cx| {
-                                    input.set_value("", window, cx);
-                                });
-                                this.update_config(|c| c.background_color = Some(String::new()));
-                                cx.notify();
-                            })),
-                    ),
-            ),
-    );
+                ),
+        );
+    }
     section
 }
 
@@ -942,20 +1016,20 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             ),
     );
 
-    bridge = bridge.child(switch_row(
-        "mic-denoise",
-        view.tr("controlPanel.micDenoiseLabel"),
-        Some(view.tr("controlPanel.micDenoiseTooltip")),
-        None,
-        view.config.mic_denoise.unwrap_or(false),
-        t,
-        cx.listener(|this, checked, _, cx| {
-            this.update_config(|c| c.mic_denoise = Some(*checked));
-            cx.notify();
-        }),
-    ));
     #[cfg(target_os = "linux")]
     {
+        bridge = bridge.child(switch_row(
+            "mic-denoise",
+            view.tr("controlPanel.micDenoiseLabel"),
+            Some(view.tr("controlPanel.micDenoiseTooltip")),
+            None,
+            view.config.mic_denoise.unwrap_or(false),
+            t,
+            cx.listener(|this, checked, _, cx| {
+                this.update_config(|c| c.mic_denoise = Some(*checked));
+                cx.notify();
+            }),
+        ));
         bridge = bridge.child(switch_row(
             "mic-default-source",
             view.tr("controlPanel.micSetDefaultSource"),
@@ -1001,8 +1075,9 @@ fn performance_grid(
     show_codec: bool,
     disabled: bool,
 ) -> Div {
+    let mode = view.config.session_mode.as_str();
     let mut fields: Vec<Div> = Vec::new();
-    if show_resolution {
+    if show_resolution && view.host_supports("max-size") {
         fields.push(div().flex_1().min_w_0().child(combo_row(
             "res-select",
             view.tr("controlPanel.resolution"),
@@ -1012,7 +1087,7 @@ fn performance_grid(
             disabled,
         )));
     }
-    if show_codec {
+    if show_codec && view.host_supports("video-codec") {
         fields.push(div().flex_1().min_w_0().child(combo_row(
             "codec-select",
             view.tr("controlPanel.codec"),
@@ -1022,52 +1097,67 @@ fn performance_grid(
             disabled,
         )));
     }
-    fields.push(div().flex_1().min_w_0().child(combo_row(
-        "fps-select",
-        view.tr("controlPanel.fps"),
-        &view.combos.fps.state,
-        view,
-        t,
-        disabled,
-    )));
-    fields.push(div().flex_1().min_w_0().child(combo_row(
-        "rotation-select",
-        view.tr("controlPanel.rotation"),
-        &view.combos.rotation.state,
-        view,
-        t,
-        disabled,
-    )));
+    let fps_flag = if mode == "camera" {
+        "camera-fps"
+    } else {
+        "max-fps"
+    };
+    if view.host_supports(fps_flag) {
+        fields.push(div().flex_1().min_w_0().child(combo_row(
+            "fps-select",
+            view.tr("controlPanel.fps"),
+            &view.combos.fps.state,
+            view,
+            t,
+            disabled,
+        )));
+    }
+    if view.host_supports("orientation") {
+        fields.push(div().flex_1().min_w_0().child(combo_row(
+            "rotation-select",
+            view.tr("controlPanel.rotation"),
+            &view.combos.rotation.state,
+            view,
+            t,
+            disabled,
+        )));
+    }
 
-    let renderer = div().w_full().child(combo_row(
-        "renderer-select",
-        view.tr("controlPanel.graphicsRenderer"),
-        &view.combos.renderer.state,
-        view,
-        t,
-        disabled,
-    ));
+    let show_renderer = view.render_driver_support.supports_render_driver
+        && view.host_supports("render-driver")
+        && !view.render_driver_support.supported_drivers.is_empty();
 
+    let has_fields = !fields.is_empty() || show_renderer;
     let mut rows = div().flex().flex_col().gap_3();
     let mut iter = fields.into_iter();
-    while let (Some(first), Some(second)) = (iter.next(), iter.next()) {
-        rows = rows.child(
-            div()
-                .flex_row_dir(cx)
-                .items_start()
-                .gap_3()
-                .child(first)
-                .child(second),
-        );
+    while let Some(first) = iter.next() {
+        // Do not silently drop a trailing field when the count is odd.
+        let mut row = div().flex_row_dir(cx).items_start().gap_3().child(first);
+        if let Some(second) = iter.next() {
+            row = row.child(second);
+        }
+        rows = rows.child(row);
     }
-    rows = rows.child(renderer);
+    if show_renderer {
+        rows = rows.child(div().w_full().child(combo_row(
+            "renderer-select",
+            view.tr("controlPanel.graphicsRenderer"),
+            &view.combos.renderer.state,
+            view,
+            t,
+            disabled,
+        )));
+    }
 
     let mut grid = div().flex().flex_col().gap_3();
-    grid = grid.child(rows);
+    if has_fields {
+        grid = grid.child(rows);
+    }
     grid = grid.child(divider(t));
-    grid = grid.child(
+    let mut switches =
         div()
             .flex_row_dir(cx)
+            .items_start()
             .gap_4()
             .child(div().flex_1().min_w_0().child(switch_row_state(
                 "vsync-switch",
@@ -1081,27 +1171,29 @@ fn performance_grid(
                     this.update_config(|c| c.vsync = Some(*checked));
                     cx.notify();
                 }),
-            )))
-            .child(
-                div().flex_1().min_w_0().child(switch_row_state(
-                    "ignore-constraints-switch",
-                    view.tr("controlPanel.ignoreEncoderConstraints"),
-                    Some(view.tr("controlPanel.ignoreEncoderConstraintsTooltip")),
-                    Some("v4.1".to_string()),
-                    view.config
-                        .ignore_video_encoder_constraints
-                        .unwrap_or(false),
-                    disabled,
-                    t,
-                    cx.listener(|this, checked, _, cx| {
-                        this.update_config(|c| {
-                            c.ignore_video_encoder_constraints = Some(*checked);
-                        });
-                        cx.notify();
-                    }),
-                )),
-            ),
-    );
+            )));
+    if view.host_supports("ignore-video-encoder-constraints") {
+        switches = switches.child(
+            div().flex_1().min_w_0().child(switch_row_state(
+                "ignore-constraints-switch",
+                view.tr("controlPanel.ignoreEncoderConstraints"),
+                Some(view.tr("controlPanel.ignoreEncoderConstraintsTooltip")),
+                Some("v4.1".to_string()),
+                view.config
+                    .ignore_video_encoder_constraints
+                    .unwrap_or(false),
+                disabled,
+                t,
+                cx.listener(|this, checked, _, cx| {
+                    this.update_config(|c| {
+                        c.ignore_video_encoder_constraints = Some(*checked);
+                    });
+                    cx.notify();
+                }),
+            )),
+        );
+    }
+    grid = grid.child(switches);
     grid
 }
 

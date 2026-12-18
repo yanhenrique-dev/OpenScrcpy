@@ -149,6 +149,10 @@ export const fr: Translations = {
     },
     controlPanel: {
         captureSource: 'Source de Capture',
+        requiresAndroid: 'nécessite Android {version}+',
+        unsupportedByEngine: 'non pris en charge par cette version de scrcpy',
+        noCamerasDetected: 'aucune caméra détectée',
+        audioRequiresAndroid11: 'Le transfert audio nécessite Android 11 ou plus récent.',
         screen: 'Écran',
         camera: 'Caméra',
         desktop: 'Bureau',
