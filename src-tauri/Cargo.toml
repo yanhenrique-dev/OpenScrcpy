@@ -1,6 +1,6 @@
 [package]
 name = "openscrcpy"
-version = "2.1.2"
+version = "2.2.0"
 authors = ["yanhenrique-dev"]
 description = "A modern desktop GUI for controlling Android devices"
 license = "MIT"

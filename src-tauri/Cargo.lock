@@ -2650,7 +2650,7 @@ dependencies = [
 
 [[package]]
 name = "openscrcpy"
-version = "2.1.2"
+version = "2.2.0"
 dependencies = [
  "chrono",
  "flate2",
