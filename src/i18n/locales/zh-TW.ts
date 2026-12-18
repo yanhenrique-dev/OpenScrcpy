@@ -84,9 +84,6 @@ export const zhTW: Translations = {
         autoFailMsg: '暫時無法安裝。請到發布頁手動下載。',
         autoRestarting: '應用程式將重新啟動以完成更新。',
         aboutDonate: '贊助',
-        aboutVersion: '版本',
-        aboutPlatform: '平台',
-        aboutLicenseLabel: '授權條款'
     },
     sidebar: {
         gotoWireless: '切換到 Wi-Fi',

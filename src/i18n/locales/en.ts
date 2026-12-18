@@ -85,9 +85,6 @@ export const en = {
         autoFailMsg: 'Could not install right now. Download manually from the release page.',
         autoRestarting: 'The app will restart to finish the update.',
         aboutDonate: 'Donate',
-        aboutVersion: 'Version',
-        aboutPlatform: 'Platform',
-        aboutLicenseLabel: 'License'
     },
     sidebar: {
         gotoWireless: 'Go Wireless',

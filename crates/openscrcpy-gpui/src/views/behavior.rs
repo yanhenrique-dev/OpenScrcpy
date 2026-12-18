@@ -1,82 +1,67 @@
-//! Right inspector: application behavior, session behavior and shortcuts,
-//! grouped into collapsible GPUI Kit `Accordion` sections.
+//! Right column panels: application behavior, session behavior and shortcuts
+//! (ports `AppBehavior.svelte`, `SessionBehavior.svelte`,
+//! `ShortcutsPanel.svelte`).
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::Icon;
-use gpui_kit::component::accordion::Accordion;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::*;
 
 use crate::app::AppView;
-use crate::theme::{self, Tokens};
-use crate::widgets::{caption_text, combo_caption_row, divider, group_box, label_text, switch_row};
+use crate::theme::Tokens;
+use crate::widgets::{
+    caption_text, card, combo_caption_row, inset, label_text, section_header_with_icon, switch_row,
+};
 
-pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
-    let mut accordion = Accordion::new("inspector-accordion")
-        .multiple(true)
-        .bordered(false)
-        .w_full()
-        .item(|item| {
-            item.open(true)
-                .icon(Icon::new(IconName::Settings2).size(px(14.)))
-                .title(label_text(view.tr("appBehavior.title"), t))
-                .child(app_behavior_content(view, t, cx))
-        });
-    if view.config.session_mode != "mic" {
-        accordion = accordion.item(|item| {
-            item.open(true)
-                .icon(Icon::new(IconName::SlidersHorizontal).size(px(14.)))
-                .title(label_text(view.tr("sessionBehavior.title"), t))
-                .child(session_behavior_content(view, t, cx))
-        });
+pub fn render_app_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
+    let mut card = card(t).p_3().gap_2();
+    card = card.child(section_header_with_icon(
+        IconName::Settings2,
+        view.tr("appBehavior.title"),
+        t,
+    ));
+    card = card.child(switch_row(
+        "background-mode",
+        view.tr("appBehavior.keepInBackground"),
+        Some(view.tr("appBehavior.keepInBackgroundTooltip")),
+        None,
+        view.background_mode,
+        t,
+        cx.listener(|this, checked, _, cx| {
+            this.set_background_mode(*checked, cx);
+        }),
+    ));
+    card = card.child(switch_row(
+        "notifications-toggle",
+        view.tr("appBehavior.notifications"),
+        Some(view.tr("appBehavior.notificationsTooltip")),
+        None,
+        view.notifications_enabled,
+        t,
+        cx.listener(|this, checked, _, cx| {
+            this.set_notifications_enabled(*checked, cx);
+        }),
+    ));
+    card
+}
+
+pub fn render_session_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
+    if view.config.session_mode == "mic" {
+        return div();
     }
-    accordion = accordion.item(|item| {
-        item.open(true)
-            .icon(Icon::new(IconName::Keyboard).size(px(14.)))
-            .title(label_text(view.tr("shortcuts.title"), t))
-            .child(shortcuts_content(view, t, cx))
-    });
-    div().flex().flex_col().w_full().child(accordion)
-}
+    let mut card = card(t).p_3().gap_2();
+    card = card.child(section_header_with_icon(
+        IconName::Settings2,
+        view.tr("sessionBehavior.title"),
+        t,
+    ));
 
-fn app_behavior_content(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .child(switch_row(
-            "background-mode",
-            view.tr("appBehavior.keepInBackground"),
-            Some(view.tr("appBehavior.keepInBackgroundTooltip")),
-            None,
-            view.background_mode,
-            t,
-            cx.listener(|this, checked, _, cx| {
-                this.set_background_mode(*checked, cx);
-            }),
-        ))
-        .child(switch_row(
-            "notifications-toggle",
-            view.tr("appBehavior.notifications"),
-            Some(view.tr("appBehavior.notificationsTooltip")),
-            None,
-            view.notifications_enabled,
-            t,
-            cx.listener(|this, checked, _, cx| {
-                this.set_notifications_enabled(*checked, cx);
-            }),
-        ))
-}
-
-fn session_behavior_content(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
-    let mut content = div().flex().flex_col().gap(px(2.));
     let mode = view.config.session_mode.as_str();
-
     if mode == "mirror" || mode == "desktop" {
         if view.host_supports("stay-awake") {
-            content = content.child(switch_row(
+            card = card.child(switch_row(
                 "stay-awake",
                 view.tr("sessionBehavior.stayAwake"),
                 Some(view.tr("sessionBehavior.stayAwakeTooltip")),
@@ -90,7 +75,7 @@ fn session_behavior_content(view: &AppView, t: &Tokens, cx: &mut Context<AppView
             ));
         }
         if view.host_supports("keep-active") {
-            content = content.child(switch_row(
+            card = card.child(switch_row(
                 "keep-active",
                 view.tr("sessionBehavior.keepActive"),
                 Some(view.tr("sessionBehavior.keepActiveTooltip")),
@@ -104,7 +89,7 @@ fn session_behavior_content(view: &AppView, t: &Tokens, cx: &mut Context<AppView
             ));
         }
         if view.host_supports("turn-screen-off") {
-            content = content.child(switch_row(
+            card = card.child(switch_row(
                 "turn-off",
                 view.tr("sessionBehavior.screenOff"),
                 Some(view.tr("sessionBehavior.screenOffTooltip")),
@@ -120,7 +105,7 @@ fn session_behavior_content(view: &AppView, t: &Tokens, cx: &mut Context<AppView
     }
 
     if view.audio_available() {
-        content = content.child(switch_row(
+        card = card.child(switch_row(
             "audio-enabled",
             view.tr("sessionBehavior.forwardAudio"),
             Some(view.tr("sessionBehavior.forwardAudioTooltip")),
@@ -134,25 +119,18 @@ fn session_behavior_content(view: &AppView, t: &Tokens, cx: &mut Context<AppView
         ));
 
         if view.config.audio_enabled.unwrap_or(true) {
-            let mut nested = div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .ps(px(10.), cx)
-                .pb(px(4.))
-                .border_s(px(1.), cx)
-                .border_color(t.border_subtle)
-                .child(combo_caption_row(
-                    "audio-codec-select",
-                    view.tr("sessionBehavior.audioCodec"),
-                    Some(view.tr("sessionBehavior.audioCodecTooltip")),
-                    &view.combos.audio_codec.state,
-                    view,
-                    t,
-                    false,
-                ));
+            card = card.child(div().ps(px(16.), cx).child(combo_caption_row(
+                "audio-codec-select",
+                view.tr("sessionBehavior.audioCodec"),
+                Some(view.tr("sessionBehavior.audioCodecTooltip")),
+                &view.combos.audio_codec.state,
+                view,
+                t,
+                false,
+            )));
+
             if mode == "mirror" {
-                nested = nested.child(combo_caption_row(
+                card = card.child(div().ps(px(16.), cx).child(combo_caption_row(
                     "audio-source-select",
                     view.tr("sessionBehavior.audioSource"),
                     Some(view.tr("sessionBehavior.audioSourceTooltip")),
@@ -160,11 +138,11 @@ fn session_behavior_content(view: &AppView, t: &Tokens, cx: &mut Context<AppView
                     view,
                     t,
                     false,
-                ));
+                )));
                 if view.config.mirror_audio_source.as_deref() == Some("playback")
                     && view.audio_dup_available()
                 {
-                    nested = nested.child(switch_row(
+                    card = card.child(switch_row(
                         "audio-dup",
                         view.tr("sessionBehavior.audioDup"),
                         Some(view.tr("sessionBehavior.audioDupTooltip")),
@@ -179,7 +157,7 @@ fn session_behavior_content(view: &AppView, t: &Tokens, cx: &mut Context<AppView
                 }
             }
             if view.host_supports("require-audio") {
-                nested = nested.child(switch_row(
+                card = card.child(switch_row(
                     "require-audio",
                     view.tr("sessionBehavior.requireAudio"),
                     Some(view.tr("sessionBehavior.requireAudioTooltip")),
@@ -192,28 +170,24 @@ fn session_behavior_content(view: &AppView, t: &Tokens, cx: &mut Context<AppView
                     }),
                 ));
             }
-            content = content.child(nested);
         }
     } else {
         let reason = view.audio_unavailable_reason();
-        content = content.child(
+        card = card.child(
             div().id("audio-unavailable-panel").test_support().child(
-                group_box(t).child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .child(label_text(view.tr("sessionBehavior.forwardAudio"), t))
-                        .child(caption_text(reason, t)),
-                ),
+                inset(t)
+                    .p_2()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(label_text(view.tr("sessionBehavior.forwardAudio"), t))
+                    .child(caption_text(reason, t)),
             ),
         );
     }
 
-    let mut window_options = div().flex().flex_col().gap(px(2.));
-    let mut has_window_options = false;
     if view.host_supports("always-on-top") {
-        window_options = window_options.child(switch_row(
+        card = card.child(switch_row(
             "always-on-top",
             view.tr("sessionBehavior.alwaysOnTop"),
             Some(view.tr("sessionBehavior.alwaysOnTopTooltip")),
@@ -225,10 +199,9 @@ fn session_behavior_content(view: &AppView, t: &Tokens, cx: &mut Context<AppView
                 cx.notify();
             }),
         ));
-        has_window_options = true;
     }
     if view.host_supports("fullscreen") {
-        window_options = window_options.child(switch_row(
+        card = card.child(switch_row(
             "fullscreen-mode",
             view.tr("sessionBehavior.fullScreen"),
             Some(view.tr("sessionBehavior.fullScreenTooltip")),
@@ -240,10 +213,9 @@ fn session_behavior_content(view: &AppView, t: &Tokens, cx: &mut Context<AppView
                 cx.notify();
             }),
         ));
-        has_window_options = true;
     }
     if view.host_supports("window-borderless") {
-        window_options = window_options.child(switch_row(
+        card = card.child(switch_row(
             "borderless-mode",
             view.tr("sessionBehavior.borderless"),
             Some(view.tr("sessionBehavior.borderlessTooltip")),
@@ -255,10 +227,9 @@ fn session_behavior_content(view: &AppView, t: &Tokens, cx: &mut Context<AppView
                 cx.notify();
             }),
         ));
-        has_window_options = true;
     }
     if mode == "mirror" {
-        window_options = window_options.child(switch_row(
+        card = card.child(switch_row(
             "remember-window-position",
             view.tr("sessionBehavior.rememberWindowPosition"),
             Some(view.tr("sessionBehavior.rememberWindowPositionTooltip")),
@@ -270,14 +241,10 @@ fn session_behavior_content(view: &AppView, t: &Tokens, cx: &mut Context<AppView
                 cx.notify();
             }),
         ));
-        has_window_options = true;
-    }
-    if has_window_options {
-        content = content.child(divider(t)).child(window_options);
     }
 
     if view.host_supports("record") {
-        content = content.child(divider(t)).child(switch_row(
+        card = card.child(switch_row(
             "record-feed",
             view.tr("sessionBehavior.recordFeed"),
             Some(view.tr("sessionBehavior.recordFeedTooltip")),
@@ -296,23 +263,23 @@ fn session_behavior_content(view: &AppView, t: &Tokens, cx: &mut Context<AppView
             .clone()
             .filter(|p| !p.is_empty())
             .unwrap_or_else(|| view.tr("sessionBehavior.defaultVideosFolder"));
-        content = content.child(
+        card = card.child(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(6.))
-                .px_2()
+                .gap_2()
+                .pt_2()
+                .border_t_1()
+                .border_color(t.border_base)
                 .child(
                     div()
                         .flex_row_dir(cx)
                         .items_center()
                         .justify_between()
-                        .gap_2()
-                        .child(caption_text(view.tr("sessionBehavior.recordPath"), t))
+                        .child(label_text(view.tr("sessionBehavior.recordPath"), t))
                         .child(
                             Button::new("record-path-change")
                                 .ghost()
-                                .compact()
                                 .label(view.tr("sessionBehavior.change"))
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.pick_record_folder(cx)),
@@ -320,26 +287,17 @@ fn session_behavior_content(view: &AppView, t: &Tokens, cx: &mut Context<AppView
                         ),
                 )
                 .child(
-                    div()
-                        .px(px(8.))
+                    inset(t)
+                        .px_3()
                         .py(px(6.))
-                        .rounded(theme::RADIUS_SM)
-                        .bg(t.bg_surface_alt)
-                        .border_1()
-                        .border_color(t.border_subtle)
-                        .text_size(px(11.))
-                        .line_height(px(15.))
-                        .text_color(t.text_muted)
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .child(record_path),
+                        .child(caption_text(record_path, t)),
                 ),
         );
     }
-    content
+    card
 }
 
-fn shortcuts_content(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
+pub fn render_shortcuts(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     let items = [
         ("shortcuts.full", "F", IconName::Maximize),
         ("shortcuts.home", "H", IconName::House),
@@ -350,6 +308,12 @@ fn shortcuts_content(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> D
         ("shortcuts.paste", "V", IconName::Clipboard),
         ("shortcuts.off", "O", IconName::MonitorOff),
     ];
+    let mut card = card(t).p_3().gap_2();
+    card = card.child(section_header_with_icon(
+        IconName::Keyboard,
+        view.tr("shortcuts.title"),
+        t,
+    ));
     let mut grid = div().flex().flex_col().gap_2();
     for chunk in items.chunks(4) {
         let mut row = div().flex_row_dir(cx).gap_2().w_full();
@@ -371,28 +335,32 @@ fn shortcuts_content(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> D
                 Err(_) => div().child(key).into_any_element(),
             };
             row = row.child(
-                div()
+                inset(t)
                     .id(ElementId::Name(format!("shortcut-{key}").into()))
                     .test_support()
                     .flex_1()
                     .min_w(px(0.))
-                    .h(px(56.))
+                    .p_1()
                     .flex()
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .gap(px(6.))
-                    .rounded(theme::RADIUS_MD)
-                    .bg(t.bg_surface_alt)
-                    .border_1()
-                    .border_color(t.border_subtle)
+                    .gap_1()
                     .role(Role::Group)
                     .aria_label(format!("{label} ({key})"))
-                    .child(Icon::new(icon).size(px(13.)).text_color(t.text_muted))
+                    .child(
+                        div()
+                            .flex_row_dir(cx)
+                            .items_center()
+                            .justify_center()
+                            .h(px(16.))
+                            .child(Icon::new(icon).size(px(13.)).text_color(t.text_muted)),
+                    )
                     .child(key_badge),
             );
         }
         grid = grid.child(row);
     }
-    grid
+    card = card.child(grid);
+    card
 }

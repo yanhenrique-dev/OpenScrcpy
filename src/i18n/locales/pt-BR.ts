@@ -84,9 +84,6 @@ export const ptBR: Translations = {
         autoFailMsg: 'Não deu para instalar agora. Baixe manualmente na página da release.',
         autoRestarting: 'O app vai reiniciar para concluir a atualização.',
         aboutDonate: 'Doar',
-        aboutVersion: 'Versão',
-        aboutPlatform: 'Plataforma',
-        aboutLicenseLabel: 'Licença'
     },
     sidebar: {
         gotoWireless: 'Ir para Wi-Fi',

@@ -48,7 +48,6 @@ fn test_view(cx: &mut TestAppContext) -> (gpui_kit::AnyWindowHandle, Entity<AppV
     let (tx, rx) = unbounded_channel();
     let (handle, view) = cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::theme::init_fonts(cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds {
                 origin: Point::default(),
@@ -62,21 +61,6 @@ fn test_view(cx: &mut TestAppContext) -> (gpui_kit::AnyWindowHandle, Entity<AppV
         .expect("window")
     });
     (handle, view)
-}
-
-#[test]
-fn join_sentence_attaches_closing_punctuation() {
-    let joined = crate::widgets::join_sentence(&[
-        "Ative as".into(),
-        "Opções de Desenvolvedor".into(),
-        "e a".into(),
-        "Depuração USB".into(),
-        ".".into(),
-    ]);
-    assert_eq!(
-        joined,
-        "Ative as Opções de Desenvolvedor e a Depuração USB."
-    );
 }
 
 const HOST_FLAGS: &[&str] = &[
@@ -119,7 +103,6 @@ const HOST_FLAGS: &[&str] = &[
     "list-cameras",
     "list-encoders",
     "ignore-video-encoder-constraints",
-    "require-audio",
 ];
 
 fn host_caps(options: &[&str], audio_sources: &[&str]) -> Capabilities {
@@ -172,8 +155,6 @@ fn device_capabilities_gate_modes_options_and_codecs(cx: &mut TestAppContext) {
     })
     .unwrap();
 
-    // Modern Android 12+ device: camera works, but host capabilities and
-    // device-reported codecs still trim obsolete options.
     let mut limited_host = HOST_FLAGS.to_vec();
     limited_host.retain(|flag| {
         !matches!(
@@ -232,7 +213,6 @@ fn device_capabilities_gate_modes_options_and_codecs(cx: &mut TestAppContext) {
             let codec_options = crate::combos::options_for(view, crate::combos::SelectField::Codec);
             let codec_values: Vec<&str> = codec_options.iter().map(|(v, _)| v.as_str()).collect();
             assert_eq!(codec_values, vec!["h264", "h265"]);
-            // Persisted unsupported FPS is reset to Auto.
             view.config.fps = Some(120);
             view.reconcile_with_capabilities(cx);
             assert_eq!(view.config.fps, None);
@@ -252,7 +232,6 @@ fn device_capabilities_gate_modes_options_and_codecs(cx: &mut TestAppContext) {
     })
     .unwrap();
 
-    // Effective config strips persisted flags the host does not support.
     cx.update(|cx| {
         view.update(cx, |view, cx| {
             view.config.session_mode = "desktop".into();
@@ -1022,24 +1001,8 @@ fn settings_menu_actions_open_help_and_about_modals(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn theme_tokens_preserve_brand_and_keep_text_contrast(cx: &mut TestAppContext) {
+fn original_theme_palette_is_preserved(cx: &mut TestAppContext) {
     use gpui_kit::component::ActiveTheme as _;
-
-    fn luminance(color: gpui_kit::Hsla) -> f32 {
-        let rgba = gpui_kit::Rgba::from(color);
-        let channel = |value: f32| {
-            if value <= 0.03928 {
-                value / 12.92
-            } else {
-                ((value + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * channel(rgba.r) + 0.7152 * channel(rgba.g) + 0.0722 * channel(rgba.b)
-    }
-    fn contrast(a: gpui_kit::Hsla, b: gpui_kit::Hsla) -> f32 {
-        let (la, lb) = (luminance(a), luminance(b));
-        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
-    }
 
     let (_handle, _view) = test_view(cx);
     cx.update(|cx| {
@@ -1050,35 +1013,24 @@ fn theme_tokens_preserve_brand_and_keep_text_contrast(cx: &mut TestAppContext) {
         let light = crate::theme::tokens(cx);
         assert_eq!(light.primary, primary);
         assert_eq!(light.on_primary, on_primary);
-        assert_eq!(light.bg_base, gpui_kit::Hsla::from(gpui_kit::rgb(0xF4F5F8)));
+        assert_eq!(light.status_info, primary);
         assert_eq!(
             light.status_ok,
-            gpui_kit::Hsla::from(gpui_kit::rgb(0x157A43))
+            gpui_kit::Hsla::from(gpui_kit::rgb(0x1E7F3C))
         );
         assert_eq!(cx.theme().colors.border, light.border_base);
         assert_eq!(cx.theme().colors.primary, light.primary);
-        assert_eq!(cx.theme().colors.background, light.bg_base);
-        assert_eq!(cx.theme().font_family.as_ref(), "Inter Variable");
-        assert!(contrast(light.text_base, light.bg_surface) >= 7.0);
-        assert!(contrast(light.text_muted, light.bg_surface) >= 4.5);
-        assert!(contrast(light.primary_text, light.bg_surface) >= 4.5);
-        assert!(contrast(light.on_primary, light.primary) >= 4.5);
 
         crate::theme::apply_color_mode(ColorMode::Dark, cx);
         let dark = crate::theme::tokens(cx);
         assert_eq!(dark.primary, primary);
         assert_eq!(dark.on_primary, on_primary);
-        assert_eq!(dark.bg_base, gpui_kit::Hsla::from(gpui_kit::rgb(0x0F1218)));
         assert_eq!(
-            dark.status_ok,
-            gpui_kit::Hsla::from(gpui_kit::rgb(0x7BE39A))
+            dark.status_info,
+            gpui_kit::Hsla::from(gpui_kit::rgb(0x8FA6FF))
         );
         assert_eq!(cx.theme().colors.border, dark.border_base);
         assert_eq!(cx.theme().colors.info, dark.status_info);
-        assert!(contrast(dark.text_base, dark.bg_surface) >= 7.0);
-        assert!(contrast(dark.text_muted, dark.bg_surface) >= 4.5);
-        assert!(contrast(dark.primary_text, dark.bg_surface) >= 4.5);
-        assert!(contrast(dark.on_primary, dark.primary) >= 4.5);
     });
 }
 

@@ -1,21 +1,17 @@
-//! Root view: three-pane resizable workbench, custom title bar and status bar.
+//! Root view implementation for [`AppView`].
 
 use gpui_kit::assets::IconName;
-use gpui_kit::base::{LayoutDirection, LogicalStyledExt as _};
-use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::status_bar::StatusBar;
 use gpui_kit::component::tag::TagVariant;
-use gpui_kit::component::{
-    Icon, Sizable as _, Size as ComponentSize, h_resizable, resizable_panel,
-};
+use gpui_kit::component::{Icon, Sizable as _, Size as ComponentSize};
 use gpui_kit::*;
 
 use crate::app::AppView;
-use crate::theme::{self, Tokens};
+use crate::theme;
 use crate::views::{behavior, control_panel, header, log_panel, overlays, sidebar};
-use crate::widgets::{caption_text, section_title, status_dot, status_tag};
+use crate::widgets::status_tag;
 
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -49,100 +45,71 @@ impl AppView {
         }
         self.tick(window, cx);
         let t = theme::tokens(cx);
-        let narrow = window.viewport_size().width < px(1120.);
-        let rtl = LayoutDirection::global(cx).is_rtl();
-        let sidebar_width = if narrow {
-            if rtl { px(264.) } else { px(248.) }
-        } else if rtl {
-            px(320.)
-        } else {
-            px(284.)
-        };
-        let inspector_width = if narrow { px(264.) } else { px(304.) };
-        let gutter = if narrow {
-            theme::SPACE_4
-        } else {
-            theme::SPACE_6
-        };
 
-        let sidebar_pane = resizable_panel()
-            .size(sidebar_width)
-            .size_range(px(216.)..px(372.))
-            .fixed()
+        // Each column scrolls independently, so a tall settings panel never
+        // pushes the sidebar or the console off-screen.
+        let sidebar_col = div()
+            .id("sidebar-scroll")
+            .h_full()
+            .min_h_0()
+            .w(relative(0.24))
+            .min_w(px(250.))
+            .flex_none()
+            .overflow_y_scroll()
+            .pe(px(4.), cx)
+            .child(sidebar::render(self, &t, cx));
+
+        let center_col = div()
+            .id("center-scroll")
+            .h_full()
+            .min_h_0()
+            .flex_1()
+            .min_w(px(0.))
+            .overflow_y_scroll()
+            .pe(px(4.), cx)
             .child(
                 div()
-                    .id("sidebar-scroll")
-                    .size_full()
-                    .h_full()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .bg(t.bg_surface)
-                    .border_e(px(1.), cx)
-                    .border_color(t.border_subtle)
-                    .child(div().p(theme::SPACE_4).child(sidebar::render(self, &t, cx))),
+                    .flex()
+                    .flex_col()
+                    .gap_6()
+                    .w_full()
+                    .child(control_panel::render(self, &t, cx))
+                    .child(log_panel::render(self, &t, cx)),
             );
 
-        let center_pane = resizable_panel().child(
-            div()
-                .size_full()
-                .h_full()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .bg(t.bg_base)
-                .child(control_panel::render(self, &t, gutter, cx))
-                .child(
-                    div()
-                        .flex_none()
-                        .px(gutter)
-                        .pb(if narrow {
-                            theme::SPACE_4
-                        } else {
-                            theme::SPACE_5
-                        })
-                        .child(log_panel::render(self, &t, cx)),
-                ),
-        );
-
-        let inspector_pane = resizable_panel()
-            .size(inspector_width)
-            .size_range(px(228.)..px(392.))
-            .fixed()
+        let right_col = div()
+            .id("right-scroll")
+            .h_full()
+            .min_h_0()
+            .w(relative(0.24))
+            .min_w(px(250.))
+            .flex_none()
+            .overflow_y_scroll()
+            .pe(px(4.), cx)
             .child(
                 div()
-                    .id("right-scroll")
-                    .size_full()
-                    .h_full()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .bg(t.bg_surface)
-                    .border_s(px(1.), cx)
-                    .border_color(t.border_subtle)
-                    .child(
-                        div()
-                            .p(theme::SPACE_4)
-                            .child(behavior::render(self, &t, cx)),
-                    ),
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .w_full()
+                    .child(behavior::render_app_behavior(self, &t, cx))
+                    .child(behavior::render_session_behavior(self, &t, cx))
+                    .child(behavior::render_shortcuts(self, &t, cx)),
             );
 
-        let panels = if rtl {
-            h_resizable("workbench-panels")
-                .child(inspector_pane)
-                .child(center_pane)
-                .child(sidebar_pane)
-        } else {
-            h_resizable("workbench-panels")
-                .child(sidebar_pane)
-                .child(center_pane)
-                .child(inspector_pane)
-        };
-        let workbench = div()
+        let content = div()
             .id("main-content")
             .flex_1()
             .min_h_0()
-            .w_full()
+            .flex_row_dir(cx)
+            .items_start()
+            .gap_6()
+            .px_6()
+            .py_4()
             .overflow_hidden()
-            .child(panels);
+            .child(sidebar_col)
+            .child(center_col)
+            .child(right_col);
 
         div()
             .id("app-root")
@@ -152,9 +119,9 @@ impl AppView {
             .flex_col()
             .bg(t.bg_base)
             .text_color(t.text_base)
-            .text_size(px(13.))
-            // Drops are accepted on the whole window, matching the legacy
-            // webview drag-drop listener.
+            .text_size(px(15.))
+            // Accept dropped files anywhere in the window, matching the
+            // legacy webview `tauri://drag-drop` listener.
             .can_drop(|_, _, _| true)
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _window, cx| {
                 for path in paths.paths() {
@@ -163,8 +130,7 @@ impl AppView {
             }))
             .track_focus(&self.focus_handle)
             .child(header::render(self, &t, cx))
-            .child(workbench)
-            .child(render_status_bar(self, &t, cx))
+            .child(content)
             .child(overlays::render(self, &t, window, cx))
     }
 
@@ -185,32 +151,45 @@ impl AppView {
             .bg(t.bg_surface)
             .border_1()
             .border_color(t.border_base)
-            .rounded(theme::RADIUS_LG)
+            .rounded(px(8.))
             .shadow_lg()
             .child(
                 div()
-                    .flex()
+                    .flex_row_dir(cx)
                     .items_center()
                     .justify_center()
-                    .size(px(48.))
-                    .rounded(theme::RADIUS_MD)
-                    .bg(t.status_err_soft)
+                    .p_4()
+                    .rounded(px(6.))
+                    .bg(t.bg_input)
+                    .border_1()
+                    .border_dashed()
+                    .border_color(t.border_base)
                     .child(
                         Icon::new(IconName::CircleAlert)
-                            .size(px(24.))
-                            .text_color(t.status_err),
+                            .size(px(40.))
+                            .text_color(t.text_muted),
                     ),
             )
             .child(status_tag(
                 self.tr("errorBoundary.errorSignature"),
                 TagVariant::Danger,
-                &t,
             ))
-            .child(section_title(self.tr("errorBoundary.title"), &t))
             .child(
-                caption_text(self.tr("errorBoundary.subtitle"), &t)
+                div()
+                    .text_size(px(16.))
+                    .line_height(px(22.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.text_base)
                     .text_center()
-                    .max_w(px(360.)),
+                    .child(self.tr("errorBoundary.title")),
+            )
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .line_height(px(16.))
+                    .text_color(t.text_muted)
+                    .text_center()
+                    .child(self.tr("errorBoundary.subtitle")),
             )
             .child(
                 Alert::error("error-boundary-error", error_text.clone())
@@ -246,9 +225,20 @@ impl AppView {
                     ),
             );
         if let Some(status) = &self.error_diagnostic_status {
-            card = card.child(caption_text(status.clone(), &t).text_center());
+            card = card.child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(t.text_muted)
+                    .text_center()
+                    .child(status.clone()),
+            );
         }
-        card = card.child(caption_text(self.tr("errorBoundary.recoveryEngine"), &t));
+        card = card.child(
+            div()
+                .text_size(px(11.))
+                .text_color(t.text_muted)
+                .child(self.tr("errorBoundary.recoveryEngine")),
+        );
         div()
             .id("error-boundary-root")
             .size_full()
@@ -258,87 +248,7 @@ impl AppView {
             .p_6()
             .bg(t.bg_base)
             .text_color(t.text_base)
-            .text_size(px(13.))
+            .text_size(px(15.))
             .child(card)
     }
-}
-
-fn render_status_bar(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> StatusBar {
-    let mono = cx.theme().mono_font_family.clone();
-    let engine_ok = view.scrcpy_status.found;
-    let engine_text = if engine_ok {
-        view.tr("header.scrcpyReady")
-    } else {
-        header::localized_status_message(view)
-    };
-    let left = div()
-        .flex_row_dir(cx)
-        .items_center()
-        .gap(px(8.))
-        .child(status_dot(if engine_ok {
-            t.status_ok
-        } else {
-            t.status_warn
-        }))
-        .child(
-            div()
-                .text_size(px(11.))
-                .text_color(t.text_secondary)
-                .child(engine_text),
-        )
-        .child(div().w(px(1.)).h(px(11.)).bg(t.border_base))
-        .child(
-            div()
-                .text_size(px(11.))
-                .font_family(mono)
-                .text_color(t.text_muted)
-                .child(format!("v{}", view.app_version)),
-        );
-
-    let right = if view.active_device.is_empty() {
-        div()
-            .flex_row_dir(cx)
-            .items_center()
-            .gap(px(6.))
-            .child(caption_text(view.tr("sidebar.noDevicesDetected"), t))
-    } else {
-        let running = view.running_devices.contains(&view.active_device);
-        let name = view.friendly_name(&view.active_device);
-        let mut row = div()
-            .flex_row_dir(cx)
-            .items_center()
-            .gap(px(6.))
-            .child(status_dot(if running {
-                t.status_ok
-            } else {
-                t.border_strong
-            }))
-            .child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(t.text_secondary)
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .child(name),
-            );
-        if let Some(battery) = view.device_batteries.get(&view.active_device) {
-            row = row.child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(t.text_muted)
-                    .child(format!("{}%", battery.percent)),
-            );
-        }
-        row
-    };
-
-    StatusBar::new()
-        .h(px(28.))
-        .px(theme::SPACE_4)
-        .py(px(4.))
-        .bg(t.bg_surface)
-        .border_color(t.border_subtle)
-        .text_size(px(11.))
-        .left(left)
-        .right(right)
 }

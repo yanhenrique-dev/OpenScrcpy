@@ -84,9 +84,6 @@ export const fr: Translations = {
         autoFailMsg: "Impossible d'installer maintenant. Téléchargez manuellement sur la page de la release.",
         autoRestarting: "L'application va redémarrer pour terminer la mise à jour.",
         aboutDonate: 'Faire un don',
-        aboutVersion: 'Version',
-        aboutPlatform: 'Plateforme',
-        aboutLicenseLabel: 'Licence'
     },
     sidebar: {
         gotoWireless: 'Passer au Wi-Fi',

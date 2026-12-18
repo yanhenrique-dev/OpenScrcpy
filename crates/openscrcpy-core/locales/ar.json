@@ -81,10 +81,7 @@
     "autoFailTitle": "فشل التحديث",
     "autoFailMsg": "تعذّر التثبيت الآن. نزّل يدويًا من صفحة الإصدار.",
     "autoRestarting": "سيُعاد تشغيل التطبيق لإكمال التحديث.",
-    "aboutDonate": "تبرع",
-    "aboutVersion": "الإصدار",
-    "aboutPlatform": "المنصة",
-    "aboutLicenseLabel": "الترخيص"
+    "aboutDonate": "تبرع"
   },
   "sidebar": {
     "gotoWireless": "التبديل إلى واي فاي",

@@ -87,9 +87,6 @@ export const ar: Translations = {
         autoFailMsg: 'تعذّر التثبيت الآن. نزّل يدويًا من صفحة الإصدار.',
         autoRestarting: 'سيُعاد تشغيل التطبيق لإكمال التحديث.',
         aboutDonate: 'تبرع',
-        aboutVersion: 'الإصدار',
-        aboutPlatform: 'المنصة',
-        aboutLicenseLabel: 'الترخيص'
     },
     sidebar: {
         gotoWireless: 'التبديل إلى واي فاي',
