@@ -141,7 +141,7 @@ Locale JSON files under `crates/openscrcpy-core/locales/` are generated from
   desktop/mic panels, performance grid, bitrate/zoom sliders, start/stop),
   `log_panel.rs` (console, copy/clear/report/expand, terminal input),
   `behavior.rs` (app behavior, session behavior, shortcuts), `overlays.rs`
-  (alert host, onboarding, pairing, language/engine popups, help/about).
+  (alert host, onboarding, pairing, settings popover, help/about).
 - `main.rs` — app entry, single-instance guard, window geometry restore/save,
   global shortcuts, background-mode minimize-on-close, teardown on exit.
 - `tests.rs` — GPUI headless tests for tabs, searchable combobox selection,
@@ -159,7 +159,7 @@ gaps listed in the notes, **Todo** = not started.
 | Component | Reference | GPUI module | Status | Notes |
 | --- | --- | --- | --- | --- |
 | App shell | `src/App.svelte` | `root.rs`, `app.rs` | Done | Config persistence debounce (250 ms), drag/drop, polling, tray sync, modal hosts |
-| Header + title bar | `src/components/Header.svelte`, `WindowButtons.svelte` | `views/header.rs`, `views/overlays.rs`, `main.rs` | Done | Branding/version/update badge, color mode (accessible buttons), language menu popup, engine popup (status/download/select folder/reset/help/about) integrated into a GPUI Kit `TitleBar` with client-side decorations (drag, double-click maximize, minimize/maximize/close), falling back to server decorations when the compositor does not support CSD |
+| Header + title bar | `src/components/Header.svelte`, `WindowButtons.svelte` | `views/header.rs`, `views/overlays.rs`, `main.rs` | Done | Branding/version/update badge and a single settings gear popover containing color mode tabs, scrcpy engine status/actions (download/select folder/reset/help/about) and the language grid, integrated into a GPUI Kit `TitleBar` with client-side decorations (drag, double-click maximize, minimize/maximize/close), falling back to server decorations when the compositor does not support CSD |
 | Sidebar | `src/components/Sidebar.svelte` | `views/sidebar.rs` | Done | Kill ADB, refresh, USB/wireless TabBar |
 | DeviceList | `src/components/Sidebar/DeviceList.svelte` | `views/sidebar.rs`, `app.rs` | Done | Friendly names/backoff, model fallback, transport selection, Go Wireless, unavailable states |
 | WirelessPanel | `src/components/Sidebar/WirelessPanel.svelte` | `views/sidebar.rs` | Done | IP connect, mDNS discovery + pairing modal, history, pair form |

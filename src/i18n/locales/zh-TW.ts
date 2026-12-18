@@ -46,6 +46,7 @@ export const zhTW: Translations = {
             system: '系統'
         },
         languageLabel: '語言',
+        settings: '設定',
         scrcpyEngine: 'Scrcpy 引擎',
         scrcpyReady: 'Scrcpy 已就緒',
         scrcpyNotFound: '找不到 Scrcpy',

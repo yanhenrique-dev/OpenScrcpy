@@ -49,6 +49,7 @@ export const ar: Translations = {
             system: 'النظام'
         },
         languageLabel: 'اللغة',
+        settings: 'الإعدادات',
         scrcpyEngine: 'محرك Scrcpy',
         scrcpyReady: 'Scrcpy جاهز',
         scrcpyNotFound: 'لم يتم العثور على Scrcpy',

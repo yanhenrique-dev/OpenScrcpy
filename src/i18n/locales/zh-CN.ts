@@ -46,6 +46,7 @@ export const zhCN: Translations = {
             system: '系统'
         },
         languageLabel: '语言',
+        settings: '设置',
         scrcpyEngine: 'Scrcpy 引擎',
         scrcpyReady: 'Scrcpy 已就绪',
         scrcpyNotFound: '未找到 Scrcpy',

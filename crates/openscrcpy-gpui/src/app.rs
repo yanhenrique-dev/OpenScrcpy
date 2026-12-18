@@ -263,9 +263,7 @@ pub struct AppView {
     pub alert: AlertState,
     pub show_help: bool,
     pub show_about: bool,
-    pub show_engine_menu: bool,
-    pub show_lang_menu: bool,
-    pub lang_menu_highlight: usize,
+    pub show_settings_menu: bool,
     pub pairing_target: Option<MdnsDevice>,
     pub modal_code_error: bool,
     pub modal_submitting: bool,
@@ -549,9 +547,7 @@ impl AppView {
             alert: AlertState::default(),
             show_help: false,
             show_about: false,
-            show_engine_menu: false,
-            show_lang_menu: false,
-            lang_menu_highlight: 0,
+            show_settings_menu: false,
             pairing_target: None,
             modal_code_error: false,
             modal_submitting: false,
@@ -2981,22 +2977,6 @@ impl AppView {
     }
 
     // ── Config field updates ─────────────────────────────────────────────
-    pub fn toggle_lang_menu(&mut self, cx: &mut Context<Self>) {
-        if self.show_lang_menu {
-            self.show_lang_menu = false;
-        } else {
-            self.show_lang_menu = true;
-            self.show_engine_menu = false;
-            let current = self.i18n.locale();
-            self.lang_menu_highlight = self
-                .available_locales()
-                .iter()
-                .position(|(locale, _)| *locale == current)
-                .unwrap_or(0);
-        }
-        cx.notify();
-    }
-
     /// Routes navigation keys to the active overlay before normal action
     /// dispatch, so pickers and menus work from the keyboard even while a
     /// trigger button or text input holds focus. Returns true when the key
@@ -3004,52 +2984,11 @@ impl AppView {
     pub fn handle_overlay_key(
         &mut self,
         key: &str,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.show_lang_menu {
-            match key {
-                "down" | "up" | "home" | "end" => {
-                    let locales = self.available_locales();
-                    let len = locales.len();
-                    if len > 0 {
-                        self.lang_menu_highlight = match key {
-                            "down" => (self.lang_menu_highlight + 1) % len,
-                            "up" => self.lang_menu_highlight.checked_sub(1).unwrap_or(len - 1),
-                            "home" => 0,
-                            "end" => len - 1,
-                            _ => self.lang_menu_highlight.min(len - 1),
-                        };
-                        cx.notify();
-                    }
-                    return true;
-                }
-                "enter" | "space" => {
-                    if let Some(locale) = self
-                        .available_locales()
-                        .get(self.lang_menu_highlight)
-                        .map(|(locale, _)| *locale)
-                    {
-                        self.show_lang_menu = false;
-                        self.set_locale(locale, window, cx);
-                    }
-                    return true;
-                }
-                "escape" => {
-                    self.show_lang_menu = false;
-                    cx.notify();
-                    return true;
-                }
-                "tab" => {
-                    self.show_lang_menu = false;
-                    cx.notify();
-                    return false;
-                }
-                _ => {}
-            }
-        }
-        if self.show_engine_menu && key == "escape" {
-            self.show_engine_menu = false;
+        if self.show_settings_menu && key == "escape" {
+            self.show_settings_menu = false;
             cx.notify();
             return true;
         }

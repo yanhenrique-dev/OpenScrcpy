@@ -49,6 +49,7 @@ export const ru: Translations = {
       system: 'Системная',
     },
     languageLabel: 'Язык',
+    settings: 'Настройки',
     scrcpyEngine: 'Движок scrcpy',
     scrcpyReady: 'scrcpy готов',
     scrcpyNotFound: 'Scrcpy не найден',

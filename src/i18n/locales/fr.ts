@@ -46,6 +46,7 @@ export const fr: Translations = {
             system: 'Système'
         },
         languageLabel: 'Langue',
+        settings: 'Paramètres',
         scrcpyEngine: 'Moteur Scrcpy',
         scrcpyReady: 'Scrcpy Prêt',
         scrcpyNotFound: 'Scrcpy introuvable',

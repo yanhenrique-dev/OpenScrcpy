@@ -47,6 +47,7 @@ export const en = {
             system: 'System'
         },
         languageLabel: 'Language',
+        settings: 'Settings',
         scrcpyEngine: 'Scrcpy Engine',
         scrcpyReady: 'Scrcpy Ready',
         scrcpyNotFound: 'Scrcpy not found',

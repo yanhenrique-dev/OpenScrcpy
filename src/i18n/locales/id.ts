@@ -46,6 +46,7 @@ languages: {
             system: 'Sistem'
         },
         languageLabel: 'Bahasa',
+        settings: 'Pengaturan',
         scrcpyEngine: 'Sistem Scrcpy',
         scrcpyReady: 'Scrcpy Siap',
         scrcpyNotFound: 'Scrcpy tidak ditemukan',

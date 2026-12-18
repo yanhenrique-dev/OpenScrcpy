@@ -46,6 +46,7 @@ export const ptBR: Translations = {
             system: 'Sistema'
         },
         languageLabel: 'Idioma',
+        settings: 'Configurações',
         scrcpyEngine: 'Motor Scrcpy',
         scrcpyReady: 'Scrcpy Pronto',
         scrcpyNotFound: 'Scrcpy não encontrado',

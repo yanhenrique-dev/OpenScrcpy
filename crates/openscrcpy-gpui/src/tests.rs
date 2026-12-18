@@ -97,7 +97,7 @@ fn capture_mode_tabs_and_searchable_combobox_update_config(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
-fn switches_and_language_menu_work(cx: &mut TestAppContext) {
+fn switches_and_settings_language_work(cx: &mut TestAppContext) {
     let (handle, view) = test_view(cx);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -105,17 +105,23 @@ fn switches_and_language_menu_work(cx: &mut TestAppContext) {
         window.click("hid-keyboard", cx);
         assert_eq!(view.read(cx).config.hid_keyboard.unwrap_or(false), !before);
         window.render_frame(cx);
-        window.click("language-btn", cx);
+        window.click("settings-btn", cx);
         window.render_frame(cx);
-        assert!(window.try_find("language-menu").is_some());
+        assert!(window.try_find("settings-menu").is_some());
         window.click("lang-pt-BR", cx);
         assert_eq!(view.read(cx).i18n.locale(), Locale::PtBr);
         window.render_frame(cx);
-        assert!(window.try_find("language-menu").is_none());
+        assert!(window.try_find("settings-menu").is_some());
         assert_eq!(
             window.find("log-terminal-input").placeholder(),
             Some("Digite um comando (ex.: adb shell, scrcpy --help)…")
         );
+    })
+    .unwrap();
+    cx.simulate_keystrokes(handle, "escape");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("settings-menu").is_none());
     })
     .unwrap();
 }
@@ -348,7 +354,7 @@ fn saving_main_window_geometry_persists_bounds(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn overlay_keyboard_navigation_drives_combobox_and_language_menu(cx: &mut TestAppContext) {
+fn overlay_keyboard_navigation_drives_combobox_and_settings_menu(cx: &mut TestAppContext) {
     let (handle, view) = test_view(cx);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -374,17 +380,15 @@ fn overlay_keyboard_navigation_drives_combobox_and_language_menu(cx: &mut TestAp
             window.find(("multi-combo-box", combo_id)).expanded(),
             Some(false)
         );
-        window.click("language-btn", cx);
+        window.click("settings-btn", cx);
         window.render_frame(cx);
+        assert!(window.try_find("settings-menu").is_some());
     })
     .unwrap();
-    let before = view.read_with(cx, |view, _| view.i18n.locale());
-    cx.simulate_keystrokes(handle, "down enter");
-    let after = view.read_with(cx, |view, _| view.i18n.locale());
-    assert_ne!(before, after);
+    cx.simulate_keystrokes(handle, "escape");
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find("language-menu").is_none());
+        assert!(window.try_find("settings-menu").is_none());
         window.click("res-select", cx);
         window.render_frame(cx);
         let combo_id = view.read(cx).combos.resolution.state.entity_id();
@@ -664,6 +668,9 @@ fn color_mode_tabbar_switches_theme_and_persists(cx: &mut TestAppContext) {
     let (handle, view) = test_view(cx);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
+        assert!(window.try_find("color-tabs").is_none());
+        window.click("settings-btn", cx);
+        window.render_frame(cx);
         window.within("color-tabs").click(1, cx);
         assert_eq!(view.read(cx).color_mode, ColorMode::Dark);
         assert_eq!(
@@ -706,31 +713,36 @@ fn header_update_badge_is_a_focusable_button_that_opens_the_update_modal(cx: &mu
 }
 
 #[gpui_kit::test]
-fn engine_menu_actions_open_help_and_about_modals(cx: &mut TestAppContext) {
+fn settings_menu_actions_open_help_and_about_modals(cx: &mut TestAppContext) {
     let (handle, _view) = test_view(cx);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        window.click("engine-btn", cx);
+        window.click("settings-btn", cx);
         window.render_frame(cx);
-        assert!(window.try_find("engine-menu").is_some());
+        assert!(window.try_find("settings-menu").is_some());
         for id in [
             "engine-select-folder",
             "engine-reset-path",
             "engine-help",
             "engine-about",
         ] {
-            assert!(window.try_find(id).is_some(), "missing {id} in engine menu");
+            assert!(
+                window.try_find(id).is_some(),
+                "missing {id} in settings menu"
+            );
         }
         window.click("engine-help", cx);
         window.render_frame(cx);
+        assert!(window.try_find("settings-menu").is_none());
         assert!(window.try_find("help-panel").is_some());
         window.click("help-close", cx);
         window.render_frame(cx);
         assert!(window.try_find("help-panel").is_none());
-        window.click("engine-btn", cx);
+        window.click("settings-btn", cx);
         window.render_frame(cx);
         window.click("engine-about", cx);
         window.render_frame(cx);
+        assert!(window.try_find("settings-menu").is_none());
         assert!(window.try_find("about-panel").is_some());
     })
     .unwrap();

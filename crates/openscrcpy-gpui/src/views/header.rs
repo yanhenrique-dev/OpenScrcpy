@@ -1,35 +1,17 @@
-//! Application header and custom title bar: branding, update badge, color
-//! mode, language and the scrcpy engine menu trigger (ports `Header.svelte`
-//! and `WindowButtons.svelte` into a single client-side decorated bar).
+//! Application header and custom title bar: branding, update badge and the
+//! settings popover trigger (ports `Header.svelte` and `WindowButtons.svelte`
+//! into a single client-side decorated bar).
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::TagVariant;
-use gpui_kit::component::{Icon, Sizable as _, TitleBar};
+use gpui_kit::component::{Icon, Selectable as _, Sizable as _, TitleBar};
 use gpui_kit::*;
-use openscrcpy_core::ColorMode;
 
 use crate::app::AppView;
 use crate::theme::Tokens;
 use crate::widgets::status_tag;
-
-fn color_mode_icon(mode: ColorMode) -> IconName {
-    match mode {
-        ColorMode::Light => IconName::Sun,
-        ColorMode::Dark => IconName::Moon,
-        ColorMode::System => IconName::Monitor,
-    }
-}
-
-fn color_mode_key(mode: ColorMode) -> &'static str {
-    match mode {
-        ColorMode::Light => "header.colorModes.light",
-        ColorMode::Dark => "header.colorModes.dark",
-        ColorMode::System => "header.colorModes.system",
-    }
-}
 
 pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> TitleBar {
     let mut row = div()
@@ -81,78 +63,20 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> TitleBar
 
     row = row.child(div().flex_1());
 
-    // ── Color mode tabs ─────────────────────────────────────────────────
-    // GPUI Kit `TabBar` supplies roving tab order, arrow/Home/End keys and
-    // RTL-aware horizontal navigation.
-    let color_modes = [ColorMode::Light, ColorMode::Dark, ColorMode::System];
-    let selected_color = color_modes
-        .iter()
-        .position(|mode| *mode == view.color_mode)
-        .unwrap_or(2);
-    let color_tabs = TabBar::new("color-tabs")
-        .pill()
-        .selected_index(selected_color)
-        .children(color_modes.into_iter().map(|mode| {
-            Tab::new()
-                .icon(Icon::new(color_mode_icon(mode)))
-                .aria_label(view.tr(color_mode_key(mode)))
-        }))
-        .on_click(cx.listener(|this, index: &usize, _, cx| {
-            let mode = match *index {
-                0 => ColorMode::Light,
-                1 => ColorMode::Dark,
-                _ => ColorMode::System,
-            };
-            this.set_color_mode(mode, cx);
-        }));
-    row = row.child(color_tabs);
-
-    // ── Language ────────────────────────────────────────────────────────
-    let locale_code = view.i18n.locale().code().to_string();
-    let lang_label = view.tr("header.languageLabel");
+    // ── Settings popover trigger ────────────────────────────────────────
+    // Theme, language and the scrcpy engine live inside one settings panel
+    // anchored under this button (rendered by `views/overlays.rs`).
+    let settings_label = view.tr("header.settings");
     row = row.child(
-        Button::new("language-btn")
+        Button::new("settings-btn")
             .ghost()
             .compact()
-            .icon(Icon::new(IconName::Globe))
-            .label(locale_code.clone())
-            .dropdown_caret(true)
-            .accessibility_label(format!("{lang_label}: {locale_code}"))
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_lang_menu(cx))),
-    );
-
-    // ── scrcpy engine menu trigger ──────────────────────────────────────
-    let engine_text = if view.is_downloading {
-        view.trf(
-            "header.syncingComponents",
-            &[("progress", &view.download_progress.to_string())],
-        )
-    } else if view.scrcpy_status.found {
-        view.tr("header.scrcpyReady")
-    } else {
-        localized_status_message(view)
-    };
-    let engine_aria = format!("{}: {}", view.tr("header.scrcpyEngine"), engine_text);
-    row = row.child(
-        Button::new("engine-btn")
-            .ghost()
-            .compact()
-            .icon(Icon::new(IconName::Cpu))
-            .label(view.tr("header.scrcpyEngine"))
-            .child(
-                div()
-                    .size(px(6.))
-                    .rounded(px(9999.))
-                    .bg(if view.scrcpy_status.found {
-                        t.status_ok
-                    } else {
-                        t.border_strong
-                    }),
-            )
-            .accessibility_label(engine_aria)
+            .icon(Icon::new(IconName::Settings).size(px(16.)))
+            .selected(view.show_settings_menu)
+            .tooltip(settings_label.clone())
+            .accessibility_label(settings_label)
             .on_click(cx.listener(|this, _, _, cx| {
-                this.show_engine_menu = !this.show_engine_menu;
-                this.show_lang_menu = false;
+                this.show_settings_menu = !this.show_settings_menu;
                 cx.notify();
             })),
     );

@@ -1,5 +1,5 @@
-//! Overlays: alert host, onboarding, pairing, select picker, language/engine
-//! popups, help and about modals.
+//! Overlays: alert host, onboarding, pairing, settings popover, help and about
+//! modals.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::LogicalStyledExt as _;
@@ -9,15 +9,42 @@ use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::separator::Separator;
+use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::TagVariant;
-use gpui_kit::component::{Sizable as _, Size as ComponentSize};
+use gpui_kit::component::{Selectable as _, Sizable as _, Size as ComponentSize};
 use gpui_kit::*;
+use openscrcpy_core::ColorMode;
 
 use crate::app::{AppView, ModalKind};
 use crate::theme::Tokens;
 use crate::views::header::localized_status_message;
 use crate::views::sidebar::render_pairing_modal;
 use crate::widgets::{caption_text, label_text, modal_title, status_tag};
+
+fn color_mode_icon(mode: ColorMode) -> IconName {
+    match mode {
+        ColorMode::Light => IconName::Sun,
+        ColorMode::Dark => IconName::Moon,
+        ColorMode::System => IconName::Monitor,
+    }
+}
+
+fn color_mode_key(mode: ColorMode) -> &'static str {
+    match mode {
+        ColorMode::Light => "header.colorModes.light",
+        ColorMode::Dark => "header.colorModes.dark",
+        ColorMode::System => "header.colorModes.system",
+    }
+}
+
+fn settings_section_label(text: impl Into<SharedString>, t: &Tokens) -> Div {
+    div()
+        .text_size(px(12.))
+        .line_height(px(16.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(t.text_secondary)
+        .child(text.into())
+}
 
 /// Applies the GPUI focus trap to a modal panel so Tab/Shift-Tab cycle inside
 /// it while it is open.
@@ -89,73 +116,68 @@ pub fn render(view: &AppView, t: &Tokens, _window: &mut Window, cx: &mut Context
         .items_center()
         .justify_center();
 
-    // ── Language menu (anchored under the header) ───────────────────────
-    if view.show_lang_menu {
-        let mut menu = div()
-            .id("language-menu")
+    // ── Settings popover (theme, engine, language) ──────────────────────
+    if view.show_settings_menu {
+        let mut panel = div()
+            .id("settings-menu")
             .test_support()
             .absolute()
             .top(px(46.))
-            .inset_e(px(120.), cx)
-            .w(px(190.))
+            .inset_e(px(16.), cx)
+            .w(px(340.))
+            .max_h(relative(0.9))
+            .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap_1()
-            .p_2()
+            .gap_3()
+            .p_3()
             .bg(t.bg_surface)
             .border_1()
             .border_color(t.border_base)
             .rounded(px(6.))
             .shadow_lg()
             .occlude()
-            .role(Role::ListBox)
-            .aria_label(view.tr("header.languageLabel"));
-        for (index, (locale, label)) in view.available_locales().into_iter().enumerate() {
-            let selected = view.i18n.locale() == locale;
-            let highlighted = view.lang_menu_highlight == index;
-            let mut item = div()
-                .id(ElementId::Name(format!("lang-{}", locale.code()).into()))
-                .test_support()
-                .role(Role::ListBoxOption)
-                .aria_selected(selected)
-                .aria_label(label.clone())
-                .px_2()
-                .py(px(6.))
-                .rounded(px(4.))
-                .text_size(px(13.))
-                .cursor_pointer()
-                .child(label)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.show_lang_menu = false;
-                    this.set_locale(locale, window, cx);
-                }));
-            item = if selected && highlighted {
-                item.bg(t.primary).text_color(t.on_primary)
-            } else if selected {
-                item.text_color(t.primary)
-            } else if highlighted {
-                item.bg(t.bg_input).text_color(t.text_base)
-            } else {
-                item.text_color(t.text_base).hover(|s| s.bg(t.bg_input))
-            };
-            menu = menu.child(item);
-        }
-        let outside = div()
-            .id("language-menu-outside")
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .occlude()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.show_lang_menu = false;
-                cx.notify();
-            }));
-        layer = layer.child(outside).child(menu);
-    }
+            .role(Role::Dialog)
+            .aria_label(view.tr("header.settings"));
 
-    // ── Engine popup ─────────────────────────────────────────────────────
-    if view.show_engine_menu {
+        // Theme / color mode tabs.
+        let color_modes = [ColorMode::Light, ColorMode::Dark, ColorMode::System];
+        let selected_color = color_modes
+            .iter()
+            .position(|mode| *mode == view.color_mode)
+            .unwrap_or(2);
+        let color_tabs = TabBar::new("color-tabs")
+            .pill()
+            .selected_index(selected_color)
+            .children(color_modes.into_iter().map(|mode| {
+                let label = view.tr(color_mode_key(mode));
+                Tab::new()
+                    .prefix(Icon::new(color_mode_icon(mode)).size(px(14.)))
+                    .label(label.clone())
+                    .aria_label(label)
+            }))
+            .on_click(cx.listener(|this, index: &usize, _, cx| {
+                let mode = match *index {
+                    0 => ColorMode::Light,
+                    1 => ColorMode::Dark,
+                    _ => ColorMode::System,
+                };
+                this.set_color_mode(mode, cx);
+            }));
+        panel = panel.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(settings_section_label(
+                    view.tr("header.colorModes.label"),
+                    t,
+                ))
+                .child(color_tabs),
+        );
+        panel = panel.child(Separator::horizontal().color(t.border_base));
+
+        // scrcpy engine status + actions.
         let status_text = if view.is_downloading {
             view.trf(
                 "header.syncingComponents",
@@ -166,39 +188,49 @@ pub fn render(view: &AppView, t: &Tokens, _window: &mut Window, cx: &mut Context
         } else {
             localized_status_message(view)
         };
-        let mut menu = div()
-            .id("engine-menu")
-            .test_support()
-            .absolute()
-            .top(px(46.))
-            .inset_e(px(16.), cx)
-            .w(px(250.))
+        let mut engine = div()
             .flex()
             .flex_col()
             .gap_2()
-            .p_3()
-            .bg(t.bg_surface)
-            .border_1()
-            .border_color(t.border_base)
-            .rounded(px(6.))
-            .shadow_lg()
-            .occlude()
-            .role(Role::Dialog)
-            .aria_label(view.tr("header.scrcpyEngine"))
-            .child(caption_text(view.tr("header.scrcpyEngine"), t))
-            .child(label_text(status_text, t));
+            .child(settings_section_label(
+                view.tr("controlPanel.engineConfiguration"),
+                t,
+            ))
+            .child(
+                div()
+                    .flex_row_dir(cx)
+                    .items_center()
+                    .gap_2()
+                    .child(div().size(px(8.)).rounded(px(9999.)).flex_none().bg(
+                        if view.scrcpy_status.found {
+                            t.status_ok
+                        } else {
+                            t.border_strong
+                        },
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(13.))
+                            .line_height(px(17.))
+                            .text_color(t.text_base)
+                            .child(status_text),
+                    ),
+            );
         if view.is_downloading {
-            menu = menu.child(
+            engine = engine.child(
                 Progress::new("engine-download-progress")
                     .value(view.download_progress as f32)
                     .accessibility_label(view.tr("header.scrcpyEngine")),
             );
         }
         if !view.scrcpy_status.found && !view.is_downloading {
-            menu = menu.child(
+            engine = engine.child(
                 Button::new("engine-download-btn")
                     .primary()
                     .label(view.tr("header.installCore"))
+                    .w_full()
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.download_scrcpy(cx);
                     })),
@@ -223,7 +255,7 @@ pub fn render(view: &AppView, t: &Tokens, _window: &mut Window, cx: &mut Context
                     .tooltip(select_folder.clone())
                     .accessibility_label(select_folder)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.show_engine_menu = false;
+                        this.show_settings_menu = false;
                         this.pick_scrcpy_path(cx);
                     })),
             )
@@ -235,7 +267,7 @@ pub fn render(view: &AppView, t: &Tokens, _window: &mut Window, cx: &mut Context
                     .tooltip(reset_path.clone())
                     .accessibility_label(reset_path)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.show_engine_menu = false;
+                        this.show_settings_menu = false;
                         this.reset_scrcpy_path(cx);
                     })),
             )
@@ -247,7 +279,7 @@ pub fn render(view: &AppView, t: &Tokens, _window: &mut Window, cx: &mut Context
                     .tooltip(setup_help.clone())
                     .accessibility_label(setup_help)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.show_engine_menu = false;
+                        this.show_settings_menu = false;
                         this.show_help = true;
                         cx.notify();
                     })),
@@ -260,24 +292,66 @@ pub fn render(view: &AppView, t: &Tokens, _window: &mut Window, cx: &mut Context
                     .tooltip(about_title.clone())
                     .accessibility_label(about_title)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.show_engine_menu = false;
+                        this.show_settings_menu = false;
                         this.show_about = true;
                         cx.notify();
                     })),
             );
-        menu = menu.child(actions);
+        engine = engine.child(actions);
+        panel = panel.child(engine);
+        panel = panel.child(Separator::horizontal().color(t.border_base));
+
+        // Language picker (two-column grid keeps the panel compact).
+        let locales = view.available_locales();
+        let mut language = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(settings_section_label(view.tr("header.languageLabel"), t));
+        let mut rows = div().flex().flex_col().gap_1();
+        for pair in locales.chunks(2) {
+            let mut row = div().flex_row_dir(cx).items_center().gap_1();
+            for (locale, label) in pair {
+                let selected = view.i18n.locale() == *locale;
+                let locale = *locale;
+                let mut button =
+                    Button::new(ElementId::Name(format!("lang-{}", locale.code()).into()))
+                        .small()
+                        .compact()
+                        .w_full()
+                        .label(label.clone())
+                        .accessibility_label(label.clone());
+                button = if selected {
+                    button.primary().selected(true)
+                } else {
+                    button.secondary()
+                };
+                row = row.child(div().flex_1().min_w_0().child(button.on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        this.set_locale(locale, window, cx);
+                    },
+                ))));
+            }
+            if pair.len() == 1 {
+                row = row.child(div().flex_1());
+            }
+            rows = rows.child(row);
+        }
+        language = language.child(rows);
+        panel = panel.child(language);
+
         let outside = div()
-            .id("engine-menu-outside")
+            .id("settings-menu-outside")
             .absolute()
             .top_0()
             .left_0()
             .size_full()
             .occlude()
             .on_click(cx.listener(|this, _, _, cx| {
-                this.show_engine_menu = false;
+                this.show_settings_menu = false;
                 cx.notify();
             }));
-        layer = layer.child(outside).child(menu);
+        layer = layer.child(outside).child(panel);
     }
 
     // ── Alert host ───────────────────────────────────────────────────────
