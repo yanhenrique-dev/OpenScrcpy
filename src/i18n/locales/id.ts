@@ -32,7 +32,9 @@ languages: {
         apkFilter: 'File APK',
         helpTooltip: 'Bantuan',
         windowControls: 'Kontrol jendela',
-        loading: 'Memuat…'
+        loading: 'Memuat…',
+        search: 'Cari…',
+        noResults: 'Tidak ada hasil'
     },
     header: {
         updateBadge: 'Versi baru v{v} tersedia',

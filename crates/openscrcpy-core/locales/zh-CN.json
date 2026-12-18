@@ -30,7 +30,9 @@
     "apkFilter": "APK 文件",
     "helpTooltip": "帮助",
     "windowControls": "窗口控制",
-    "loading": "加载中…"
+    "loading": "加载中…",
+    "search": "搜索…",
+    "noResults": "无结果"
   },
   "header": {
     "updateBadge": "有新版本 v{v}",

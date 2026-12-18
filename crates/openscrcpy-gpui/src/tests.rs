@@ -62,7 +62,7 @@ fn test_view(cx: &mut TestAppContext) -> (gpui_kit::AnyWindowHandle, Entity<AppV
 }
 
 #[gpui_kit::test]
-fn capture_mode_tabs_and_select_menu_update_config(cx: &mut TestAppContext) {
+fn capture_mode_tabs_and_searchable_combobox_update_config(cx: &mut TestAppContext) {
     let (handle, view) = test_view(cx);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -72,11 +72,26 @@ fn capture_mode_tabs_and_select_menu_update_config(cx: &mut TestAppContext) {
         assert!(window.try_find("mic-source-select").is_some());
         window.click("mic-bitrate-select", cx);
         window.render_frame(cx);
-        assert!(window.try_find("menu-option-256").is_some());
-        window.click("menu-option-256", cx);
-        assert_eq!(view.read(cx).config.mic_bitrate, Some(256));
+        let combo_id = view.read(cx).combos.mic_bitrate.state.entity_id();
+        assert_eq!(
+            window.find(("multi-combo-box", combo_id)).expanded(),
+            Some(true)
+        );
+    })
+    .unwrap();
+    cx.simulate_input(handle, "256");
+    cx.simulate_keystrokes(handle, "enter");
+    assert_eq!(
+        view.read_with(cx, |view, _| view.config.mic_bitrate),
+        Some(256)
+    );
+    cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find("menu-option-256").is_none());
+        let combo_id = view.read(cx).combos.mic_bitrate.state.entity_id();
+        assert_eq!(
+            window.find(("multi-combo-box", combo_id)).expanded(),
+            Some(false)
+        );
     })
     .unwrap();
 }
@@ -281,9 +296,16 @@ fn desktop_panel_controls_and_all_capture_modes_render(cx: &mut TestAppContext) 
         window.render_frame(cx);
         window.click("vd-preset-select", cx);
         window.render_frame(cx);
-        window.click("menu-option-1440p", cx);
-        assert_eq!(view.read(cx).config.vd_width, Some(2560));
-        assert_eq!(view.read(cx).config.vd_height, Some(1440));
+    })
+    .unwrap();
+    cx.simulate_input(handle, "1440");
+    cx.simulate_keystrokes(handle, "enter");
+    assert_eq!(
+        view.read_with(cx, |view, _| (view.config.vd_width, view.config.vd_height)),
+        (Some(2560), Some(1440))
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
     })
     .unwrap();
     cx.update(|cx| {
@@ -326,23 +348,32 @@ fn saving_main_window_geometry_persists_bounds(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn overlay_keyboard_navigation_drives_picker_and_language_menu(cx: &mut TestAppContext) {
+fn overlay_keyboard_navigation_drives_combobox_and_language_menu(cx: &mut TestAppContext) {
     let (handle, view) = test_view(cx);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.click("res-select", cx);
         window.render_frame(cx);
-        assert!(window.try_find("menu-picker").is_some());
+        let combo_id = view.read(cx).combos.resolution.state.entity_id();
+        assert_eq!(
+            window.find(("multi-combo-box", combo_id)).expanded(),
+            Some(true)
+        );
     })
     .unwrap();
-    cx.simulate_keystrokes(handle, "down enter");
+    cx.simulate_input(handle, "3840");
+    cx.simulate_keystrokes(handle, "enter");
     assert_eq!(
         view.read_with(cx, |view, _| view.config.res.clone()),
         Some("3840".to_string())
     );
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find("menu-picker").is_none());
+        let combo_id = view.read(cx).combos.resolution.state.entity_id();
+        assert_eq!(
+            window.find(("multi-combo-box", combo_id)).expanded(),
+            Some(false)
+        );
         window.click("language-btn", cx);
         window.render_frame(cx);
     })
@@ -356,48 +387,24 @@ fn overlay_keyboard_navigation_drives_picker_and_language_menu(cx: &mut TestAppC
         assert!(window.try_find("language-menu").is_none());
         window.click("res-select", cx);
         window.render_frame(cx);
-        assert!(window.try_find("menu-picker").is_some());
+        let combo_id = view.read(cx).combos.resolution.state.entity_id();
+        assert_eq!(
+            window.find(("multi-combo-box", combo_id)).expanded(),
+            Some(true)
+        );
     })
     .unwrap();
     cx.simulate_keystrokes(handle, "escape");
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find("menu-picker").is_none());
+        let combo_id = view.read(cx).combos.resolution.state.entity_id();
+        assert_eq!(
+            window.find(("multi-combo-box", combo_id)).expanded(),
+            Some(false)
+        );
+        assert_eq!(view.read(cx).config.res.clone(), Some("3840".to_string()));
     })
     .unwrap();
-}
-
-#[test]
-fn anchored_picker_stays_inside_the_viewport() {
-    let viewport = size(px(1200.0), px(800.0));
-    let (x, y) = crate::views::overlays::anchored_picker_position(
-        gpui_kit::point(px(600.0), px(300.0)),
-        viewport,
-        360.0,
-        200.0,
-    );
-    assert_eq!((x, y), (420.0, 308.0));
-    let (x, _) = crate::views::overlays::anchored_picker_position(
-        gpui_kit::point(px(30.0), px(300.0)),
-        viewport,
-        360.0,
-        200.0,
-    );
-    assert_eq!(x, 8.0);
-    let (x, _) = crate::views::overlays::anchored_picker_position(
-        gpui_kit::point(px(1190.0), px(300.0)),
-        viewport,
-        360.0,
-        200.0,
-    );
-    assert_eq!(x, 832.0);
-    let (_, y) = crate::views::overlays::anchored_picker_position(
-        gpui_kit::point(px(600.0), px(700.0)),
-        viewport,
-        360.0,
-        200.0,
-    );
-    assert_eq!(y, 492.0);
 }
 
 #[gpui_kit::test]
@@ -593,15 +600,17 @@ fn stale_device_responses_are_ignored_and_models_replaced(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-fn log_console_and_select_triggers_expose_semantic_roles(cx: &mut TestAppContext) {
-    let (handle, _view) = test_view(cx);
+fn log_console_and_comboboxes_expose_semantic_roles(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.find("log-scroll").role(), Some(gpui_kit::Role::Log));
+        let combo_id = view.read(cx).combos.resolution.state.entity_id();
         assert_eq!(
-            window.find("res-select").role(),
+            window.find(("multi-combo-box", combo_id)).role(),
             Some(gpui_kit::Role::ComboBox)
         );
+        assert!(window.try_find("res-select").is_some());
     })
     .unwrap();
 }

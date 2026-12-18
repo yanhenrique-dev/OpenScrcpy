@@ -12,7 +12,7 @@ use gpui_kit::*;
 use crate::app::AppView;
 use crate::theme::Tokens;
 use crate::widgets::{
-    caption_text, card, inset, label_text, section_header_with_icon, select_caption_row, switch_row,
+    caption_text, card, combo_caption_row, inset, label_text, section_header_with_icon, switch_row,
 };
 
 pub fn render_app_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
@@ -111,143 +111,33 @@ pub fn render_session_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppV
     ));
 
     if view.config.audio_enabled.unwrap_or(true) {
-        let codec_options = [
-            (
-                "auto".to_string(),
-                view.tr("sessionBehavior.audioCodecAuto"),
-            ),
-            (
-                "opus".to_string(),
-                view.tr("sessionBehavior.audioCodecOpus"),
-            ),
-            ("aac".to_string(), view.tr("sessionBehavior.audioCodecAac")),
-            (
-                "flac".to_string(),
-                view.tr("sessionBehavior.audioCodecFlac"),
-            ),
-            ("raw".to_string(), view.tr("sessionBehavior.audioCodecRaw")),
-        ];
-        let codec_value = view
-            .config
-            .audio_codec
-            .clone()
-            .unwrap_or_else(|| "auto".into());
-        let codec_label = codec_options
-            .iter()
-            .find(|(v, _)| *v == codec_value)
-            .map(|(_, l)| l.clone())
-            .unwrap_or_else(|| view.tr("sessionBehavior.audioCodecAuto"));
-        card = card.child(div().ps(px(16.), cx).child(select_caption_row(
+        card = card.child(div().ps(px(16.), cx).child(combo_caption_row(
             "audio-codec-select",
             view.tr("sessionBehavior.audioCodec"),
             Some(view.tr("sessionBehavior.audioCodecTooltip")),
-            codec_label,
+            &view.combos.audio_codec.state,
+            view,
             t,
             false,
-            cx.listener(|this, _, _, cx| {
-                let options = vec![
-                    (
-                        "auto".to_string(),
-                        this.tr("sessionBehavior.audioCodecAuto"),
-                    ),
-                    (
-                        "opus".to_string(),
-                        this.tr("sessionBehavior.audioCodecOpus"),
-                    ),
-                    ("aac".to_string(), this.tr("sessionBehavior.audioCodecAac")),
-                    (
-                        "flac".to_string(),
-                        this.tr("sessionBehavior.audioCodecFlac"),
-                    ),
-                    ("raw".to_string(), this.tr("sessionBehavior.audioCodecRaw")),
-                ];
-                let selected = this
-                    .config
-                    .audio_codec
-                    .clone()
-                    .unwrap_or_else(|| "auto".into());
-                this.open_config_select(
-                    "audioCodec",
-                    this.tr("sessionBehavior.audioCodec"),
-                    options,
-                    selected,
-                );
-                cx.notify();
-            }),
         )));
 
         if mode == "mirror" {
-            let source_options = [
-                (
-                    "output".to_string(),
-                    view.tr("sessionBehavior.audioSourceOutput"),
-                ),
-                (
-                    "playback".to_string(),
-                    view.tr("sessionBehavior.audioSourcePlayback"),
-                ),
-                ("mic".to_string(), view.tr("sessionBehavior.audioSourceMic")),
-                (
-                    "voice-call".to_string(),
-                    view.tr("sessionBehavior.audioSourceVoiceCall"),
-                ),
-                (
-                    "voice-performance".to_string(),
-                    view.tr("sessionBehavior.audioSourceVoicePerformance"),
-                ),
-            ];
-            let source_value = view
-                .config
-                .mirror_audio_source
-                .clone()
-                .unwrap_or_else(|| "output".into());
-            let source_label = source_options
-                .iter()
-                .find(|(v, _)| *v == source_value)
-                .map(|(_, l)| l.clone())
-                .unwrap_or_else(|| view.tr("sessionBehavior.audioSourceOutput"));
-            card = card.child(div().ps(px(16.), cx).child(select_caption_row(
+            card = card.child(div().ps(px(16.), cx).child(combo_caption_row(
                 "audio-source-select",
                 view.tr("sessionBehavior.audioSource"),
                 Some(view.tr("sessionBehavior.audioSourceTooltip")),
-                source_label,
+                &view.combos.audio_source.state,
+                view,
                 t,
                 false,
-                cx.listener(|this, _, _, cx| {
-                    let options = vec![
-                        (
-                            "output".to_string(),
-                            this.tr("sessionBehavior.audioSourceOutput"),
-                        ),
-                        (
-                            "playback".to_string(),
-                            this.tr("sessionBehavior.audioSourcePlayback"),
-                        ),
-                        ("mic".to_string(), this.tr("sessionBehavior.audioSourceMic")),
-                        (
-                            "voice-call".to_string(),
-                            this.tr("sessionBehavior.audioSourceVoiceCall"),
-                        ),
-                        (
-                            "voice-performance".to_string(),
-                            this.tr("sessionBehavior.audioSourceVoicePerformance"),
-                        ),
-                    ];
-                    let selected = this
-                        .config
-                        .mirror_audio_source
-                        .clone()
-                        .unwrap_or_else(|| "output".into());
-                    this.open_config_select(
-                        "mirrorAudioSource",
-                        this.tr("sessionBehavior.audioSource"),
-                        options,
-                        selected,
-                    );
-                    cx.notify();
-                }),
             )));
-            if source_value == "playback" {
+            if view
+                .config
+                .mirror_audio_source
+                .as_deref()
+                .unwrap_or("output")
+                == "playback"
+            {
                 card = card.child(switch_row(
                     "audio-dup",
                     view.tr("sessionBehavior.audioDup"),

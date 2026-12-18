@@ -35,6 +35,8 @@ export const ru: Translations = {
     helpTooltip: 'Справка',
     windowControls: 'Управление окном',
     loading: 'Загрузка…',
+    search: 'Поиск…',
+    noResults: 'Нет результатов'
   },
 
   header: {

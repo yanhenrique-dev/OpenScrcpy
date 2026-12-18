@@ -9,7 +9,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use gpui_kit::component::combobox::ComboboxEvent;
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::searchable_list::SearchableVec;
 use gpui_kit::component::slider::{SliderEvent, SliderState, SliderValue};
 use gpui_kit::*;
 use openscrcpy_core::ColorMode;
@@ -41,6 +43,7 @@ use openscrcpy_platform::updater::{self, AppUpdate};
 use openscrcpy_platform::{AppEvent, ScrcpyState};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
+use crate::combos::{self, Combos, SelectChoice, SelectField};
 use crate::theme;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -60,10 +63,9 @@ pub enum SidebarTab {
 
 /// Top-most modal surface, used to route focus trapping and focus restore.
 /// Ordered by overlay render stacking (about > help > pairing > onboarding >
-/// alert > picker).
+/// alert).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModalKind {
-    Picker,
     Alert,
     Onboarding,
     Pairing,
@@ -75,7 +77,6 @@ pub struct ModalFocus {
     alert: FocusHandle,
     onboarding: FocusHandle,
     pairing: FocusHandle,
-    picker: FocusHandle,
     help: FocusHandle,
     about: FocusHandle,
 }
@@ -86,7 +87,6 @@ impl ModalFocus {
             alert: cx.focus_handle(),
             onboarding: cx.focus_handle(),
             pairing: cx.focus_handle(),
-            picker: cx.focus_handle(),
             help: cx.focus_handle(),
             about: cx.focus_handle(),
         }
@@ -97,7 +97,6 @@ impl ModalFocus {
             ModalKind::Alert => &self.alert,
             ModalKind::Onboarding => &self.onboarding,
             ModalKind::Pairing => &self.pairing,
-            ModalKind::Picker => &self.picker,
             ModalKind::Help => &self.help,
             ModalKind::About => &self.about,
         }
@@ -160,16 +159,6 @@ pub enum UiMessage {
         ip: String,
         success: bool,
     },
-}
-
-pub type MenuApply = Box<dyn FnOnce(&mut AppView, &str)>;
-
-pub struct OpenMenu {
-    pub title: String,
-    pub options: Vec<(String, String)>,
-    pub selected: String,
-    pub highlighted: usize,
-    pub apply: MenuApply,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -270,9 +259,7 @@ pub struct AppView {
     pub scrcpy_update_checked: Option<String>,
     pub pending_update_restore_path: Option<String>,
     pub sidebar_tab: SidebarTab,
-    pub open_menu: Option<OpenMenu>,
-    pub menu_anchor: Option<Point<Pixels>>,
-    pub last_pointer_down: Option<Point<Pixels>>,
+    pub combos: Combos,
     pub alert: AlertState,
     pub show_help: bool,
     pub show_about: bool,
@@ -496,6 +483,7 @@ impl AppView {
         let notifications = NotificationService::new(Arc::new(DesktopNotifications));
         let focus_handle = cx.focus_handle();
         let modals = ModalFocus::new(cx);
+        let combos = Combos::new(window, cx);
 
         let mut view = Self {
             state,
@@ -557,9 +545,7 @@ impl AppView {
             scrcpy_update_checked: None,
             pending_update_restore_path: None,
             sidebar_tab: SidebarTab::Usb,
-            open_menu: None,
-            menu_anchor: None,
-            last_pointer_down: None,
+            combos,
             alert: AlertState::default(),
             show_help: false,
             show_about: false,
@@ -621,6 +607,26 @@ impl AppView {
         // Re-create the placeholder with the active locale (the struct was
         // built before `i18n` was moved).
         view.scrcpy_status.message = view.tr("common.loading");
+
+        // ── Config combobox subscriptions ────────────────────────────────
+        let combo_states: Vec<_> = SelectField::ALL
+            .iter()
+            .map(|field| (*field, view.combos.binding(*field).state.clone()))
+            .collect();
+        for (field, state) in combo_states {
+            view._subs.push(cx.subscribe(
+                &state,
+                move |this, _, event: &ComboboxEvent<SearchableVec<SelectChoice>>, cx| {
+                    if let ComboboxEvent::Change(values) = event
+                        && let Some(value) = values.first()
+                    {
+                        this.apply_field_select(field.key(), value);
+                        this.mark_config_dirty();
+                        cx.notify();
+                    }
+                },
+            ));
+        }
 
         // ── Subscriptions ────────────────────────────────────────────────
         let subs = &mut view._subs;
@@ -919,9 +925,39 @@ impl AppView {
         }
     }
 
+    /// Keeps each config combobox's options and selected value in sync with
+    /// the current locale, config and dynamic lists (cameras/render drivers).
+    fn sync_combos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for field in SelectField::ALL {
+            let mut options = combos::options_for(self, field);
+            let selected = combos::value_for(self, field);
+            if !options.iter().any(|(value, _)| value == &selected) {
+                options.push((
+                    selected.clone(),
+                    combos::fallback_label(self, field, &selected),
+                ));
+            }
+            let signature = format!("{}|{}|{:?}", self.i18n.locale().code(), selected, options);
+            if self.combos.binding(field).signature() == signature {
+                continue;
+            }
+            let state = self.combos.binding(field).state.clone();
+            let choices: Vec<SelectChoice> = options
+                .into_iter()
+                .map(|(value, label)| SelectChoice::new(value, label))
+                .collect();
+            state.update(cx, |combo, cx| {
+                combo.set_items(SearchableVec::new(choices), window, cx);
+                combo.set_selected_values(std::slice::from_ref(&selected), window, cx);
+            });
+            self.combos.binding_mut(field).set_signature(signature);
+        }
+    }
+
     pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.window_active = window.is_window_active();
         self.sync_vd_sliders(window, cx);
+        self.sync_combos(window, cx);
         self.sync_modal_focus(window, cx);
         if self
             .single_instance
@@ -1045,8 +1081,6 @@ impl AppView {
             Some(ModalKind::Onboarding)
         } else if self.alert.open {
             Some(ModalKind::Alert)
-        } else if self.open_menu.is_some() {
-            Some(ModalKind::Picker)
         } else {
             None
         }
@@ -2946,28 +2980,7 @@ impl AppView {
         cx.notify();
     }
 
-    // ── Select menus and config field updates ────────────────────────────
-    pub fn open_config_select(
-        &mut self,
-        field: &'static str,
-        title: String,
-        options: Vec<(String, String)>,
-        selected: String,
-    ) {
-        let highlighted = options
-            .iter()
-            .position(|(value, _)| *value == selected)
-            .unwrap_or(0);
-        self.menu_anchor = self.last_pointer_down;
-        self.open_menu = Some(OpenMenu {
-            title,
-            options,
-            selected,
-            highlighted,
-            apply: Box::new(move |view, value| view.apply_field_select(field, value)),
-        });
-    }
-
+    // ── Config field updates ─────────────────────────────────────────────
     pub fn toggle_lang_menu(&mut self, cx: &mut Context<Self>) {
         if self.show_lang_menu {
             self.show_lang_menu = false;
@@ -2994,46 +3007,6 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.open_menu.is_some() {
-            match key {
-                "down" | "up" | "home" | "end" => {
-                    if let Some(menu) = self.open_menu.as_mut() {
-                        let len = menu.options.len();
-                        if len > 0 {
-                            menu.highlighted = match key {
-                                "down" => (menu.highlighted + 1) % len,
-                                "up" => menu.highlighted.checked_sub(1).unwrap_or(len - 1),
-                                "home" => 0,
-                                "end" => len - 1,
-                                _ => menu.highlighted,
-                            };
-                            cx.notify();
-                        }
-                    }
-                    return true;
-                }
-                "enter" | "space" => {
-                    if let Some(value) = self
-                        .open_menu
-                        .as_ref()
-                        .and_then(|menu| menu.options.get(menu.highlighted))
-                        .map(|(value, _)| value.clone())
-                    {
-                        self.choose_menu_value(value, cx);
-                    }
-                    return true;
-                }
-                "escape" => {
-                    self.close_menu(cx);
-                    return true;
-                }
-                "tab" => {
-                    self.close_menu(cx);
-                    return false;
-                }
-                _ => {}
-            }
-        }
         if self.show_lang_menu {
             match key {
                 "down" | "up" | "home" | "end" => {
@@ -3110,21 +3083,6 @@ impl AppView {
             return true;
         }
         false
-    }
-
-    pub fn choose_menu_value(&mut self, value: String, cx: &mut Context<Self>) {
-        if let Some(menu) = self.open_menu.take() {
-            (menu.apply)(self, &value);
-            self.mark_config_dirty();
-        }
-        self.menu_anchor = None;
-        cx.notify();
-    }
-
-    pub fn close_menu(&mut self, cx: &mut Context<Self>) {
-        self.open_menu = None;
-        self.menu_anchor = None;
-        cx.notify();
     }
 
     pub fn apply_field_select(&mut self, field: &str, value: &str) {

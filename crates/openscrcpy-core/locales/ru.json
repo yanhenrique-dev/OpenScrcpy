@@ -30,7 +30,9 @@
     "apkFilter": "Файлы APK",
     "helpTooltip": "Справка",
     "windowControls": "Управление окном",
-    "loading": "Загрузка…"
+    "loading": "Загрузка…",
+    "search": "Поиск…",
+    "noResults": "Нет результатов"
   },
   "header": {
     "updateBadge": "Доступна новая версия v{v}",

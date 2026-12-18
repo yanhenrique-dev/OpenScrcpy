@@ -32,7 +32,9 @@ export const fr: Translations = {
         apkFilter: 'Fichiers APK',
         helpTooltip: 'Aide',
         windowControls: 'Contrôles de la fenêtre',
-        loading: 'Chargement…'
+        loading: 'Chargement…',
+        search: 'Rechercher…',
+        noResults: 'Aucun résultat'
     },
     header: {
         updateBadge: 'Nouvelle version v{v} disponible',

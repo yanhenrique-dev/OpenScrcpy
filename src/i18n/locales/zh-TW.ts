@@ -32,7 +32,9 @@ export const zhTW: Translations = {
         apkFilter: 'APK 檔案',
         helpTooltip: '說明',
         windowControls: '視窗控制',
-        loading: '載入中…'
+        loading: '載入中…',
+        search: '搜尋…',
+        noResults: '無結果'
     },
     header: {
         updateBadge: '有新版本 v{v}',

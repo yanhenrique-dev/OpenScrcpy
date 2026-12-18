@@ -16,57 +16,9 @@ use gpui_kit::*;
 use crate::app::AppView;
 use crate::theme::Tokens;
 use crate::widgets::{
-    caption_text, card, label_text, label_with_tooltip, panel, select_row, select_trigger,
-    select_trigger_with_aria, status_tag, switch_row, switch_row_state,
+    caption_text, card, combo_row, combo_select, label_text, label_with_tooltip, panel, status_tag,
+    switch_row, switch_row_state,
 };
-
-fn resolution_options(view: &AppView) -> Vec<(String, String)> {
-    vec![
-        ("0".into(), view.tr("controlPanel.resolutionOriginal")),
-        ("3840".into(), "4K".into()),
-        ("2560".into(), "2K".into()),
-        ("1920".into(), "1080p".into()),
-        ("1600".into(), "900p".into()),
-        ("1280".into(), "720p".into()),
-        ("1024".into(), "576p".into()),
-        ("800".into(), "480p".into()),
-    ]
-}
-
-fn codec_options() -> Vec<(String, String)> {
-    vec![
-        ("h264".into(), "H.264".into()),
-        ("h265".into(), "H.265".into()),
-        ("av1".into(), "AV1".into()),
-    ]
-}
-
-fn fps_options(view: &AppView) -> Vec<(String, String)> {
-    vec![
-        ("".into(), view.tr("controlPanel.rendererAuto")),
-        ("30".into(), "30".into()),
-        ("60".into(), "60".into()),
-        ("90".into(), "90".into()),
-        ("120".into(), "120".into()),
-    ]
-}
-
-fn rotation_options() -> Vec<(String, String)> {
-    vec![
-        ("0".into(), "0°".into()),
-        ("270".into(), "-90°".into()),
-        ("90".into(), "+90°".into()),
-        ("180".into(), "180°".into()),
-    ]
-}
-
-fn option_label(options: &[(String, String)], value: &str) -> String {
-    options
-        .iter()
-        .find(|(v, _)| v == value)
-        .map(|(_, label)| label.clone())
-        .unwrap_or_else(|| value.to_string())
-}
 
 pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     let mut main = div().flex().flex_col().gap_4().w_full().min_w_0();
@@ -390,30 +342,13 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     section = section.child(tip);
 
     // Camera device + refresh lenses.
-    let mut cameras = vec![("".to_string(), view.tr("controlPanel.autoSelect"))];
-    cameras.extend(view.active_cameras());
-    let camera_id_value = view.config.camera_id.clone().unwrap_or_default();
     let camera_label = view.tr("controlPanel.cameraDevice");
-    let camera_select = select_trigger_with_aria(
+    let camera_select = combo_select(
         "camera-device-select",
-        None,
-        camera_label.clone(),
-        option_label(&cameras, &camera_id_value),
+        &view.combos.camera_id.state,
+        view,
         t,
         false,
-        cx.listener(|this, _, _, cx| {
-            let cameras = this.active_cameras();
-            let mut options = vec![("".to_string(), this.tr("controlPanel.autoSelect"))];
-            options.extend(cameras);
-            let selected = this.config.camera_id.clone().unwrap_or_default();
-            this.open_config_select(
-                "cameraId",
-                this.tr("controlPanel.cameraDevice"),
-                options,
-                selected,
-            );
-            cx.notify();
-        }),
     );
     section = section.child(
         div()
@@ -449,54 +384,25 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     );
 
     // Codec + aspect.
-    let codec_choices = codec_options();
-    let aspect_options = vec![
-        ("0".to_string(), view.tr("controlPanel.aspectDefault")),
-        ("16:9".to_string(), "16:9".to_string()),
-        ("4:3".to_string(), "4:3".to_string()),
-    ];
-    let codec_value = view.config.codec.clone().unwrap_or_else(|| "h264".into());
-    let aspect_value = view.config.camera_ar.clone().unwrap_or_else(|| "0".into());
     section = section.child(
         div()
             .flex_row_dir(cx)
             .gap_2()
-            .child(div().flex_1().min_w_0().child(select_row(
+            .child(div().flex_1().min_w_0().child(combo_row(
                 "camera-codec-select",
                 view.tr("controlPanel.codec"),
-                option_label(&codec_choices, &codec_value),
+                &view.combos.codec.state,
+                view,
                 t,
                 false,
-                cx.listener(|this, _, _, cx| {
-                    this.open_config_select(
-                        "codec",
-                        this.tr("controlPanel.codec"),
-                        codec_options(),
-                        this.config.codec.clone().unwrap_or_else(|| "h264".into()),
-                    );
-                    cx.notify();
-                }),
             )))
-            .child(div().flex_1().min_w_0().child(select_row(
+            .child(div().flex_1().min_w_0().child(combo_row(
                 "camera-aspect-select",
                 view.tr("controlPanel.aspect"),
-                option_label(&aspect_options, &aspect_value),
+                &view.combos.camera_aspect.state,
+                view,
                 t,
                 false,
-                cx.listener(|this, _, _, cx| {
-                    let options = vec![
-                        ("0".to_string(), this.tr("controlPanel.aspectDefault")),
-                        ("16:9".to_string(), "16:9".to_string()),
-                        ("4:3".to_string(), "4:3".to_string()),
-                    ];
-                    this.open_config_select(
-                        "cameraAr",
-                        this.tr("controlPanel.aspect"),
-                        options,
-                        this.config.camera_ar.clone().unwrap_or_else(|| "0".into()),
-                    );
-                    cx.notify();
-                }),
             ))),
     );
 
@@ -572,16 +478,6 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     section = section.child(performance_grid(view, t, cx, false, false, false));
     section = section.child(bitrate_slider(view, t, cx, false));
     section
-}
-
-fn vd_preset(view: &AppView) -> &'static str {
-    match (view.config.vd_width, view.config.vd_height) {
-        (Some(1920), Some(1080)) => "1080p",
-        (Some(2560), Some(1440)) => "1440p",
-        (Some(3840), Some(2160)) => "4k",
-        (Some(2560), Some(1080)) => "ultrawide",
-        _ => "custom",
-    }
 }
 
 fn vd_slider_row(
@@ -708,45 +604,13 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
         t,
         cx,
     );
-    let preset_options = vec![
-        ("1080p".to_string(), view.tr("controlPanel.preset1080p")),
-        ("1440p".to_string(), view.tr("controlPanel.preset1440p")),
-        ("4k".to_string(), view.tr("controlPanel.preset4k")),
-        (
-            "ultrawide".to_string(),
-            view.tr("controlPanel.presetUltrawide"),
-        ),
-    ];
-    let current_preset = vd_preset(view);
-    let current_preset_label = if current_preset == "custom" {
-        view.tr("controlPanel.custom")
-    } else {
-        option_label(&preset_options, current_preset)
-    };
-    let preset_select = select_row(
+    let preset_select = combo_row(
         "vd-preset-select",
         view.tr("controlPanel.quickPresets"),
-        current_preset_label,
+        &view.combos.vd_preset.state,
+        view,
         t,
         false,
-        cx.listener(|this, _, _, cx| {
-            let options = vec![
-                ("1080p".to_string(), this.tr("controlPanel.preset1080p")),
-                ("1440p".to_string(), this.tr("controlPanel.preset1440p")),
-                ("4k".to_string(), this.tr("controlPanel.preset4k")),
-                (
-                    "ultrawide".to_string(),
-                    this.tr("controlPanel.presetUltrawide"),
-                ),
-            ];
-            this.open_config_select(
-                "vdPreset",
-                this.tr("controlPanel.quickPresets"),
-                options,
-                vd_preset(this).to_string(),
-            );
-            cx.notify();
-        }),
     );
     engine = engine.child(
         div()
@@ -955,35 +819,6 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         );
     }
 
-    let mic_source_options = vec![
-        ("mic".to_string(), view.tr("controlPanel.micSourceMic")),
-        (
-            "mic-voice-communication".to_string(),
-            view.tr("controlPanel.micSourceVoiceComm"),
-        ),
-    ];
-    let mic_bitrate_options = vec![
-        ("64".to_string(), "64 kbps".to_string()),
-        ("128".to_string(), "128 kbps".to_string()),
-        ("192".to_string(), "192 kbps".to_string()),
-        ("256".to_string(), "256 kbps".to_string()),
-    ];
-    let mic_codec_options = vec![
-        ("opus".to_string(), "Opus".to_string()),
-        ("aac".to_string(), "AAC".to_string()),
-    ];
-    let source_value = view
-        .config
-        .mic_source
-        .clone()
-        .unwrap_or_else(|| "mic".into());
-    let bitrate_value = view.config.mic_bitrate.unwrap_or(128).to_string();
-    let codec_value = view
-        .config
-        .mic_codec
-        .clone()
-        .unwrap_or_else(|| "opus".into());
-
     bridge = bridge.child(
         div()
             .flex()
@@ -993,86 +828,34 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 div()
                     .flex_row_dir(cx)
                     .gap_3()
-                    .child(div().flex_1().min_w_0().child(select_row(
+                    .child(div().flex_1().min_w_0().child(combo_row(
                         "mic-source-select",
                         view.tr("controlPanel.micSourceLabel"),
-                        option_label(&mic_source_options, &source_value),
+                        &view.combos.mic_source.state,
+                        view,
                         t,
                         false,
-                        cx.listener(|this, _, _, cx| {
-                            let options = vec![
-                                ("mic".to_string(), this.tr("controlPanel.micSourceMic")),
-                                (
-                                    "mic-voice-communication".to_string(),
-                                    this.tr("controlPanel.micSourceVoiceComm"),
-                                ),
-                            ];
-                            let selected = this
-                                .config
-                                .mic_source
-                                .clone()
-                                .unwrap_or_else(|| "mic".into());
-                            this.open_config_select(
-                                "micSource",
-                                this.tr("controlPanel.micSourceLabel"),
-                                options,
-                                selected,
-                            );
-                            cx.notify();
-                        }),
                     )))
-                    .child(div().flex_1().min_w_0().child(select_row(
+                    .child(div().flex_1().min_w_0().child(combo_row(
                         "mic-bitrate-select",
                         view.tr("controlPanel.micQualityLabel"),
-                        option_label(&mic_bitrate_options, &bitrate_value),
+                        &view.combos.mic_bitrate.state,
+                        view,
                         t,
                         false,
-                        cx.listener(|this, _, _, cx| {
-                            let options = vec![
-                                ("64".to_string(), "64 kbps".to_string()),
-                                ("128".to_string(), "128 kbps".to_string()),
-                                ("192".to_string(), "192 kbps".to_string()),
-                                ("256".to_string(), "256 kbps".to_string()),
-                            ];
-                            let selected = this.config.mic_bitrate.unwrap_or(128).to_string();
-                            this.open_config_select(
-                                "micBitrate",
-                                this.tr("controlPanel.micQualityLabel"),
-                                options,
-                                selected,
-                            );
-                            cx.notify();
-                        }),
                     ))),
             )
             .child(
                 div()
                     .flex_row_dir(cx)
                     .gap_3()
-                    .child(div().flex_1().min_w_0().child(select_row(
+                    .child(div().flex_1().min_w_0().child(combo_row(
                         "mic-codec-select",
                         view.tr("controlPanel.micCodecLabel"),
-                        option_label(&mic_codec_options, &codec_value),
+                        &view.combos.mic_codec.state,
+                        view,
                         t,
                         false,
-                        cx.listener(|this, _, _, cx| {
-                            let options = vec![
-                                ("opus".to_string(), "Opus".to_string()),
-                                ("aac".to_string(), "AAC".to_string()),
-                            ];
-                            let selected = this
-                                .config
-                                .mic_codec
-                                .clone()
-                                .unwrap_or_else(|| "opus".into());
-                            this.open_config_select(
-                                "micCodec",
-                                this.tr("controlPanel.micCodecLabel"),
-                                options,
-                                selected,
-                            );
-                            cx.notify();
-                        }),
                     )))
                     .child(div().flex_1()),
             ),
@@ -1134,129 +917,48 @@ fn performance_grid(
 
     let mut fields: Vec<Div> = Vec::new();
     if show_resolution {
-        let options = resolution_options(view);
-        let value = view.config.res.clone().unwrap_or_else(|| "0".into());
-        fields.push(div().flex_1().min_w_0().child(select_trigger(
+        fields.push(div().flex_1().min_w_0().child(combo_row(
             "res-select",
-            Some(view.tr("controlPanel.resolution")),
-            option_label(&options, &value),
+            view.tr("controlPanel.resolution"),
+            &view.combos.resolution.state,
+            view,
             t,
             disabled,
-            cx.listener(|this, _, _, cx| {
-                let options = vec![
-                    ("0".to_string(), this.tr("controlPanel.resolutionOriginal")),
-                    ("3840".to_string(), "4K".to_string()),
-                    ("2560".to_string(), "2K".to_string()),
-                    ("1920".to_string(), "1080p".to_string()),
-                    ("1600".to_string(), "900p".to_string()),
-                    ("1280".to_string(), "720p".to_string()),
-                    ("1024".to_string(), "576p".to_string()),
-                    ("800".to_string(), "480p".to_string()),
-                ];
-                let selected = this.config.res.clone().unwrap_or_else(|| "0".into());
-                this.open_config_select(
-                    "res",
-                    this.tr("controlPanel.resolution"),
-                    options,
-                    selected,
-                );
-                cx.notify();
-            }),
         )));
     }
     if show_codec {
-        let options = codec_options();
-        let value = view.config.codec.clone().unwrap_or_else(|| "h264".into());
-        fields.push(div().flex_1().min_w_0().child(select_trigger(
+        fields.push(div().flex_1().min_w_0().child(combo_row(
             "codec-select",
-            Some(view.tr("controlPanel.codec")),
-            option_label(&options, &value),
+            view.tr("controlPanel.codec"),
+            &view.combos.codec.state,
+            view,
             t,
             disabled,
-            cx.listener(|this, _, _, cx| {
-                this.open_config_select(
-                    "codec",
-                    this.tr("controlPanel.codec"),
-                    codec_options(),
-                    this.config.codec.clone().unwrap_or_else(|| "h264".into()),
-                );
-                cx.notify();
-            }),
         )));
     }
-    let fps = fps_options(view);
-    let fps_value = view.config.fps.map(|v| v.to_string()).unwrap_or_default();
-    fields.push(div().flex_1().min_w_0().child(select_trigger(
+    fields.push(div().flex_1().min_w_0().child(combo_row(
         "fps-select",
-        Some(view.tr("controlPanel.fps")),
-        option_label(&fps, &fps_value),
+        view.tr("controlPanel.fps"),
+        &view.combos.fps.state,
+        view,
         t,
         disabled,
-        cx.listener(|this, _, _, cx| {
-            let options = vec![
-                ("".to_string(), this.tr("controlPanel.rendererAuto")),
-                ("30".to_string(), "30".to_string()),
-                ("60".to_string(), "60".to_string()),
-                ("90".to_string(), "90".to_string()),
-                ("120".to_string(), "120".to_string()),
-            ];
-            let selected = this.config.fps.map(|v| v.to_string()).unwrap_or_default();
-            this.open_config_select("fps", this.tr("controlPanel.fps"), options, selected);
-            cx.notify();
-        }),
     )));
-    let rotations = rotation_options();
-    let rotation_value = view.config.rotation.clone().unwrap_or_else(|| "0".into());
-    fields.push(div().flex_1().min_w_0().child(select_trigger(
+    fields.push(div().flex_1().min_w_0().child(combo_row(
         "rotation-select",
-        Some(view.tr("controlPanel.rotation")),
-        option_label(&rotations, &rotation_value),
+        view.tr("controlPanel.rotation"),
+        &view.combos.rotation.state,
+        view,
         t,
         disabled,
-        cx.listener(|this, _, _, cx| {
-            let options = vec![
-                ("0".to_string(), "0°".to_string()),
-                ("270".to_string(), "-90°".to_string()),
-                ("90".to_string(), "+90°".to_string()),
-                ("180".to_string(), "180°".to_string()),
-            ];
-            let selected = this.config.rotation.clone().unwrap_or_else(|| "0".into());
-            this.open_config_select(
-                "rotation",
-                this.tr("controlPanel.rotation"),
-                options,
-                selected,
-            );
-            cx.notify();
-        }),
     )));
-    let drivers = renderer_options_for(view);
-    let driver_value = view
-        .config
-        .render_driver
-        .clone()
-        .unwrap_or_else(|| "auto".into());
-    fields.push(div().flex_1().min_w_0().child(select_trigger(
+    fields.push(div().flex_1().min_w_0().child(combo_row(
         "renderer-select",
-        Some(view.tr("controlPanel.graphicsRenderer")),
-        option_label(&drivers, &driver_value),
+        view.tr("controlPanel.graphicsRenderer"),
+        &view.combos.renderer.state,
+        view,
         t,
         disabled,
-        cx.listener(|this, _, _, cx| {
-            let current = this
-                .config
-                .render_driver
-                .clone()
-                .unwrap_or_else(|| "auto".into());
-            let options = renderer_options_for(this);
-            this.open_config_select(
-                "renderDriver",
-                this.tr("controlPanel.graphicsRenderer"),
-                options,
-                current,
-            );
-            cx.notify();
-        }),
     )));
     let columns: usize = if show_resolution { 3 } else { 2 };
     let mut rows = div().flex().flex_col().gap_2();
@@ -1309,14 +1011,6 @@ fn performance_grid(
             ),
     );
     grid
-}
-
-fn renderer_options_for(view: &AppView) -> Vec<(String, String)> {
-    let mut options = vec![("auto".to_string(), view.tr("controlPanel.rendererAuto"))];
-    for driver in &view.render_driver_support.supported_drivers {
-        options.push((driver.id.clone(), driver.label.clone()));
-    }
-    options
 }
 
 fn bitrate_slider(view: &AppView, t: &Tokens, cx: &mut Context<AppView>, disabled: bool) -> Div {

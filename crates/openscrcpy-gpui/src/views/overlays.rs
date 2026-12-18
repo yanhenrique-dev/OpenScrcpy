@@ -35,7 +35,6 @@ where
         ModalKind::Alert => "alert-panel",
         ModalKind::Onboarding => "onboarding-panel",
         ModalKind::Pairing => "pairing-panel",
-        ModalKind::Picker => "menu-picker",
         ModalKind::Help => "help-panel",
         ModalKind::About => "about-panel",
     };
@@ -80,8 +79,7 @@ fn modal_panel(
         .role(Role::Dialog)
 }
 
-pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<AppView>) -> Div {
-    let viewport = window.viewport_size();
+pub fn render(view: &AppView, t: &Tokens, _window: &mut Window, cx: &mut Context<AppView>) -> Div {
     let mut layer = div()
         .absolute()
         .top_0()
@@ -280,77 +278,6 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
                 cx.notify();
             }));
         layer = layer.child(outside).child(menu);
-    }
-
-    // ── Select menu picker ───────────────────────────────────────────────
-    if let Some(menu_state) = &view.open_menu {
-        let title = menu_state.title.clone();
-        let options = menu_state.options.clone();
-        let option_count = options.len();
-        let selected = menu_state.selected.clone();
-        let mut picker = modal_panel("menu-picker", t, 360.)
-            .aria_label(title.clone())
-            .child(label_text(title, t));
-        for (index, (value, label)) in options.into_iter().enumerate() {
-            let is_selected = value == selected;
-            let is_highlighted = menu_state.highlighted == index;
-            let value_for_click = value.clone();
-            let mut row = div()
-                .id(ElementId::Name(format!("menu-option-{value}").into()))
-                .test_support()
-                .role(Role::ListBoxOption)
-                .aria_selected(is_selected)
-                .aria_label(label.clone())
-                .px_3()
-                .py(px(7.))
-                .rounded(px(4.))
-                .text_size(px(13.))
-                .cursor_pointer()
-                .child(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let value = value_for_click.clone();
-                    this.choose_menu_value(value, cx);
-                }));
-            row = if is_selected && is_highlighted {
-                row.bg(t.primary).text_color(t.on_primary)
-            } else if is_selected {
-                row.text_color(t.primary)
-            } else if is_highlighted {
-                row.bg(t.bg_input).text_color(t.text_base)
-            } else {
-                row.text_color(t.text_base).hover(|s| s.bg(t.bg_input))
-            };
-            picker = picker.child(row);
-        }
-        picker = picker.child(
-            div().flex_row_dir(cx).justify_flex_end().child(
-                Button::new("menu-cancel")
-                    .secondary()
-                    .label(view.tr("common.cancel"))
-                    .on_click(cx.listener(|this, _, _, cx| this.close_menu(cx))),
-            ),
-        );
-        if let Some(anchor) = view.menu_anchor {
-            let height_estimate = 150.0 + option_count as f32 * 31.0;
-            let (x, y) = anchored_picker_position(anchor, viewport, 360.0, height_estimate);
-            let outside = div()
-                .id("menu-picker-outside")
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .occlude()
-                .on_click(cx.listener(|this, _, _, cx| this.close_menu(cx)));
-            let picker = trap_modal(
-                view,
-                ModalKind::Picker,
-                picker.absolute().top(px(y)).left(px(x)).occlude(),
-            );
-            layer = layer.child(outside).child(picker);
-        } else {
-            let picker = trap_modal(view, ModalKind::Picker, picker);
-            layer = layer.child(backdrop().child(picker));
-        }
     }
 
     // ── Alert host ───────────────────────────────────────────────────────
@@ -762,28 +689,4 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
     }
 
     layer
-}
-
-pub(crate) fn anchored_picker_position(
-    anchor: Point<Pixels>,
-    viewport: Size<Pixels>,
-    width: f32,
-    height: f32,
-) -> (f32, f32) {
-    const MARGIN: f32 = 8.0;
-    let viewport_width = viewport.width.as_f32();
-    let viewport_height = viewport.height.as_f32();
-    let max_x = (viewport_width - width - MARGIN).max(MARGIN);
-    let x = (anchor.x.as_f32() - width / 2.0).clamp(MARGIN, max_x);
-    let height = height.min((viewport_height - MARGIN * 2.0).max(0.0));
-    let below = anchor.y.as_f32() + 8.0;
-    let above = anchor.y.as_f32() - height - 8.0;
-    let y = if below + height <= viewport_height - MARGIN {
-        below
-    } else if above >= MARGIN {
-        above
-    } else {
-        (viewport_height - height - MARGIN).max(MARGIN)
-    };
-    (x, y)
 }

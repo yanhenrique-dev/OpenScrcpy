@@ -1,6 +1,7 @@
 //! OpenScrcpy native GPUI shell.
 
 mod app;
+mod combos;
 mod root;
 mod theme;
 mod views;

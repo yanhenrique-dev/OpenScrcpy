@@ -35,7 +35,9 @@ export const ar: Translations = {
         apkFilter: 'ملفات APK',
         helpTooltip: 'مساعدة',
         windowControls: 'عناصر التحكم في النافذة',
-        loading: 'جارٍ التحميل…'
+        loading: 'جارٍ التحميل…',
+        search: 'بحث…',
+        noResults: 'لا توجد نتائج'
     },
     header: {
         updateBadge: 'الإصدار الجديد v{v} متاح',

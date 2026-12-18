@@ -127,9 +127,6 @@ impl AppView {
                 }
             }))
             .track_focus(&self.focus_handle)
-            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _window, _cx| {
-                this.last_pointer_down = Some(event.position);
-            }))
             .child(header::render(self, &t, cx))
             .child(content)
             .child(overlays::render(self, &t, window, cx))

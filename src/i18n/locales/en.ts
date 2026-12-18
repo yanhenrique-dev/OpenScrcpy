@@ -33,7 +33,9 @@ export const en = {
         apkFilter: 'APK Files',
         helpTooltip: 'Help',
         windowControls: 'Window controls',
-        loading: 'Loading…'
+        loading: 'Loading…',
+        search: 'Search…',
+        noResults: 'No results'
     },
     header: {
         updateBadge: 'New version v{v} available',

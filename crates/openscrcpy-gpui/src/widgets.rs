@@ -6,11 +6,14 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::combobox::Combobox;
 use gpui_kit::component::tag::{Tag, TagVariant};
 use gpui_kit::component::{Icon, Sizable as _, Size as ComponentSize};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::app::AppView;
+use crate::combos::SelectState;
 use crate::theme::Tokens;
 
 pub fn card(t: &Tokens) -> Div {
@@ -243,43 +246,61 @@ pub fn switch_row_state(
         .child(switch)
 }
 
-/// Generic labeled setting row with a dropdown-style trigger. `on_open` is
-/// expected to populate the view's shared popup picker.
-pub fn select_trigger(
+/// Searchable GPUI Kit `Combobox` trigger wrapped in an observable container
+/// so tests and layout queries can address it by its stable field id.
+pub fn combo_select(
     id: &'static str,
-    label: Option<String>,
-    value_text: impl Into<SharedString>,
+    state: &SelectState,
+    view: &AppView,
     t: &Tokens,
     disabled: bool,
-    on_open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Div {
-    let value_text: SharedString = value_text.into();
-    let accessible_label = label.clone().unwrap_or_else(|| value_text.to_string());
-    select_trigger_with_aria(
-        id,
-        label,
-        accessible_label,
-        value_text,
-        t,
-        disabled,
-        on_open,
+) -> impl IntoElement {
+    let search_placeholder = view.tr("common.search");
+    let no_results = view.tr("common.noResults");
+    let muted = t.text_muted;
+    div().id(id).test_support().w_full().min_w_0().child(
+        Combobox::new(state)
+            .w_full()
+            .min_w_0()
+            .search_placeholder(search_placeholder)
+            .placeholder("—")
+            .empty(move |_, _| {
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .py_4()
+                    .text_size(px(12.))
+                    .text_color(muted)
+                    .child(no_results.clone())
+            })
+            .px_2()
+            .h(px(32.))
+            .rounded(px(4.))
+            .bg(t.bg_input)
+            .border_color(t.border_base)
+            .text_size(px(13.))
+            .line_height(px(18.))
+            .disabled(disabled),
     )
 }
 
-/// Same as [`select_trigger`], with an explicit accessible label (used when
-/// the visible label lives in a separate header row).
-pub fn select_trigger_with_aria(
+/// Labeled config select with its label above the combobox.
+pub fn combo_row(
     id: &'static str,
-    label: Option<String>,
-    aria_label: impl Into<SharedString>,
-    value_text: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    state: &SelectState,
+    view: &AppView,
     t: &Tokens,
     disabled: bool,
-    on_open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
-    let mut column = div().flex().flex_col().gap(px(4.)).min_w_0().flex_1();
-    if let Some(label) = label {
-        column = column.child(
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .min_w_0()
+        .flex_1()
+        .child(
             div()
                 .text_size(px(13.))
                 .line_height(px(16.))
@@ -287,72 +308,24 @@ pub fn select_trigger_with_aria(
                 .text_color(t.text_base)
                 .overflow_hidden()
                 .whitespace_nowrap()
-                .child(label),
-        );
-    }
-    column.child(select_box(
-        id,
-        aria_label.into(),
-        value_text,
-        t,
-        disabled,
-        on_open,
-    ))
-}
-
-/// Bare select trigger without a label. Built on the GPUI Kit `Button` so it
-/// is a tab stop with visible focus and Enter/Space activation for keyboard
-/// and assistive-technology users.
-fn select_box(
-    id: &'static str,
-    aria_label: SharedString,
-    value_text: impl Into<SharedString>,
-    t: &Tokens,
-    disabled: bool,
-    on_open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let value_text: SharedString = value_text.into();
-    let label_for_aria = aria_label.to_string();
-    Button::new(id)
-        .role(Role::ComboBox)
-        .accessibility_label(label_for_aria)
-        .ghost()
-        .w_full()
-        .justify_between()
-        .dropdown_caret(true)
-        .px_2()
-        .py(px(6.))
-        .rounded(px(4.))
-        .bg(t.bg_input)
-        .border_1()
-        .border_color(t.border_base)
-        .text_size(px(13.))
-        .line_height(px(18.))
-        .text_color(t.text_base)
-        .disabled(disabled)
-        .when(!disabled, |button| button.on_click(on_open))
-        .child(
-            div()
-                .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .child(value_text),
+                .child(label.into()),
         )
+        .child(combo_select(id, state, view, t, disabled))
 }
 
-/// Small caption-labeled select used for nested session settings (matches the
-/// compact `ds-caption` + `sb-select` rows in `SessionBehavior.svelte`).
-pub fn select_caption_row(
+/// Small caption-labeled config select used for nested session settings
+/// (matches the compact `ds-caption` + `sb-select` rows in
+/// `SessionBehavior.svelte`).
+pub fn combo_caption_row(
     id: &'static str,
     label: impl Into<SharedString>,
     tooltip: Option<String>,
-    value_text: impl Into<SharedString>,
+    state: &SelectState,
+    view: &AppView,
     t: &Tokens,
     disabled: bool,
-    on_open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
     let label: SharedString = label.into();
-    let mut column = div().flex().flex_col().gap(px(3.)).min_w_0().flex_1();
     let label_row = match tooltip {
         Some(tooltip) => div()
             .flex()
@@ -360,27 +333,14 @@ pub fn select_caption_row(
             .gap_1()
             .child(caption_text(label.clone(), t))
             .child(help_button(format!("{id}-help"), tooltip)),
-        None => caption_text(label.clone(), t),
+        None => caption_text(label, t),
     };
-    column = column.child(label_row);
-    column.child(select_box(id, label, value_text, t, disabled, on_open))
-}
-
-/// Generic inline select with visible label above.
-pub fn select_row(
-    id: &'static str,
-    label: impl Into<SharedString>,
-    value_text: impl Into<SharedString>,
-    t: &Tokens,
-    disabled: bool,
-    on_open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Div {
-    select_trigger(
-        id,
-        Some(label.into().to_string()),
-        value_text,
-        t,
-        disabled,
-        on_open,
-    )
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(3.))
+        .min_w_0()
+        .flex_1()
+        .child(label_row)
+        .child(combo_select(id, state, view, t, disabled))
 }

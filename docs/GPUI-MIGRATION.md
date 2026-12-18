@@ -52,8 +52,8 @@ the workspace build stays independent.
 
 Validated in the Rust 1.98.0 toolchain on Linux:
 
-- `cargo test --workspace`: **161 tests passing**
-  (105 core + 31 platform + 25 GPUI UI/unit tests).
+- `cargo test --workspace`: **160 tests passing**
+  (105 core + 31 platform + 24 GPUI UI/unit tests).
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 - `cargo check -p openscrcpy-gpui` (without test-support) and
   `cargo build -p openscrcpy-gpui`: compile cleanly.
@@ -128,22 +128,25 @@ Locale JSON files under `crates/openscrcpy-core/locales/` are generated from
   notifications, window positions, onboarding flag), backend task dispatch on
   a tokio runtime, event/message pump, alerts, tray sync, single-instance
   activation, polling (devices every 5 s, history reconnect every 25 s).
+- `combos.rs` — persistent GPUI Kit `Combobox` states for every config
+  select (resolution, codec, FPS, rotation, camera/aspect, renderer, mic
+  source/bitrate/codec, virtual-display preset, audio codec/source) plus the
+  localized option/value builders synchronised from `AppView::sync_combos`.
 - `widgets.rs` — cards/panels/insets, labels, switch rows (with disabled
-  state), select triggers, dropdown picker helpers, and GPUI Kit wrappers:
-  `Tag` status badges (`status_tag`), `Alert` inline errors (`inline_error`),
-  and shared modal titles.
+  state), GPUI Kit `Combobox` wrappers (`combo_select`, `combo_row`,
+  `combo_caption_row`), status `Tag` (`status_tag`), `Alert` inline errors
+  (`inline_error`) and shared modal titles.
 - Views: `header.rs`, `sidebar.rs` (device groups, transport switch, mDNS
   pairing, history, file drop), `control_panel.rs` (mode tabs + mirror/camera/
   desktop/mic panels, performance grid, bitrate/zoom sliders, start/stop),
   `log_panel.rs` (console, copy/clear/report/expand, terminal input),
   `behavior.rs` (app behavior, session behavior, shortcuts), `overlays.rs`
-  (alert host, onboarding, pairing, select picker, language/engine popups,
-  help/about).
+  (alert host, onboarding, pairing, language/engine popups, help/about).
 - `main.rs` — app entry, single-instance guard, window geometry restore/save,
   global shortcuts, background-mode minimize-on-close, teardown on exit.
-- `tests.rs` — GPUI headless tests for tabs, dropdown selection, switches,
-  language change, alert overlay, device list, config persistence, plus pure
-  helper tests for camera parsing and device grouping.
+- `tests.rs` — GPUI headless tests for tabs, searchable combobox selection,
+  switches, language change, alert overlay, device list, config persistence,
+  plus pure helper tests for camera parsing and device grouping.
 
 ## UI parity matrix
 
@@ -166,7 +169,7 @@ gaps listed in the notes, **Todo** = not started.
 | CameraPanel | `src/components/ControlPanel/CameraPanel.svelte` | `views/control_panel.rs` | Done | Lens scan/select, codec/aspect, torch/zoom, Linux virtual mic, performance/bitrate |
 | DesktopPanel | `src/components/ControlPanel/DesktopPanel.svelte` | `views/control_panel.rs`, `app.rs` | Done | 2-column grid with GPUI Kit sliders for width/height/UI scaling (ratio-lock coupling + preset sync), quick presets, name/background inputs, flex-display/lock toggles, perf/bitrate |
 | MicPanel + MicMeter | `src/components/ControlPanel/MicPanel.svelte`, `MicMeter.svelte` | `views/control_panel.rs`, `app.rs` | Done | Source/bitrate/codec/denoise/default-source, destination + dB meter from bus events |
-| PerformanceGrid + selects + BitrateSlider | `src/components/ControlPanel/*` | `views/control_panel.rs` | Done | Shared dropdown picker (`OpenMenu` + overlay) |
+| PerformanceGrid + selects + BitrateSlider | `src/components/ControlPanel/*` | `views/control_panel.rs` | Done | Shared GPUI Kit `Combobox` selects (`combos.rs` + `combo_row`) |
 | LogPanel | `src/components/LogPanel.svelte` | `views/log_panel.rs` | Done | Console, report export (redacted), copy, clear, expand, terminal input |
 | AppBehavior + SessionBehavior | `src/components/AppBehavior.svelte`, `SessionBehavior.svelte` | `views/behavior.rs` | Done | Background mode (tray error reverts + alert), notifications, session/audio/window/record switches, folder picker |
 | ShortcutsPanel | `src/components/ShortcutsPanel.svelte` | `views/behavior.rs` | Done | 8 shortcut tiles with accessible labels |
@@ -179,7 +182,7 @@ gaps listed in the notes, **Todo** = not started.
 | Component | Reference | GPUI counterpart | Status |
 | --- | --- | --- | --- |
 | Modal / ThemedModal / SheetModal | `Modal.svelte`, `ThemedModal.svelte`, `SheetModal.svelte` | custom overlay `modal_panel` / `backdrop` | Done — GPUI `FocusTrapElement` traps Tab/Shift-Tab per modal, opening moves focus into the dialog (code input for pairing), closing restores the previous control, Escape/backdrop rules mirror the legacy modals (progress alerts are non-dismissible); screen-reader pass remains manual |
-| Select | `Select.svelte` | `select_trigger` + anchored picker overlay (`open_config_select`) | Done — anchored under the trigger with viewport clamping and outside-click close; keyboard nav (`Up`/`Down`/`Home`/`End`/`Enter`/`Space`/`Escape`/`Tab`) with highlighted option |
+| Select | `Select.svelte` | GPUI Kit `Combobox` (`combos.rs`, `combo_select`/`combo_row`/`combo_caption_row`) | Done — searchable single-select with matching selected check, localized search/no-results copy, anchored popup and keyboard focus; options/value resync on locale, camera and renderer changes via `AppView::sync_combos` |
 | SliderRow | `SliderRow.svelte` | GPUI Kit `Slider` (`vd_slider_row` / bitrate / zoom) | Done |
 | SwitchRow | `SwitchRow.svelte` | GPUI Kit `Switch` via `switch_row` / `switch_row_state` | Done |
 | ProgressBar | `ProgressBar.svelte` | GPUI Kit `Progress` | Done |
@@ -221,7 +224,7 @@ A component may move from **Partial** to **Done** in manual sign-off only when:
 - [ ] **Accessibility**: accessible role/name/value on every control, full
       keyboard navigation (Tab/Shift+Tab/Enter/Space/Escape/arrows, RTL-aware
       horizontal arrows), visible focus, no focus trap leaks. (Roles/names are
-      present; manual keyboard pass pending for custom picker/modal.)
+      present; manual keyboard pass pending for modal surfaces.)
 - [x] **i18n**: strings come from `I18n` keys; layout uses logical direction
       (`LayoutDirection::global`), RTL flips globally for Arabic.
 - [x] **Platform**: workspace compiles on Linux; Linux-specific code gated;
@@ -236,7 +239,7 @@ A component may move from **Partial** to **Done** in manual sign-off only when:
    update check, session manager + monitor, mic sink/route/level, event bus,
    file store, tray, shortcuts, notifications, single-instance, KWin, opener.
 3. **M2 — GPUI foundation** (done): app entry, theme tokens, i18n + RTL, root
-   layout, primitives (Switch/Slider/Progress/Input/picker/modal overlays).
+   layout, primitives (Switch/Slider/Progress/Input/Combobox/modal overlays).
 4. **M3 — Feature views** (mostly done): Sidebar, ControlPanel modes,
    MicMeter, LogPanel/report, Onboarding, Shortcuts, behavior panels.
 5. **M4 — Native integrations** (implemented, live verification pending):
@@ -260,9 +263,9 @@ A component may move from **Partial** to **Done** in manual sign-off only when:
   compositor. Explicit frameless resize grips (`WindowResizeEdges.svelte`) are
   not drawn; resizing relies on GPUI/compositor edges.
 - **Modal accessibility**: focus trap, initial focus and focus restore are in
-  place for every modal, select triggers are focusable GPUI Kit buttons and
-  the console exposes `Role::Log`; a manual screen-reader pass is still
-  recommended.
+  place for every modal, config selects use GPUI Kit `Combobox` (role,
+  searchable popup and keyboard focus) and the console exposes `Role::Log`; a
+  manual screen-reader pass is still recommended.
 - **Legacy settings**: Tauri stored settings in WebKit `localStorage`; the GPUI
   app uses `~/.local/share/openscrcpy/storage.json` (`FileStore`). Plan a
   one-time import or accept a reset at cutover.

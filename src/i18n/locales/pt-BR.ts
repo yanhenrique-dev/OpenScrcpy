@@ -32,7 +32,9 @@ export const ptBR: Translations = {
         apkFilter: 'Arquivos APK',
         helpTooltip: 'Ajuda',
         windowControls: 'Controles da janela',
-        loading: 'Carregando…'
+        loading: 'Carregando…',
+        search: 'Pesquisar…',
+        noResults: 'Nenhum resultado'
     },
     header: {
         updateBadge: 'Nova versão v{v} disponível',
