@@ -1,9 +1,9 @@
 //! Host directories resolved from the environment (XDG on Linux, standard
 //! locations on Windows/macOS), with no Tauri path plugin dependency.
 
-use std::path::PathBuf;
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 use std::path::Path;
+use std::path::PathBuf;
 
 #[derive(Debug, Clone)]
 pub struct HostPaths {
