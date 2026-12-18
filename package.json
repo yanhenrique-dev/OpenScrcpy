@@ -1,7 +1,7 @@
 {
   "name": "openscrcpy",
   "private": true,
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "A modern desktop GUI for controlling Android devices",
   "author": "Yan Henrique (https://github.com/yanhenrique-dev)",
   "license": "MIT",
