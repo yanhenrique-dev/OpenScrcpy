@@ -174,7 +174,12 @@ fn option_name(line: &str) -> Option<&str> {
     }
     let rest = rest.split_once(", ").map_or(rest, |(_, long)| long);
     let long = rest.strip_prefix("--")?;
-    let name = long.split(|c: char| c == '=' || c.is_whitespace()).next()?;
+    // Optional-argument options print as `--flag[=value]` in scrcpy 5.1
+    // help (`--new-display[=[<width>x<height>][/<dpi>]]`), so stop at `[`
+    // as well as `=`/whitespace.
+    let name = long
+        .split(|c: char| c == '=' || c == '[' || c.is_whitespace())
+        .next()?;
     (!name.is_empty()).then_some(name)
 }
 
@@ -256,6 +261,40 @@ mod tests {
         assert!(sources.contains("output"));
         assert!(sources.contains("mic"));
         assert!(sources.contains("mic-voice-communication"));
+    }
+
+    #[test]
+    fn parses_optional_argument_option_headers() {
+        let help = concat!(
+            "scrcpy 5.1 <https://github.com/Genymobile/scrcpy>\n",
+            "    --new-display[=[<width>x<height>][/<dpi>]]\n",
+            "        Create a new display.\n",
+            "    --tcpip[=[+]ip[:port]]\n",
+            "        Configure TCP/IP.\n",
+            "    --vd-name=name\n",
+            "        Set the virtual display name.\n",
+        );
+        let (options, _version) = parse_help(help);
+        assert!(options.contains("new-display"), "{options:?}");
+        assert!(options.contains("tcpip"), "{options:?}");
+        assert!(options.contains("vd-name"), "{options:?}");
+        assert!(!options.contains("new-display["), "{options:?}");
+
+        let caps = Capabilities {
+            version: Some("5.1".to_string()),
+            options,
+            audio_sources: HashSet::new(),
+            audio_codecs: HashSet::new(),
+            reliable: true,
+        };
+        assert!(caps.supports("new-display"));
+        let args = vec![
+            "--new-display=1920x1080/420".to_string(),
+            "--vd-name=Desktop".to_string(),
+        ];
+        let (kept, skipped) = filter_args(args.clone(), &caps);
+        assert_eq!(kept, args);
+        assert!(skipped.is_empty());
     }
 
     #[test]
