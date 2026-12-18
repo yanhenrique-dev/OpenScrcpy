@@ -4,8 +4,10 @@ use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
-use gpui_kit::component::Icon;
+use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::tag::{Tag, TagVariant};
+use gpui_kit::component::{Icon, Sizable as _, Size as ComponentSize};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -72,40 +74,17 @@ pub fn help_button(id: impl Into<ElementId>, tooltip: impl Into<SharedString>) -
         .justify_center()
 }
 
-/// Inline validation/action error with a non-color alert icon and readable
-/// text, used next to connection and pairing inputs.
+/// Inline validation/action error built on the GPUI Kit `Alert` component,
+/// wrapped in an observed container so layout tests can address it.
 pub fn inline_error(
     id: &'static str,
     text: impl Into<SharedString>,
-    t: &Tokens,
+    _t: &Tokens,
 ) -> impl IntoElement {
-    div()
-        .id(id)
-        .test_support()
-        .role(Role::Alert)
-        .flex()
-        .items_center()
-        .gap_2()
-        .px_2()
-        .py(px(5.))
-        .rounded(px(4.))
-        .border_1()
-        .border_color(t.status_err)
-        .bg(t.bg_input)
-        .child(
-            Icon::new(IconName::CircleAlert)
-                .size(px(12.))
-                .text_color(t.status_err),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(px(11.))
-                .line_height(px(15.))
-                .text_color(t.text_base)
-                .child(text.into()),
-        )
+    div().id(id).test_support().child(
+        Alert::error(ElementId::Name(format!("{id}-alert").into()), text.into())
+            .with_size(ComponentSize::XSmall),
+    )
 }
 
 pub fn label_with_tooltip(
@@ -131,6 +110,16 @@ pub fn caption_text(text: impl Into<SharedString>, t: &Tokens) -> Div {
         .child(text.into())
 }
 
+/// Title shared by every modal surface so dialogs read as one family.
+pub fn modal_title(text: impl Into<SharedString>, t: &Tokens) -> Div {
+    div()
+        .text_size(px(16.))
+        .line_height(px(22.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(t.text_base)
+        .child(text.into())
+}
+
 /// Section header with a leading muted icon (matches the card headers in
 /// `AppBehavior.svelte`, `SessionBehavior.svelte`, `ShortcutsPanel.svelte` and
 /// `DesktopPanel.svelte`).
@@ -153,29 +142,12 @@ pub fn section_header_with_icon(icon: IconName, title: impl Into<SharedString>, 
         )
 }
 
-pub fn badge(text: impl Into<SharedString>, color: Hsla, _t: &Tokens) -> Div {
-    div()
-        .px_2()
-        .py(px(2.))
-        .rounded(px(4.))
-        .border_1()
-        .border_color(color)
-        .text_size(px(11.))
-        .line_height(px(13.))
-        .text_color(color)
-        .child(text.into())
-}
-
-pub fn neutral_badge(text: impl Into<SharedString>, t: &Tokens) -> Div {
-    div()
-        .px_2()
-        .py(px(2.))
-        .rounded(px(4.))
-        .border_1()
-        .border_color(t.border_base)
-        .text_size(px(11.))
-        .line_height(px(13.))
-        .text_color(t.text_secondary)
+/// GPUI Kit outline tag used for status badges across the shell.
+pub fn status_tag(text: impl Into<SharedString>, variant: TagVariant) -> Tag {
+    Tag::new()
+        .with_variant(variant)
+        .outline()
+        .with_size(ComponentSize::Small)
         .child(text.into())
 }
 
@@ -353,7 +325,7 @@ fn select_box(
         .rounded(px(4.))
         .bg(t.bg_input)
         .border_1()
-        .border_color(t.border_strong)
+        .border_color(t.border_base)
         .text_size(px(13.))
         .line_height(px(18.))
         .text_color(t.text_base)

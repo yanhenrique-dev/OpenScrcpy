@@ -61,7 +61,26 @@ fn write_entries(path: &Path, entries: &BTreeMap<String, String>) -> std::io::Re
     let body = serde_json::to_vec_pretty(entries)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
     std::fs::write(&tmp, body)?;
-    std::fs::rename(&tmp, path)?;
+    if let Err(error) = std::fs::rename(&tmp, path) {
+        #[cfg(target_os = "windows")]
+        {
+            // Windows refuses to rename over an existing file; replace it in
+            // two steps and still keep the temp file cleanup below.
+            if path.exists() {
+                if let Err(remove_error) = std::fs::remove_file(path) {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(remove_error);
+                }
+                if let Err(retry_error) = std::fs::rename(&tmp, path) {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(retry_error);
+                }
+                return Ok(());
+            }
+        }
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error);
+    }
     Ok(())
 }
 

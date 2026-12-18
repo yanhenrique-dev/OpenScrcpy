@@ -399,9 +399,8 @@ pub fn normalize_config_value(value: &Value) -> ScrcpyConfig {
 }
 
 /// Normalize an already typed config (used by callers that mutated fields).
-pub fn normalize_config(mut config: ScrcpyConfig) -> ScrcpyConfig {
+pub fn normalize_config(config: ScrcpyConfig) -> ScrcpyConfig {
     let value = serde_json::to_value(&config).unwrap_or(Value::Null);
-    let _ = &mut config;
     normalize_config_value(&value)
 }
 
@@ -409,7 +408,7 @@ impl Serialize for ScrcpyConfig {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
 
-        let mut state = serializer.serialize_struct("ScrcpyConfig", 54)?;
+        let mut state = serializer.serialize_struct("ScrcpyConfig", 49)?;
         state.serialize_field("device", &self.device)?;
         state.serialize_field("sessionMode", &self.session_mode)?;
         if self.bitrate.is_some() {

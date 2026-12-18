@@ -6,8 +6,13 @@ use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::empty::{Empty, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle};
 use gpui_kit::component::input::Input;
+use gpui_kit::component::separator::Separator;
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::tag::TagVariant;
+use gpui_kit::component::{Sizable as _, Size as ComponentSize};
 use gpui_kit::*;
 use openscrcpy_core::models::is_wireless_serial;
 
@@ -15,7 +20,9 @@ use crate::app::{
     AppView, SidebarTab, device_groups, format_device_label, unique_unconnected_mdns,
 };
 use crate::theme::Tokens;
-use crate::widgets::{caption_text, card, inline_error, inset, label_text, panel};
+use crate::widgets::{
+    caption_text, card, inline_error, inset, label_text, modal_title, panel, status_tag,
+};
 
 pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     let mut column = div().flex().flex_col().gap_4().w_full();
@@ -88,11 +95,15 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     // Device list.
     if view.devices.is_empty() {
         hub = hub.child(
-            panel(t)
-                .p_4()
-                .items_center()
-                .border_dashed()
-                .child(caption_text(view.tr("sidebar.noDevicesDetected"), t)),
+            Empty::new().flex_none().p_4().header(
+                EmptyHeader::new()
+                    .media(
+                        EmptyMedia::new()
+                            .with_variant(EmptyMediaVariant::Icon)
+                            .child(Icon::new(IconName::Smartphone)),
+                    )
+                    .title(EmptyTitle::new().child(view.tr("sidebar.noDevicesDetected"))),
+            ),
         );
     } else {
         let groups = device_groups(
@@ -107,7 +118,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             .flex()
             .flex_col()
             .gap_2()
-            .pr_1();
+            .pe(px(4.), cx);
         for (index, (name, ids)) in groups.into_iter().enumerate() {
             let primary = ids[0].clone();
             let is_running = ids.iter().any(|id| view.running_devices.contains(id));
@@ -119,7 +130,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 .as_ref()
                 .is_some_and(|switching| ids.contains(switching));
 
-            let mut row = panel(t).p_2().gap_2().flex_row().items_start();
+            let mut row = panel(t).p_2().gap_2().flex_row_dir(cx).items_start();
             if is_selected {
                 row = row.border_color(t.primary);
             }
@@ -161,26 +172,18 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                         } else {
                             t.border_strong
                         }))
-                        .child(
-                            div()
-                                .px_2()
-                                .py(px(2.))
-                                .rounded(px(4.))
-                                .border_1()
-                                .border_color(if is_running { t.primary } else { t.border_base })
-                                .text_size(px(10.))
-                                .line_height(px(13.))
-                                .text_color(if is_running {
-                                    t.primary
-                                } else {
-                                    t.text_secondary
-                                })
-                                .child(if is_running {
-                                    view.tr("sidebar.live")
-                                } else {
-                                    view.tr("sidebar.ready")
-                                }),
-                        ),
+                        .child(status_tag(
+                            if is_running {
+                                view.tr("sidebar.live")
+                            } else {
+                                view.tr("sidebar.ready")
+                            },
+                            if is_running {
+                                TagVariant::Success
+                            } else {
+                                TagVariant::Secondary
+                            },
+                        )),
                 );
             let mut chips = div()
                 .id(ElementId::Name(format!("transports-{index}").into()))
@@ -317,10 +320,9 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                     .items_center()
                     .gap_2()
                     .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(t.status_warn)
-                            .child("⚠"),
+                        Icon::new(IconName::CircleAlert)
+                            .size(px(12.))
+                            .text_color(t.status_warn),
                     )
                     .child(
                         div()
@@ -332,17 +334,13 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                             .whitespace_nowrap()
                             .child(label),
                     )
-                    .child(
-                        div()
-                            .px_2()
-                            .py(px(2.))
-                            .rounded(px(4.))
-                            .border_1()
-                            .border_color(t.border_base)
-                            .text_size(px(10.))
-                            .text_color(t.text_muted)
-                            .child(state_label),
-                    ),
+                    .child(status_tag(
+                        state_label,
+                        match device.state.as_str() {
+                            "unauthorized" | "no permissions" => TagVariant::Warning,
+                            _ => TagVariant::Secondary,
+                        },
+                    )),
             );
             if device.state == "no permissions" {
                 unavailable =
@@ -411,8 +409,10 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
 
     // ── File drop card ──────────────────────────────────────────────────
     // Drops are accepted on the whole window (root.rs); the card and its
-    // keyboard-reachable button both open the file picker.
-    let drop_card = panel(t)
+    // keyboard-reachable button both open the file picker while a device is
+    // selected. Without a device the card stays inert instead of looking
+    // clickable but doing nothing.
+    let mut drop_card = panel(t)
         .p_4()
         .gap_2()
         .items_center()
@@ -421,9 +421,6 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         .test_support()
         .role(Role::Group)
         .aria_label(view.tr("sidebar.flashPushFiles"))
-        .cursor_pointer()
-        .hover(|style| style.border_color(t.primary))
-        .on_click(cx.listener(|this, _, _, cx| this.browse_files(cx)))
         .child(
             inset(t)
                 .p_2()
@@ -449,6 +446,12 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                     this.browse_files(cx);
                 })),
         );
+    if !view.active_device.is_empty() {
+        drop_card = drop_card
+            .cursor_pointer()
+            .hover(|style| style.border_color(t.primary))
+            .on_click(cx.listener(|this, _, _, cx| this.browse_files(cx)));
+    }
     column = column.child(drop_card);
     column
 }
@@ -483,7 +486,7 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
 
     // IP connect.
     let mut connect = div().flex().flex_col().gap_2();
-    connect = connect.child(label_text(view.tr("sidebar.ipConnect"), t));
+    connect = connect.child(wireless_section_header(view.tr("sidebar.ipConnect"), t));
     connect = connect.child(
         div()
             .flex_row_dir(cx)
@@ -517,7 +520,10 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
     let unconnected = unique_unconnected_mdns(&view.mdns_devices, &view.devices);
     if !unconnected.is_empty() {
         let mut discovered = div().flex().flex_col().gap_2();
-        discovered = discovered.child(label_text(view.tr("sidebar.discoveredDevices"), t));
+        discovered = discovered.child(wireless_section_header(
+            view.tr("sidebar.discoveredDevices"),
+            t,
+        ));
         discovered = discovered.child(caption_text(view.tr("sidebar.discoveredHint"), t));
         for (index, dev) in unconnected.into_iter().enumerate() {
             let name = format_mdns_name(&dev.name);
@@ -557,12 +563,14 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
                         .on_click(cx.listener(|this, _, _, cx| this.clear_history(cx))),
                 ),
         );
+        history = history.child(Separator::horizontal().color(t.border_base));
         for (index, ip) in view.history_devices.iter().enumerate() {
             let ip_owned = ip.clone();
             history = history.child(
                 Button::new(("history-device", index))
                     .secondary()
-                    .label(format!("◈ {} — {}", ip, view.tr("sidebar.connect")))
+                    .icon(Icon::new(IconName::Wifi))
+                    .label(format!("{} — {}", ip, view.tr("sidebar.connect")))
                     .disabled(view.connecting || view.is_refreshing)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.connect_ip_input.update(cx, |input, cx| {
@@ -577,25 +585,35 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
 
     // Pairing form.
     let mut pair = div().flex().flex_col().gap_2();
-    pair = pair.child(label_text(view.tr("sidebar.pairDeviceTitle"), t));
+    pair = pair.child(wireless_section_header(
+        view.tr("sidebar.pairDeviceTitle"),
+        t,
+    ));
+    // Each field gets its own full-width row with a caption label above it,
+    // so localized placeholders like "Código de Pareamento" are never clipped
+    // by the narrow sidebar column.
     pair = pair.child(
         div()
-            .flex_row_dir(cx)
-            .items_center()
-            .gap_2()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(caption_text(view.tr("sidebar.ipPortPlaceholder"), t))
             .child(
-                div().flex_1().min_w_0().child(
-                    Input::new(&view.pair_ip_input)
-                        .id("sidebar-pair-ip")
-                        .aria_label(view.tr("sidebar.ipPortPlaceholder")),
-                ),
-            )
+                Input::new(&view.pair_ip_input)
+                    .id("sidebar-pair-ip")
+                    .aria_label(view.tr("sidebar.ipPortPlaceholder")),
+            ),
+    );
+    pair = pair.child(
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(caption_text(view.tr("sidebar.pairingCodePlaceholder"), t))
             .child(
-                div().flex_1().min_w_0().child(
-                    Input::new(&view.pair_code_input)
-                        .id("sidebar-pair-code")
-                        .aria_label(view.tr("sidebar.pairingCodePlaceholder")),
-                ),
+                Input::new(&view.pair_code_input)
+                    .id("sidebar-pair-code")
+                    .aria_label(view.tr("sidebar.pairingCodePlaceholder")),
             ),
     );
     pair = pair.child(
@@ -617,6 +635,15 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
     section
 }
 
+fn wireless_section_header(label: impl Into<SharedString>, t: &Tokens) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(label_text(label, t))
+        .child(Separator::horizontal().color(t.border_base))
+}
+
 pub fn format_mdns_name(name: &str) -> String {
     name.strip_prefix("adb-").unwrap_or(name).to_string()
 }
@@ -632,7 +659,7 @@ pub fn render_pairing_modal(view: &AppView, t: &Tokens, cx: &mut Context<AppView
         view.tr("sidebar.pairModalNotReadyTitle")
     };
     let mut body = div().flex().flex_col().gap_2();
-    body = body.child(label_text(title, t));
+    body = body.child(modal_title(title, t));
     body = body.child(caption_text(
         format!("{} ({})", target.address, format_mdns_name(&target.name)),
         t,
@@ -659,7 +686,11 @@ pub fn render_pairing_modal(view: &AppView, t: &Tokens, cx: &mut Context<AppView
             div()
                 .flex_row_dir(cx)
                 .items_center()
+                .justify_flex_end()
                 .gap_2()
+                .pt_3()
+                .border_t_1()
+                .border_color(t.border_base)
                 .child(
                     Button::new("pair-modal-cancel")
                         .secondary()
@@ -680,15 +711,28 @@ pub fn render_pairing_modal(view: &AppView, t: &Tokens, cx: &mut Context<AppView
         );
     } else {
         body = body.child(caption_text(view.tr("sidebar.pairModalNotReadyBody"), t));
-        body = body.child(label_text(view.tr("sidebar.pairModalWaiting"), t));
         body = body.child(
-            Button::new("pair-modal-cancel")
-                .secondary()
-                .label(view.tr("common.cancel"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.pairing_target = None;
-                    cx.notify();
-                })),
+            div()
+                .flex_row_dir(cx)
+                .items_center()
+                .gap_2()
+                .child(
+                    Spinner::new()
+                        .with_size(ComponentSize::Small)
+                        .color(t.primary),
+                )
+                .child(caption_text(view.tr("sidebar.pairModalWaiting"), t)),
+        );
+        body = body.child(
+            div().flex_row_dir(cx).justify_flex_end().child(
+                Button::new("pair-modal-cancel")
+                    .secondary()
+                    .label(view.tr("common.cancel"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.pairing_target = None;
+                        cx.notify();
+                    })),
+            ),
         );
     }
     body

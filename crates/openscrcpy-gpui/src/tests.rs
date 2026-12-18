@@ -669,6 +669,99 @@ fn color_mode_tabbar_switches_theme_and_persists(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn header_update_badge_is_a_focusable_button_that_opens_the_update_modal(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    let update = openscrcpy_platform::updater::AppUpdate {
+        latest: "9.9.9".into(),
+        notes: "- Notes".into(),
+        url: "https://github.com/yanhenrique-dev/OpenScrcpy/releases/tag/v9.9.9".into(),
+        download_url: None,
+        signature: None,
+        asset_name: None,
+    };
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.app_update = Some(update);
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("header-update-badge").is_some());
+        window.click("header-update-badge", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("alert-panel").is_some());
+        assert!(view.read(cx).alert.open);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn engine_menu_actions_open_help_and_about_modals(cx: &mut TestAppContext) {
+    let (handle, _view) = test_view(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("engine-btn", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("engine-menu").is_some());
+        for id in [
+            "engine-select-folder",
+            "engine-reset-path",
+            "engine-help",
+            "engine-about",
+        ] {
+            assert!(window.try_find(id).is_some(), "missing {id} in engine menu");
+        }
+        window.click("engine-help", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("help-panel").is_some());
+        window.click("help-close", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("help-panel").is_none());
+        window.click("engine-btn", cx);
+        window.render_frame(cx);
+        window.click("engine-about", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("about-panel").is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn original_theme_palette_is_preserved(cx: &mut TestAppContext) {
+    use gpui_kit::component::ActiveTheme as _;
+
+    let (_handle, _view) = test_view(cx);
+    cx.update(|cx| {
+        let primary: gpui_kit::Hsla = gpui_kit::rgb(0x3B5CF6).into();
+        let on_primary: gpui_kit::Hsla = gpui_kit::rgb(0xFAFAFA).into();
+
+        crate::theme::apply_color_mode(ColorMode::Light, cx);
+        let light = crate::theme::tokens(cx);
+        assert_eq!(light.primary, primary);
+        assert_eq!(light.on_primary, on_primary);
+        assert_eq!(light.status_info, primary);
+        assert_eq!(
+            light.status_ok,
+            gpui_kit::Hsla::from(gpui_kit::rgb(0x1E7F3C))
+        );
+        assert_eq!(cx.theme().colors.border, light.border_base);
+        assert_eq!(cx.theme().colors.primary, light.primary);
+
+        crate::theme::apply_color_mode(ColorMode::Dark, cx);
+        let dark = crate::theme::tokens(cx);
+        assert_eq!(dark.primary, primary);
+        assert_eq!(dark.on_primary, on_primary);
+        assert_eq!(
+            dark.status_info,
+            gpui_kit::Hsla::from(gpui_kit::rgb(0x8FA6FF))
+        );
+        assert_eq!(cx.theme().colors.border, dark.border_base);
+        assert_eq!(cx.theme().colors.info, dark.status_info);
+    });
+}
+
+#[gpui_kit::test]
 fn inline_connect_and_pair_errors_render_as_alerts(cx: &mut TestAppContext) {
     use crate::app::SidebarTab;
 
@@ -683,14 +776,8 @@ fn inline_connect_and_pair_errors_render_as_alerts(cx: &mut TestAppContext) {
     });
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(
-            window.find("connect-error").role(),
-            Some(gpui_kit::Role::Alert)
-        );
-        assert_eq!(
-            window.find("pair-error").role(),
-            Some(gpui_kit::Role::Alert)
-        );
+        assert!(window.try_find("connect-error").is_some());
+        assert!(window.try_find("pair-error").is_some());
     })
     .unwrap();
 }

@@ -5,15 +5,19 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Icon;
+use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
+use gpui_kit::component::separator::Separator;
+use gpui_kit::component::tag::TagVariant;
+use gpui_kit::component::{Sizable as _, Size as ComponentSize};
 use gpui_kit::*;
 
 use crate::app::{AppView, ModalKind};
 use crate::theme::Tokens;
 use crate::views::header::localized_status_message;
 use crate::views::sidebar::render_pairing_modal;
-use crate::widgets::{caption_text, label_text, panel};
+use crate::widgets::{caption_text, label_text, modal_title, status_tag};
 
 /// Applies the GPUI focus trap to a modal panel so Tab/Shift-Tab cycle inside
 /// it while it is open.
@@ -202,53 +206,68 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
                     })),
             );
         }
-        menu = menu.child(
-            div()
-                .flex_row_dir(cx)
-                .items_center()
-                .gap_1()
-                .pt_2()
-                .border_t_1()
-                .border_color(t.border_base)
-                .child(
-                    Button::new("engine-select-folder")
-                        .ghost()
-                        .label(view.tr("header.selectFolder"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.show_engine_menu = false;
-                            this.pick_scrcpy_path(cx);
-                        })),
-                )
-                .child(
-                    Button::new("engine-reset-path")
-                        .ghost()
-                        .label(view.tr("header.resetPath"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.show_engine_menu = false;
-                            this.reset_scrcpy_path(cx);
-                        })),
-                )
-                .child(
-                    Button::new("engine-help")
-                        .ghost()
-                        .label(view.tr("header.setupHelpTitle"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.show_engine_menu = false;
-                            this.show_help = true;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("engine-about")
-                        .ghost()
-                        .label(view.tr("header.aboutTitle"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.show_engine_menu = false;
-                            this.show_about = true;
-                            cx.notify();
-                        })),
-                ),
-        );
+        let select_folder = view.tr("header.selectFolder");
+        let reset_path = view.tr("header.resetPath");
+        let setup_help = view.tr("header.setupHelpTitle");
+        let about_title = view.tr("header.aboutTitle");
+        let actions = div()
+            .flex_row_dir(cx)
+            .items_center()
+            .justify_between()
+            .pt_2()
+            .border_t_1()
+            .border_color(t.border_base)
+            .child(
+                Button::new("engine-select-folder")
+                    .ghost()
+                    .small()
+                    .icon(Icon::new(IconName::FolderOpen))
+                    .tooltip(select_folder.clone())
+                    .accessibility_label(select_folder)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_engine_menu = false;
+                        this.pick_scrcpy_path(cx);
+                    })),
+            )
+            .child(
+                Button::new("engine-reset-path")
+                    .ghost()
+                    .small()
+                    .icon(Icon::new(IconName::RefreshCcw))
+                    .tooltip(reset_path.clone())
+                    .accessibility_label(reset_path)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_engine_menu = false;
+                        this.reset_scrcpy_path(cx);
+                    })),
+            )
+            .child(
+                Button::new("engine-help")
+                    .ghost()
+                    .small()
+                    .icon(Icon::new(IconName::CircleQuestionMark))
+                    .tooltip(setup_help.clone())
+                    .accessibility_label(setup_help)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_engine_menu = false;
+                        this.show_help = true;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("engine-about")
+                    .ghost()
+                    .small()
+                    .icon(Icon::new(IconName::Info))
+                    .tooltip(about_title.clone())
+                    .accessibility_label(about_title)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_engine_menu = false;
+                        this.show_about = true;
+                        cx.notify();
+                    })),
+            );
+        menu = menu.child(actions);
         let outside = div()
             .id("engine-menu-outside")
             .absolute()
@@ -304,7 +323,7 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
             picker = picker.child(row);
         }
         picker = picker.child(
-            div().flex_row_dir(cx).justify_end().child(
+            div().flex_row_dir(cx).justify_flex_end().child(
                 Button::new("menu-cancel")
                     .secondary()
                     .label(view.tr("common.cancel"))
@@ -350,6 +369,12 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
             "success" => "common.kindSuccess",
             _ => "common.kindInfo",
         };
+        let (kind_variant, kind_icon) = match alert.kind.as_str() {
+            "error" => (TagVariant::Danger, IconName::CircleX),
+            "warning" => (TagVariant::Warning, IconName::TriangleAlert),
+            "success" => (TagVariant::Success, IconName::CircleCheck),
+            _ => (TagVariant::Info, IconName::Info),
+        };
         let mut header = div()
             .flex_row_dir(cx)
             .items_center()
@@ -359,7 +384,7 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
         if let Some(eyebrow) = &alert.eyebrow {
             header = header.child(caption_text(eyebrow.clone(), t).text_color(t.primary));
         } else {
-            header = header.child(caption_text(view.tr(kind_key), t).text_color(color));
+            header = header.child(status_tag(view.tr(kind_key), kind_variant));
         }
         if alert.progress.is_none() {
             header = header.child(
@@ -375,10 +400,17 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
         panel = panel
             .child(
                 div()
-                    .text_size(px(16.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(color)
-                    .child(alert.title.clone()),
+                    .flex_row_dir(cx)
+                    .items_center()
+                    .gap_2()
+                    .child(Icon::new(kind_icon).size(px(16.)).text_color(color))
+                    .child(
+                        div()
+                            .text_size(px(16.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(color)
+                            .child(alert.title.clone()),
+                    ),
             )
             .child(
                 div()
@@ -397,7 +429,16 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
         if let Some(detail) = &alert.progress_detail {
             panel = panel.child(caption_text(detail.clone(), t));
         }
-        let mut buttons = div().flex_row_dir(cx).items_center().justify_end().gap_2();
+        let has_buttons =
+            alert.show_cancel || alert.secondary_label.is_some() || alert.action_label.is_some();
+        if has_buttons {
+            panel = panel.child(Separator::horizontal().color(t.border_base));
+        }
+        let mut buttons = div()
+            .flex_row_dir(cx)
+            .items_center()
+            .justify_flex_end()
+            .gap_2();
         if alert.show_cancel {
             let label = alert
                 .cancel_label
@@ -459,13 +500,7 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
         let ready = view.scrcpy_status.found;
         let mut panel = modal_panel("onboarding-panel", t, 560.)
             .aria_label(view.tr("onboarding.setupCoreComponents"));
-        panel = panel.child(
-            div()
-                .text_size(px(16.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(t.text_base)
-                .child(view.tr("onboarding.setupCoreComponents")),
-        );
+        panel = panel.child(modal_title(view.tr("onboarding.setupCoreComponents"), t));
         panel = panel.child(caption_text(view.tr("onboarding.coreInitialization"), t));
         panel = panel.child(caption_text(view.tr("onboarding.introQuote"), t));
         panel = panel.child(caption_text(view.tr("onboarding.setupCoreSubtitle"), t));
@@ -473,11 +508,9 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
         panel = panel.child(caption_text(view.tr("onboarding.binariesDescription"), t));
         if let Some(error) = &view.download_error {
             panel = panel.child(
-                panel_custom(t)
-                    .id("onboarding-error")
-                    .p_3()
-                    .role(Role::Alert)
-                    .child(caption_text(error.clone(), t).text_color(t.text_base)),
+                Alert::error("onboarding-error", error.clone())
+                    .title(view.tr("onboarding.downloadFailed"))
+                    .with_size(ComponentSize::XSmall),
             );
         }
         if !ready {
@@ -535,7 +568,7 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
             div()
                 .flex_row_dir(cx)
                 .items_center()
-                .justify_end()
+                .justify_flex_end()
                 .gap_2()
                 .pt_3()
                 .border_t_1()
@@ -589,7 +622,7 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
     if view.show_help {
         let mut panel =
             modal_panel("help-panel", t, 480.).aria_label(view.tr("header.manualSetupGuide"));
-        panel = panel.child(label_text(view.tr("header.manualSetupGuide"), t));
+        panel = panel.child(modal_title(view.tr("header.manualSetupGuide"), t));
         panel = panel.child(caption_text(view.tr("header.manualSetupIntro"), t));
         panel = panel.child(caption_text(
             format!(
@@ -622,11 +655,12 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
             t,
         ));
         panel = panel.child(caption_text(view.tr("header.manualNote"), t));
+        panel = panel.child(Separator::horizontal().color(t.border_base));
         panel = panel.child(
             div()
                 .flex_row_dir(cx)
                 .items_center()
-                .justify_end()
+                .justify_flex_end()
                 .gap_2()
                 .child(
                     Button::new("help-releases")
@@ -658,8 +692,8 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
         let mut panel =
             modal_panel("about-panel", t, 460.).aria_label(view.tr("header.aboutTitle"));
         panel = panel
-            .child(label_text(view.tr("header.aboutTitle"), t))
-            .child(label_text(format!("OpenScrcpy V{}", view.app_version), t))
+            .child(modal_title(view.tr("header.aboutTitle"), t))
+            .child(caption_text(format!("OpenScrcpy V{}", view.app_version), t))
             .child(caption_text(view.tr("header.aboutDescription"), t));
         panel = panel.child(
             div()
@@ -711,9 +745,10 @@ pub fn render(view: &AppView, t: &Tokens, window: &mut Window, cx: &mut Context<
                     this.check_app_update(cx, false);
                 })),
         );
+        panel = panel.child(Separator::horizontal().color(t.border_base));
         panel = panel.child(caption_text(view.tr("header.aboutLicense"), t));
         panel = panel.child(
-            div().flex_row_dir(cx).justify_end().child(
+            div().flex_row_dir(cx).justify_flex_end().child(
                 Button::new("about-close")
                     .primary()
                     .label(view.tr("header.gotIt"))
@@ -751,12 +786,4 @@ pub(crate) fn anchored_picker_position(
         (viewport_height - height - MARGIN).max(MARGIN)
     };
     (x, y)
-}
-
-fn panel_custom(t: &Tokens) -> Div {
-    panel(t)
-        .bg(t.bg_input)
-        .border_1()
-        .border_color(t.border_base)
-        .rounded(px(4.))
 }

@@ -2114,6 +2114,11 @@ impl AppView {
 
     pub fn browse_files(&mut self, cx: &mut Context<Self>) {
         if self.active_device.is_empty() {
+            self.logs.add(
+                self.tr("logs.noDeviceForDragDrop"),
+                Some(openscrcpy_core::logs::LogLevel::Warn),
+            );
+            cx.notify();
             return;
         }
         let receiver = cx.prompt_for_paths(PathPromptOptions {

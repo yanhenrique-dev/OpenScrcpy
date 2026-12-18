@@ -52,8 +52,8 @@ the workspace build stays independent.
 
 Validated in the Rust 1.98.0 toolchain on Linux:
 
-- `cargo test --workspace`: **157 tests passing**
-  (105 core + 30 platform + 22 GPUI UI/unit tests).
+- `cargo test --workspace`: **161 tests passing**
+  (105 core + 31 platform + 25 GPUI UI/unit tests).
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 - `cargo check -p openscrcpy-gpui` (without test-support) and
   `cargo build -p openscrcpy-gpui`: compile cleanly.
@@ -117,15 +117,21 @@ Locale JSON files under `crates/openscrcpy-core/locales/` are generated from
 
 ### GPUI shell (`crates/openscrcpy-gpui`)
 
-- `theme.rs` — light/dark tokens migrated from `src/index.css`, applied to
-  GPUI's component theme (`Theme::change` + semantic color overrides).
+- `theme.rs` — the original light/dark tokens from `src/index.css` are
+  preserved verbatim (`primary #3B5CF6`, `on_primary #FAFAFA`, `status_info`
+  and `status_ok` from the original palette, `border = border_base`). They are
+  applied to GPUI's component theme (`Theme::change` + semantic overrides);
+  `theme.colors.info` is wired to the original `status_info` token so GPUI Kit
+  tags/alerts stay inside the same palette.
 - `app.rs` — one GPUI entity replacing the Svelte stores: settings/config
   persistence (`scrcpy_config`, locale, color mode, history, background mode,
   notifications, window positions, onboarding flag), backend task dispatch on
   a tokio runtime, event/message pump, alerts, tray sync, single-instance
   activation, polling (devices every 5 s, history reconnect every 25 s).
-- `widgets.rs` — cards/panels/insets, labels/badges, switch rows (with
-  disabled state), select triggers, dropdown picker helpers.
+- `widgets.rs` — cards/panels/insets, labels, switch rows (with disabled
+  state), select triggers, dropdown picker helpers, and GPUI Kit wrappers:
+  `Tag` status badges (`status_tag`), `Alert` inline errors (`inline_error`),
+  and shared modal titles.
 - Views: `header.rs`, `sidebar.rs` (device groups, transport switch, mDNS
   pairing, history, file drop), `control_panel.rs` (mode tabs + mirror/camera/
   desktop/mic panels, performance grid, bitrate/zoom sliders, start/stop),
@@ -177,6 +183,12 @@ gaps listed in the notes, **Todo** = not started.
 | SliderRow | `SliderRow.svelte` | GPUI Kit `Slider` (`vd_slider_row` / bitrate / zoom) | Done |
 | SwitchRow | `SwitchRow.svelte` | GPUI Kit `Switch` via `switch_row` / `switch_row_state` | Done |
 | ProgressBar | `ProgressBar.svelte` | GPUI Kit `Progress` | Done |
+| Alert | `Alert.svelte` (inline/error) | GPUI Kit `Alert` (`inline_error`, onboarding download error, error boundary) | Done |
+| Status tags | `Badge.svelte` / status chips | GPUI Kit `Tag` via `status_tag` (device Live/Ready, engine Ready/Active/Audio, version/update, alert kinds, unavailable states) | Done |
+| Empty state | `Empty.svelte` | GPUI Kit `Empty` (no devices detected) | Done |
+| Loading/pairing feedback | `Spinner.svelte` | GPUI Kit `Spinner` (pairing discovery wait) | Done |
+| Shortcut hints | `ShortcutsPanel.svelte` | GPUI Kit `Kbd` | Done |
+| Section dividers | `Divider.svelte` | GPUI Kit `Separator` (wireless sections, history, modal footers) | Done |
 | Tooltip | `Tooltip.svelte` | inline descriptions / GPUI tooltips not yet on every row | Partial |
 | ErrorBoundary | `ErrorBoundary.svelte` | `root.rs` render boundary + `main.rs` crash report | Done — catches render panics, shows the fallback error card, exports redacted diagnostics JSON, and relaunches after the old process exits; uncaught panics write `openscrcpy-crash-*.json` |
 

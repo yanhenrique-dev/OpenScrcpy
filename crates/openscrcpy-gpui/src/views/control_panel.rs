@@ -9,14 +9,15 @@ use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::slider::{Slider, SliderState};
 use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::tag::TagVariant;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::AppView;
 use crate::theme::Tokens;
 use crate::widgets::{
-    caption_text, card, label_text, label_with_tooltip, neutral_badge, panel, select_row,
-    select_trigger, select_trigger_with_aria, switch_row, switch_row_state,
+    caption_text, card, label_text, label_with_tooltip, panel, select_row, select_trigger,
+    select_trigger_with_aria, status_tag, switch_row, switch_row_state,
 };
 
 fn resolution_options(view: &AppView) -> Vec<(String, String)> {
@@ -116,18 +117,22 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         && view.config.otg_pure.unwrap_or(false);
     let mut badges = div().flex_row_dir(cx).items_center().gap_1();
     if view.config.session_mode == "mirror" && pure_hid {
-        badges = badges.child(super::super::widgets::neutral_badge(
+        badges = badges.child(status_tag(
             view.tr("controlPanel.otgOnly"),
-            t,
+            TagVariant::Secondary,
         ));
     }
-    badges = badges.child(super::super::widgets::neutral_badge(
+    badges = badges.child(status_tag(
         if is_running {
             view.tr("controlPanel.active")
         } else {
             view.tr("controlPanel.ready")
         },
-        t,
+        if is_running {
+            TagVariant::Success
+        } else {
+            TagVariant::Secondary
+        },
     ));
     let audio_status = view.active_audio_status();
     if is_running && audio_status != "off" {
@@ -137,12 +142,12 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             "error" => "controlPanel.audioError",
             _ => "controlPanel.audioOff",
         };
-        let color = match audio_status {
-            "ok" => t.status_ok,
-            "warning" => t.status_warn,
-            _ => t.status_err,
+        let variant = match audio_status {
+            "ok" => TagVariant::Success,
+            "warning" => TagVariant::Warning,
+            _ => TagVariant::Danger,
         };
-        badges = badges.child(super::super::widgets::badge(view.tr(key), color, t));
+        badges = badges.child(status_tag(view.tr(key), variant));
     }
 
     let mut config_card = card(t).p_3().gap_3();
@@ -314,7 +319,7 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     );
     let tip = panel(t)
         .p_3()
-        .flex_row()
+        .flex_row_dir(cx)
         .items_center()
         .gap_3()
         .child(
@@ -484,7 +489,10 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             .items_center()
             .gap_2()
             .child(caption_text(view.tr("controlPanel.cameraControls"), t))
-            .child(neutral_badge(view.tr("controlPanel.badgeNew"), t)),
+            .child(status_tag(
+                view.tr("controlPanel.badgeNew"),
+                TagVariant::Primary,
+            )),
     );
     controls = controls.child(switch_row(
         "camera-torch",
@@ -861,7 +869,7 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     if is_running {
         title_row =
             title_row.child(
-                div().flex_1().flex_row_dir(cx).justify_end().child(
+                div().flex_1().flex_row_dir(cx).justify_flex_end().child(
                     caption_text(view.tr("controlPanel.micActive"), t).text_color(t.status_ok),
                 ),
             );

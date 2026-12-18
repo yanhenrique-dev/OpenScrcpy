@@ -205,14 +205,20 @@ pub fn get_scrcpy_bin_dir() -> Result<String, String> {
 pub fn save_report(state: &ScrcpyState, content: String, name: String) -> Result<String, String> {
     use std::io::Write;
     let safe_name = safe_file_name(&name).ok_or_else(|| "Invalid report name".to_string())?;
+    std::fs::create_dir_all(&state.paths.download_dir).map_err(|e| {
+        format!(
+            "Could not create downloads folder {}: {e}",
+            state.paths.download_dir.display()
+        )
+    })?;
     let path = state.paths.download_dir.join(&safe_name);
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&path)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| format!("Could not create report {}: {e}", path.display()))?;
     file.write_all(content.as_bytes())
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| format!("Could not write report {}: {e}", path.display()))?;
     Ok(path.to_string_lossy().to_string())
 }
 
@@ -348,22 +354,9 @@ pub async fn check_scrcpy_update(custom_path: Option<String>) -> serde_json::Val
     })
 }
 
-pub async fn read_report(app_release: bool, url: Option<String>) -> Result<(), String> {
-    let target = if app_release {
-        "https://github.com/yanhenrique-dev/OpenScrcpy/releases/latest"
-    } else {
-        url.as_deref().unwrap_or("")
-    };
-    open_external_url(target)
-}
-
 pub fn open_external_url(url: &str) -> Result<(), String> {
     validate::external_url(url)?;
     open::that_detached(url.trim()).map_err(|e| e.to_string())
-}
-
-pub fn open_app_release() -> Result<(), String> {
-    open_external_url("https://github.com/yanhenrique-dev/OpenScrcpy/releases/latest")
 }
 
 pub async fn download_scrcpy(state: &ScrcpyState) -> Result<(), String> {
@@ -662,6 +655,27 @@ mod tests {
             Some("/no/such/folder".into()),
         );
         assert_eq!(resolved, "nonexistent-openscrcpy-binary");
+    }
+
+    #[test]
+    fn save_report_creates_the_downloads_folder_when_missing() {
+        use crate::paths::HostPaths;
+
+        let base =
+            std::env::temp_dir().join(format!("openscrcpy-report-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let downloads = base.join("Downloads");
+        let state = ScrcpyState::new(HostPaths {
+            app_data_dir: base.join("data"),
+            video_dir: base.join("Videos"),
+            download_dir: downloads.clone(),
+            state_file: base.join("storage.json"),
+        });
+        let saved = save_report(&state, "{\"ok\":true}".into(), "report.json".into())
+            .expect("report should be written");
+        assert_eq!(std::fs::read_to_string(&saved).unwrap(), "{\"ok\":true}");
+        assert_eq!(std::path::Path::new(&saved), downloads.join("report.json"));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

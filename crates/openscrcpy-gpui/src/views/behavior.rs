@@ -6,6 +6,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::kbd::Kbd;
 use gpui_kit::*;
 
 use crate::app::AppView;
@@ -397,6 +398,21 @@ pub fn render_shortcuts(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -
         let mut row = div().flex_row_dir(cx).gap_2().w_full();
         for &(label_key, key, icon) in chunk {
             let label = view.tr(label_key);
+            let stroke = match key {
+                "F" => "f",
+                "H" => "h",
+                "B" => "b",
+                "S" => "s",
+                "P" => "p",
+                "R" => "r",
+                "V" => "v",
+                "O" => "o",
+                _ => "a",
+            };
+            let key_badge = match Keystroke::parse(stroke) {
+                Ok(stroke) => Kbd::new(stroke).outline().into_any_element(),
+                Err(_) => div().child(key).into_any_element(),
+            };
             row = row.child(
                 inset(t)
                     .id(ElementId::Name(format!("shortcut-{key}").into()))
@@ -419,18 +435,7 @@ pub fn render_shortcuts(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -
                             .h(px(16.))
                             .child(Icon::new(icon).size(px(13.)).text_color(t.text_muted)),
                     )
-                    .child(
-                        div()
-                            .px_2()
-                            .py(px(1.))
-                            .rounded(px(4.))
-                            .border_1()
-                            .border_color(t.border_base)
-                            .text_size(px(11.))
-                            .line_height(px(13.))
-                            .text_color(t.text_base)
-                            .child(key),
-                    ),
+                    .child(key_badge),
             );
         }
         grid = grid.child(row);

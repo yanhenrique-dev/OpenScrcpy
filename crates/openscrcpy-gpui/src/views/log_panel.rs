@@ -1,7 +1,9 @@
 //! System console panel (ports `LogPanel.svelte`).
 
+use gpui_kit::assets::IconName;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::*;
@@ -80,7 +82,11 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                     .flex_row_dir(cx)
                     .items_center()
                     .gap_3()
-                    .child(div().text_size(px(12.)).text_color(t.log_muted).child(">_"))
+                    .child(
+                        Icon::new(IconName::Terminal)
+                            .size(px(13.))
+                            .text_color(t.log_muted),
+                    )
                     .child(
                         div()
                             .text_size(px(13.))
@@ -104,6 +110,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                             .ghost()
                             .compact()
                             .text_color(t.log_muted)
+                            .icon(Icon::new(IconName::Download))
                             .label(view.tr("logPanel.report"))
                             .on_click(cx.listener(|this, _, _, cx| this.export_report(cx))),
                     )
@@ -112,7 +119,9 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                             .ghost()
                             .compact()
                             .text_color(t.log_muted)
-                            .label(view.tr("logPanel.clear"))
+                            .icon(Icon::new(IconName::Trash))
+                            .tooltip(view.tr("logPanel.clear"))
+                            .accessibility_label(view.tr("logPanel.clear"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.logs.clear();
                                 cx.notify();
@@ -123,7 +132,17 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                             .ghost()
                             .compact()
                             .text_color(t.log_muted)
-                            .label(if view.log_copied {
+                            .icon(Icon::new(if view.log_copied {
+                                IconName::Check
+                            } else {
+                                IconName::Copy
+                            }))
+                            .tooltip(if view.log_copied {
+                                view.tr("logPanel.copied")
+                            } else {
+                                view.tr("logPanel.copy")
+                            })
+                            .accessibility_label(if view.log_copied {
                                 view.tr("logPanel.copied")
                             } else {
                                 view.tr("logPanel.copy")
@@ -135,7 +154,12 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                             .ghost()
                             .compact()
                             .text_color(t.log_muted)
-                            .label(if view.log_expanded {
+                            .icon(Icon::new(if view.log_expanded {
+                                IconName::Minimize2
+                            } else {
+                                IconName::Maximize2
+                            }))
+                            .tooltip(if view.log_expanded {
                                 view.tr("logPanel.collapse")
                             } else {
                                 view.tr("logPanel.expand")

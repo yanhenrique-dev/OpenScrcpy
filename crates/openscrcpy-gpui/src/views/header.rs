@@ -6,12 +6,14 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::{Icon, TitleBar};
+use gpui_kit::component::tag::TagVariant;
+use gpui_kit::component::{Icon, Sizable as _, TitleBar};
 use gpui_kit::*;
 use openscrcpy_core::ColorMode;
 
 use crate::app::AppView;
 use crate::theme::Tokens;
+use crate::widgets::status_tag;
 
 fn color_mode_icon(mode: ColorMode) -> IconName {
     match mode {
@@ -53,36 +55,23 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> TitleBar
                     .text_color(t.text_base)
                     .child("OpenScrcpy"),
             )
-            .child(
-                div()
-                    .px_2()
-                    .py(px(2.))
-                    .rounded(px(4.))
-                    .border_1()
-                    .border_color(t.border_base)
-                    .text_size(px(11.))
-                    .text_color(t.text_muted)
-                    .child(format!("V{}", view.app_version)),
-            ),
+            .child(status_tag(
+                format!("V{}", view.app_version),
+                TagVariant::Secondary,
+            )),
     );
     if let Some(update) = &view.app_update {
         let label = view.trf("header.updateBadge", &[("v", &update.latest)]);
         let info = update.clone();
+        let tooltip = label.clone();
         row = row.child(
-            div()
-                .id("header-update-badge")
-                .test_support()
-                .role(Role::Button)
-                .aria_label(label.clone())
-                .px_2()
-                .py(px(2.))
-                .rounded(px(4.))
-                .border_1()
-                .border_color(t.status_warn)
-                .text_size(px(11.))
-                .text_color(t.status_warn)
-                .cursor_pointer()
-                .child(format!("↑ {label}"))
+            Button::new("header-update-badge")
+                .ghost()
+                .small()
+                .compact()
+                .child(status_tag(format!("↑ {label}"), TagVariant::Warning))
+                .tooltip(tooltip)
+                .accessibility_label(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.open_app_update_modal(info.clone());
                     cx.notify();

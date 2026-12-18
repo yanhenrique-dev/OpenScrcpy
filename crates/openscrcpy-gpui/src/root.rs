@@ -2,14 +2,16 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::LogicalStyledExt as _;
-use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::component::Icon;
+use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::tag::TagVariant;
+use gpui_kit::component::{Icon, Sizable as _, Size as ComponentSize};
 use gpui_kit::*;
 
 use crate::app::AppView;
 use crate::theme;
 use crate::views::{behavior, control_panel, header, log_panel, overlays, sidebar};
+use crate::widgets::status_tag;
 
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -136,7 +138,6 @@ impl AppView {
     fn render_error_boundary(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme::tokens(cx);
         let error_text = self.error_boundary.clone().unwrap_or_default();
-        let mono_font = cx.theme().mono_font_family.clone();
         let mut card = div()
             .id("error-boundary")
             .test_support()
@@ -170,18 +171,10 @@ impl AppView {
                             .text_color(t.text_muted),
                     ),
             )
-            .child(
-                div()
-                    .px_2()
-                    .py(px(2.))
-                    .rounded(px(4.))
-                    .border_1()
-                    .border_dashed()
-                    .border_color(t.border_base)
-                    .text_size(px(11.))
-                    .text_color(t.text_secondary)
-                    .child(self.tr("errorBoundary.errorSignature")),
-            )
+            .child(status_tag(
+                self.tr("errorBoundary.errorSignature"),
+                TagVariant::Danger,
+            ))
             .child(
                 div()
                     .text_size(px(16.))
@@ -200,21 +193,8 @@ impl AppView {
                     .child(self.tr("errorBoundary.subtitle")),
             )
             .child(
-                div()
-                    .w_full()
-                    .p_4()
-                    .rounded(px(6.))
-                    .bg(t.bg_input)
-                    .border_1()
-                    .border_color(t.border_base)
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .line_height(px(15.))
-                            .font_family(mono_font)
-                            .text_color(t.text_base)
-                            .child(error_text),
-                    ),
+                Alert::error("error-boundary-error", error_text.clone())
+                    .with_size(ComponentSize::XSmall),
             )
             .child(
                 div()

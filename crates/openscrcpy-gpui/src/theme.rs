@@ -8,11 +8,7 @@ use openscrcpy_core::ColorMode;
 
 #[derive(Clone, Copy)]
 pub struct Tokens {
-    /// Brand/action fill. Meets 4.5:1 as text on `bg_base`, `bg_surface`,
-    /// `bg_input` in both themes, paired with `on_primary` for filled labels.
     pub primary: Hsla,
-    /// Foreground used on top of `primary` (flipped to ink in dark mode so
-    /// the lighter dark-mode accent keeps 4.5:1 with its label).
     pub on_primary: Hsla,
     pub bg_base: Hsla,
     pub bg_surface: Hsla,
@@ -20,11 +16,7 @@ pub struct Tokens {
     pub text_base: Hsla,
     pub text_secondary: Hsla,
     pub text_muted: Hsla,
-    /// Decorative separators/card borders (not required for identifying a
-    /// control). Interactive control boundaries use `border_strong`.
     pub border_base: Hsla,
-    /// Interactive control boundary / focus-adjacent border (>= 3:1 against
-    /// every surface token).
     pub border_strong: Hsla,
     pub status_info: Hsla,
     pub status_ok: Hsla,
@@ -49,8 +41,8 @@ pub fn tokens(cx: &App) -> Tokens {
     if dark {
         // Dark tokens match the color-mix() results in src/index.css.
         Tokens {
-            primary: c(0x8FA6FF),
-            on_primary: c(0x14161F),
+            primary: c(0x3B5CF6),
+            on_primary: c(0xFAFAFA),
             bg_base: c(0x202020),
             bg_surface: c(0x323232),
             bg_input: c(0x2A2A2A),
@@ -74,7 +66,7 @@ pub fn tokens(cx: &App) -> Tokens {
         }
     } else {
         Tokens {
-            primary: c(0x3352E8),
+            primary: c(0x3B5CF6),
             on_primary: c(0xFAFAFA),
             bg_base: c(0xEEEEEE),
             bg_surface: c(0xFAFAFA),
@@ -84,8 +76,8 @@ pub fn tokens(cx: &App) -> Tokens {
             text_muted: c(0x636363),
             border_base: c(0xAEAEAE),
             border_strong: c(0x808080),
-            status_info: c(0x3352E8),
-            status_ok: c(0x1A7336),
+            status_info: c(0x3B5CF6),
+            status_ok: c(0x1E7F3C),
             status_warn: c(0x8A5A00),
             status_err: c(0xB3261E),
             log_bg: c(0x1F1F1F),
@@ -124,9 +116,8 @@ pub fn apply_color_mode(mode: ColorMode, cx: &mut App) {
         theme.colors.primary_active = t.primary;
         theme.colors.background = t.bg_base;
         theme.colors.foreground = t.text_base;
-        // GPUI Kit controls (inputs, secondary buttons, switches) draw their
-        // boundary with this token, so it must meet the 3:1 UI contrast line.
-        theme.colors.border = t.border_strong;
+        theme.colors.border = t.border_base;
+        theme.colors.info = t.status_info;
         theme.colors.input = t.bg_input;
         theme.colors.ring = t.primary;
         theme.colors.muted = t.bg_input;
