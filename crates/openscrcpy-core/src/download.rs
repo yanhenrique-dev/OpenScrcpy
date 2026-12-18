@@ -151,11 +151,17 @@ pub fn single_root(extract_dir: &Path) -> Result<PathBuf, String> {
     }
 }
 
+fn is_regular_file(path: &Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .map(|metadata| metadata.file_type().is_file())
+        .unwrap_or(false)
+}
+
 pub fn validate_extracted(dir: &Path, adb_expected: bool) -> Result<(), String> {
-    if !dir.join(exe_name("scrcpy")).is_file() {
+    if !is_regular_file(&dir.join(exe_name("scrcpy"))) {
         return Err("Downloaded archive did not contain the expected scrcpy binary".to_string());
     }
-    if adb_expected && !dir.join(exe_name("adb")).is_file() {
+    if adb_expected && !is_regular_file(&dir.join(exe_name("adb"))) {
         return Err("Downloaded archive did not contain the expected adb binary".to_string());
     }
     Ok(())
@@ -203,10 +209,21 @@ pub fn copy_dir_all(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> std::io::Re
         }
 
         let ty = entry.file_type()?;
+        if ty.is_symlink() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "Refusing to copy a symbolic link",
+            ));
+        }
         if ty.is_dir() {
             copy_dir_all(&entry_path, &target_path)?;
-        } else {
+        } else if ty.is_file() {
             std::fs::copy(&entry_path, &target_path)?;
+        } else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Refusing to copy a non-regular file",
+            ));
         }
     }
     Ok(())

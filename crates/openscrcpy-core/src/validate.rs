@@ -218,6 +218,27 @@ pub fn normalize_virtual_display_name(value: Option<&str>) -> String {
         .collect()
 }
 
+/// Custom scrcpy folder supplied by the UI or persisted config. Empty/None is
+/// valid (automatic resolution); anything else must be an absolute path with
+/// no control characters so a stored value cannot silently redirect binary
+/// resolution to a relative location.
+pub fn scrcpy_path(value: Option<&str>) -> Result<(), String> {
+    let Some(value) = value else {
+        return Ok(());
+    };
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    if trimmed.chars().any(char::is_control) || trimmed.len() > 4096 {
+        return Err("Invalid custom scrcpy path".to_string());
+    }
+    if !std::path::Path::new(trimmed).is_absolute() {
+        return Err("Custom scrcpy path must be absolute".to_string());
+    }
+    Ok(())
+}
+
 /// Name of the virtual display created by `--new-display` (scrcpy 5.1+).
 pub fn virtual_display_name(value: Option<&str>) -> Result<(), String> {
     let Some(value) = value else {
@@ -249,14 +270,39 @@ pub fn external_url(value: &str) -> Result<(), String> {
         return Err(format!("External URL must use HTTPS: {:?}", value));
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host = if authority.starts_with('[') {
-        authority
-            .split_once(']')
-            .map(|(host, _)| host)
-            .unwrap_or("")
+    // Userinfo (`user@host`) and backslashes let browsers reinterpret the
+    // authority; never accept them even when the prefix looks like an
+    // allowlisted host.
+    if authority.is_empty() || authority.contains('@') || authority.contains('\\') {
+        return Err(format!("Invalid external URL authority: {:?}", value));
+    }
+    let (host, port) = if let Some(bracketed) = authority.strip_prefix('[') {
+        let Some((host, after)) = bracketed.split_once(']') else {
+            return Err(format!("Invalid external URL host: {:?}", value));
+        };
+        let port = if after.is_empty() {
+            None
+        } else {
+            Some(
+                after
+                    .strip_prefix(':')
+                    .ok_or_else(|| format!("Invalid external URL port: {:?}", value))?,
+            )
+        };
+        (host, port)
     } else {
-        authority.split(':').next().unwrap_or("")
+        match authority.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        }
     };
+    if let Some(port) = port
+        && (port.is_empty()
+            || !port.chars().all(|c| c.is_ascii_digit())
+            || port.parse::<u16>().map_or(true, |p| p == 0))
+    {
+        return Err(format!("Invalid external URL port: {:?}", value));
+    }
     if host.is_empty()
         || !EXTERNAL_URL_HOSTS
             .iter()
@@ -345,6 +391,26 @@ pub fn adb_address(value: &str) -> Result<(), String> {
         return Err("Invalid ADB address".to_string());
     }
 
+    // Bracketed IPv6 literal with an explicit port: `[fe80::1]:5555`.
+    if let Some(rest) = value.strip_prefix('[') {
+        let Some((host, after)) = rest.split_once(']') else {
+            return Err("Invalid ADB address".to_string());
+        };
+        let Some(port) = after.strip_prefix(':') else {
+            return Err("Invalid ADB port".to_string());
+        };
+        if host.parse::<std::net::Ipv6Addr>().is_err() {
+            return Err("Invalid ADB address".to_string());
+        }
+        if port.is_empty()
+            || !port.chars().all(|c| c.is_ascii_digit())
+            || port.parse::<u16>().map_or(true, |p| p == 0)
+        {
+            return Err("Invalid ADB port".to_string());
+        }
+        return Ok(());
+    }
+
     let Some((host, port)) = value.rsplit_once(':') else {
         return match value.parse::<std::net::Ipv4Addr>() {
             Ok(_) => Ok(()),
@@ -375,6 +441,15 @@ pub fn adb_address(value: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err("Invalid ADB address".to_string())
+    }
+}
+
+/// `adb pair` requires the six-digit code shown on the device.
+pub fn pairing_code(value: &str) -> Result<(), String> {
+    if value.len() == 6 && value.chars().all(|c| c.is_ascii_digit()) {
+        Ok(())
+    } else {
+        Err("Invalid pairing code".to_string())
     }
 }
 
@@ -459,6 +534,20 @@ mod tests {
         assert!(adb_address("192.168.1.50:").is_err());
         assert!(adb_address("not-an-ip").is_err());
         assert!(adb_address("-bad.local:5555").is_err());
+        assert!(adb_address("[fe80::1]:5555").is_ok());
+        assert!(adb_address("192.168.1.50").is_ok());
+        assert!(adb_address("[fe80::1]").is_err());
+        assert!(adb_address("[fe80::1]:0").is_err());
+        assert!(adb_address("[not-ipv6]:5555").is_err());
+    }
+
+    #[test]
+    fn pairing_code_requires_six_digits() {
+        assert!(pairing_code("123456").is_ok());
+        assert!(pairing_code("12345").is_err());
+        assert!(pairing_code("1234567").is_err());
+        assert!(pairing_code("12345a").is_err());
+        assert!(pairing_code(" 123456").is_err());
     }
 
     #[test]
@@ -478,6 +567,16 @@ mod tests {
         assert!(tray_label("a\nb").is_err());
         assert!(tray_label("a\0b").is_err());
         assert!(tray_label(&"x".repeat(65)).is_err());
+    }
+
+    #[test]
+    fn scrcpy_path_requires_absolute_paths_without_controls() {
+        assert!(scrcpy_path(None).is_ok());
+        assert!(scrcpy_path(Some("")).is_ok());
+        assert!(scrcpy_path(Some("   ")).is_ok());
+        assert!(scrcpy_path(Some("/opt/scrcpy")).is_ok());
+        assert!(scrcpy_path(Some("relative/scrcpy")).is_err());
+        assert!(scrcpy_path(Some("/tmp/bad\npath")).is_err());
     }
 
     #[test]
@@ -536,6 +635,11 @@ mod tests {
         assert!(external_url("http://github.com/").is_err());
         assert!(external_url("https://github.com.evil.example/").is_err());
         assert!(external_url("https://github.com@evil.example/").is_err());
+        assert!(external_url("https://github.com:443@evil.example/").is_err());
+        assert!(external_url("https://github.com:evil@evil.example/").is_err());
+        assert!(external_url("https://github.com:99999/").is_err());
+        assert!(external_url("https://github.com:/").is_err());
+        assert!(external_url("https://github.com\\@evil.example/").is_err());
         assert!(external_url("https://evil.example/").is_err());
         assert!(external_url("file:///etc/passwd").is_err());
         assert!(external_url("https://github.com/a b").is_err());

@@ -130,6 +130,7 @@ pub enum UiMessage {
         status: DownloadStatus,
         drivers: Option<RenderDriverSupport>,
         capabilities: Option<Capabilities>,
+        generation: u64,
     },
     DeviceCapabilities {
         device: String,
@@ -137,7 +138,10 @@ pub enum UiMessage {
         capabilities: DeviceCapabilities,
     },
     DownloadDone(Result<(), String>),
-    ScrcpyUpdate(serde_json::Value),
+    ScrcpyUpdate {
+        value: serde_json::Value,
+        generation: u64,
+    },
     AppUpdate {
         result: Result<Option<AppUpdate>, String>,
         silent: bool,
@@ -173,6 +177,7 @@ pub enum UiMessage {
         device: String,
         arg: String,
         result: CommandResult,
+        generation: u64,
     },
     TerminalResult(CommandResult),
     Reconnect {
@@ -321,6 +326,7 @@ pub struct AppView {
     pub vd_height_slider: Entity<SliderState>,
     pub vd_dpi_slider: Entity<SliderState>,
     pub focus_handle: FocusHandle,
+    pub settings_focus: FocusHandle,
     pub modals: ModalFocus,
     pub alert_action_focus: FocusHandle,
     pub help_action_focus: FocusHandle,
@@ -342,6 +348,11 @@ pub struct AppView {
     pub last_pair_poll: Instant,
     pub last_update_check: Instant,
     pub device_request_generation: u64,
+    pub auto_refresh_generation: Option<u64>,
+    pub scrcpy_check_generation: u64,
+    pub list_options_generation: u64,
+    pub scrcpy_update_generation: u64,
+    pub last_notified_update: Option<String>,
     pub last_log_id: u64,
     pub log_live_until: Option<Instant>,
     pub log_copied_at: Option<Instant>,
@@ -518,6 +529,7 @@ impl AppView {
 
         let notifications = NotificationService::new(Arc::new(DesktopNotifications));
         let focus_handle = cx.focus_handle();
+        let settings_focus = cx.focus_handle();
         let modals = ModalFocus::new(cx);
         let alert_action_focus = cx.focus_handle();
         let help_action_focus = cx.focus_handle();
@@ -629,6 +641,7 @@ impl AppView {
             vd_height_slider,
             vd_dpi_slider,
             focus_handle,
+            settings_focus,
             modals,
             alert_action_focus,
             help_action_focus,
@@ -650,6 +663,11 @@ impl AppView {
             last_pair_poll: Instant::now(),
             last_update_check: Instant::now(),
             device_request_generation: 0,
+            auto_refresh_generation: None,
+            scrcpy_check_generation: 0,
+            list_options_generation: 0,
+            scrcpy_update_generation: 0,
+            last_notified_update: None,
             last_log_id: 0,
             log_live_until: None,
             log_copied_at: None,
@@ -694,13 +712,13 @@ impl AppView {
             |this, _, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::Change) {
                     let value = this.vd_name_input.read(cx).value().to_string();
-                    let truncated: String = value.chars().take(64).collect();
-                    if truncated != value {
+                    let normalized = validate::normalize_virtual_display_name(Some(value.as_str()));
+                    if normalized != value {
                         this.vd_name_input.update(cx, |input, cx| {
-                            input.set_value(truncated.clone(), window, cx)
+                            input.set_value(normalized.clone(), window, cx)
                         });
                     }
-                    this.config.vd_name = Some(truncated);
+                    this.config.vd_name = Some(normalized);
                     this.mark_config_dirty();
                     cx.notify();
                 }
@@ -755,9 +773,8 @@ impl AppView {
             &view.connect_ip_input,
             |this, _, event: &InputEvent, cx| match event {
                 InputEvent::Change => {
-                    if this.connect_error.take().is_some() {
-                        cx.notify();
-                    }
+                    this.connect_error.take();
+                    cx.notify();
                 }
                 InputEvent::PressEnter { .. } => {
                     let ip = this.connect_ip_input.read(cx).value().trim().to_string();
@@ -772,9 +789,8 @@ impl AppView {
             &view.pair_ip_input,
             |this, _, event: &InputEvent, cx| match event {
                 InputEvent::Change => {
-                    if this.pair_error.take().is_some() {
-                        cx.notify();
-                    }
+                    this.pair_error.take();
+                    cx.notify();
                 }
                 InputEvent::PressEnter { .. } => {
                     let ip = this.pair_ip_input.read(cx).value().trim().to_string();
@@ -791,15 +807,14 @@ impl AppView {
             window,
             |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
-                    if this.pair_error.take().is_some() {
-                        cx.notify();
-                    }
+                    this.pair_error.take();
                     let value = this.pair_code_input.read(cx).value().to_string();
                     let truncated: String = value.chars().take(6).collect();
                     if truncated != value {
                         this.pair_code_input
                             .update(cx, |input, cx| input.set_value(truncated, window, cx));
                     }
+                    cx.notify();
                 }
                 InputEvent::PressEnter { .. } => {
                     let ip = this.pair_ip_input.read(cx).value().trim().to_string();
@@ -1067,7 +1082,7 @@ impl AppView {
             || !self.running_devices.is_empty();
         if should_poll && self.last_poll.elapsed() >= Duration::from_secs(5) {
             self.last_poll = Instant::now();
-            if !self.is_refreshing {
+            if !self.is_refreshing && self.auto_refresh_generation.is_none() {
                 // Polling must not flip the manual refresh button into its
                 // "Syncing…" state every five seconds.
                 self.refresh_devices(cx, false, true);
@@ -1081,6 +1096,7 @@ impl AppView {
         if waiting_pairing
             && self.last_pair_poll.elapsed() >= Duration::from_secs(2)
             && !self.is_refreshing
+            && self.auto_refresh_generation.is_none()
         {
             self.last_pair_poll = Instant::now();
             self.refresh_devices(cx, false, true);
@@ -1148,30 +1164,43 @@ impl AppView {
     /// the current locale, config and dynamic lists (cameras/render drivers).
     fn sync_combos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for field in SelectField::ALL {
+            let stored = combos::value_for(self, field);
             let mut options = combos::options_for(self, field);
-            let mut selected = combos::value_for(self, field);
-            if !options.iter().any(|(value, _)| value == &selected) {
-                let keep_fallback = (field == SelectField::VdPreset && selected == "custom")
-                    || (field == SelectField::CameraId && self.active_camera_caps().is_none());
-                if keep_fallback {
-                    options.push((
-                        selected.clone(),
-                        combos::fallback_label(self, field, &selected),
-                    ));
-                } else if let Some((value, _)) = options.first().cloned() {
-                    // Capability filters changed: replace a stale persisted
-                    // value with the first supported option instead of
-                    // offering an obsolete choice.
-                    if value != selected {
-                        self.apply_field_select(field.key(), &value);
-                        self.mark_config_dirty();
-                        selected = value;
+            let mut selected = stored.clone();
+            if !options.iter().any(|(value, _)| value == &stored) {
+                let keep_fallback = match field {
+                    SelectField::VdPreset => stored == "custom",
+                    SelectField::CameraId => self.active_camera_caps().is_none(),
+                    SelectField::Renderer => {
+                        !self.scrcpy_checked_once
+                            && validate::render_driver(Some(stored.as_str())).is_ok()
                     }
+                    SelectField::Fps => {
+                        !stored.is_empty()
+                            && stored
+                                .parse::<u32>()
+                                .ok()
+                                .is_some_and(|value| validate::fps(Some(value)).is_ok())
+                    }
+                    SelectField::CameraAspect => {
+                        validate::camera_aspect_ratio(Some(stored.as_str())).is_ok()
+                    }
+                    SelectField::MicBitrate => stored
+                        .parse::<u32>()
+                        .ok()
+                        .is_some_and(|value| validate::mic_bitrate(Some(value)).is_ok()),
+                    _ => false,
+                };
+                if keep_fallback {
+                    options.push((stored.clone(), combos::fallback_label(self, field, &stored)));
+                } else if let Some((value, _)) = options.first().cloned() {
+                    // The stored preference is unsupported right now. Show the
+                    // first valid option without overwriting the preference;
+                    // `effective_config` strips it for the start request and
+                    // switching devices restores it when supported again.
+                    selected = value;
                 } else {
-                    options.push((
-                        selected.clone(),
-                        combos::fallback_label(self, field, &selected),
-                    ));
+                    options.push((stored.clone(), combos::fallback_label(self, field, &stored)));
                 }
             }
             let signature = format!("{}|{}|{:?}", self.i18n.locale().code(), selected, options);
@@ -1284,6 +1313,10 @@ impl AppView {
 
     pub fn modal_focus_handle(&self, kind: ModalKind) -> &FocusHandle {
         self.modals.handle(kind)
+    }
+
+    pub fn settings_focus_handle(&self) -> &FocusHandle {
+        &self.settings_focus
     }
 
     /// The element that receives initial focus for a modal, mirroring the
@@ -1493,8 +1526,9 @@ impl AppView {
                 .map(|d| d.as_millis() as u64)
                 .unwrap_or(0),
         };
+        let label = self.friendly_name(device);
         self.notifications
-            .notify(notification, device, "", &self.i18n, ctx);
+            .notify_labeled(notification, device, &label, "", &self.i18n, ctx);
     }
 
     pub fn set_notifications_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
@@ -1654,14 +1688,20 @@ impl AppView {
     pub fn refresh_devices(&mut self, cx: &mut Context<Self>, manual: bool, silent: bool) {
         // Mirrors the Svelte refresh lease: a manual/auto-settled refresh owns
         // discovery while it is running, and a manual refresh is skipped while
-        // busy instead of orphaning the busy state.
+        // busy instead of orphaning the busy state. Non-manual polls also
+        // coalesce so a slow adb spawn cannot overlap another automatic poll.
         if self.is_refreshing {
+            return;
+        }
+        if !manual && self.auto_refresh_generation.is_some() {
             return;
         }
         let generation = self.begin_device_request();
         if manual {
             self.manual_refresh_generation = Some(generation);
             self.sync_refreshing();
+        } else {
+            self.auto_refresh_generation = Some(generation);
         }
         let tx = self.ui_tx.clone();
         let path = self.custom_path();
@@ -1788,6 +1828,9 @@ impl AppView {
             self.manual_refresh_generation = None;
             self.sync_refreshing();
         }
+        if !manual && self.auto_refresh_generation == Some(generation) {
+            self.auto_refresh_generation = None;
+        }
         // Ignore responses from superseded requests so a slow poll cannot
         // overwrite a newer manual refresh or connection result.
         if generation != self.device_request_generation {
@@ -1823,12 +1866,10 @@ impl AppView {
             }
             if self.has_device_baseline {
                 for device in &added {
-                    let name = self.friendly_name(device);
-                    self.notify(CoreNotification::DeviceAdded, &name);
+                    self.notify(CoreNotification::DeviceAdded, device);
                 }
                 for device in &removed {
-                    let name = self.friendly_name(device);
-                    self.notify(CoreNotification::DeviceRemoved, &name);
+                    self.notify(CoreNotification::DeviceRemoved, device);
                 }
             } else {
                 self.has_device_baseline = true;
@@ -1872,6 +1913,12 @@ impl AppView {
             self.device_capabilities.clear();
             self.capabilities_in_flight.clear();
             self.capabilities_next_at.clear();
+            if !self.active_device.is_empty() || !self.config.device.is_empty() {
+                self.active_device.clear();
+                self.config.device.clear();
+                self.state.set_active_device(None);
+                self.mark_config_dirty();
+            }
             if !silent {
                 let message = list.message.unwrap_or_else(|| "unknown error".into());
                 let line = self.trf("logs.discoveryError", &[("error", &message)]);
@@ -2176,7 +2223,7 @@ impl AppView {
     }
 
     pub fn pair_device(&mut self, ip: String, code: String, cx: &mut Context<Self>) {
-        if ip.is_empty() || code.is_empty() || self.pairing {
+        if ip.is_empty() || code.is_empty() || self.pairing || self.is_refreshing {
             return;
         }
         self.pairing = true;
@@ -2300,11 +2347,10 @@ impl AppView {
         } else {
             self.device_request_generation
         };
-        let tx = self.ui_tx.clone();
+        let refresh_tx = self.ui_tx.clone();
         let rt = self.rt.clone();
         let state = self.state.clone();
         let path = self.custom_path();
-        let refresh_tx = tx.clone();
         rt.spawn(async move {
             let _ = devices::kill_adb(&state.events, path.clone()).await;
             if !refresh {
@@ -2324,7 +2370,6 @@ impl AppView {
                 generation,
             });
         });
-        let _ = tx;
         cx.notify();
     }
 
@@ -2543,6 +2588,8 @@ impl AppView {
         let line = self.trf("logs.runningScrcpyArg", &[("arg", &arg)]);
         self.logs
             .add(line, Some(openscrcpy_core::logs::LogLevel::System));
+        self.list_options_generation = self.list_options_generation.wrapping_add(1);
+        let generation = self.list_options_generation;
         let tx = self.ui_tx.clone();
         let rt = self.rt.clone();
         let path = self.custom_path();
@@ -2552,12 +2599,39 @@ impl AppView {
                 device,
                 arg,
                 result,
+                generation,
             });
         });
         cx.notify();
     }
 
-    fn handle_list_options(&mut self, device: String, arg: String, res: CommandResult) {
+    fn handle_list_options(
+        &mut self,
+        device: String,
+        arg: String,
+        res: CommandResult,
+        generation: u64,
+    ) {
+        if generation != self.list_options_generation {
+            return;
+        }
+        if !res.success {
+            if let Some(message) = &res.message {
+                let line = self.trf("logs.genericError", &[("error", message)]);
+                self.logs
+                    .add(line, Some(openscrcpy_core::logs::LogLevel::Err));
+            }
+            if arg == "--list-cameras" {
+                if let Some(caps) = self.device_capabilities.get_mut(&device) {
+                    caps.cameras = None;
+                    caps.cameras_probed = false;
+                }
+                self.capabilities_next_at
+                    .insert(device, Instant::now() + Duration::from_secs(15));
+                self.reconcile_with_capabilities_quiet();
+            }
+            return;
+        }
         if let Some(output) = &res.output {
             for line in output.split('\n') {
                 if !line.is_empty() {
@@ -2573,27 +2647,24 @@ impl AppView {
                             Some(openscrcpy_core::logs::LogLevel::Warn),
                         );
                     }
-                    self.device_capabilities
-                        .entry(device.clone())
-                        .or_default()
-                        .cameras = Some(cameras);
-                    self.device_capabilities
-                        .entry(device)
-                        .or_default()
-                        .cameras_probed = true;
+                    let entry = self.device_capabilities.entry(device.clone()).or_default();
+                    entry.cameras = Some(cameras);
+                    entry.cameras_probed = true;
+                    self.capabilities_next_at.remove(&device);
                 } else {
                     self.logs.add(
                         self.tr("logs.noCamerasParsed"),
                         Some(openscrcpy_core::logs::LogLevel::Warn),
                     );
+                    if let Some(caps) = self.device_capabilities.get_mut(&device) {
+                        caps.cameras = None;
+                        caps.cameras_probed = false;
+                    }
+                    self.capabilities_next_at
+                        .insert(device, Instant::now() + Duration::from_secs(15));
                 }
                 self.reconcile_with_capabilities_quiet();
             }
-        } else if arg == "--list-cameras" && !res.success {
-            if let Some(caps) = self.device_capabilities.get_mut(&device) {
-                caps.cameras = None;
-            }
-            self.reconcile_with_capabilities_quiet();
         } else if let Some(message) = res.message {
             let line = self.trf("logs.genericError", &[("error", &message)]);
             self.logs
@@ -2641,7 +2712,7 @@ impl AppView {
     }
 
     fn perform_start(&mut self, cx: &mut Context<Self>) {
-        if self.active_device.is_empty() {
+        if self.active_device.is_empty() || self.is_starting {
             return;
         }
         let device = self.active_device.clone();
@@ -2706,6 +2777,8 @@ impl AppView {
 
     // ── Engine, downloads and updates ────────────────────────────────────
     pub fn check_scrcpy(&mut self, cx: &mut Context<Self>, custom_path: Option<String>) {
+        self.scrcpy_check_generation = self.scrcpy_check_generation.wrapping_add(1);
+        let generation = self.scrcpy_check_generation;
         let tx = self.ui_tx.clone();
         let rt = self.rt.clone();
         let path = custom_path.or_else(|| self.config.scrcpy_path.clone());
@@ -2746,6 +2819,7 @@ impl AppView {
                 status,
                 drivers,
                 capabilities,
+                generation,
             });
         });
         cx.notify();
@@ -2756,8 +2830,12 @@ impl AppView {
         status: DownloadStatus,
         drivers: Option<RenderDriverSupport>,
         capabilities: Option<Capabilities>,
+        generation: u64,
         cx: &mut Context<Self>,
     ) {
+        if generation != self.scrcpy_check_generation {
+            return;
+        }
         let found = status.found;
         self.scrcpy_status = status;
         self.scrcpy_checked_once = true;
@@ -2781,7 +2859,7 @@ impl AppView {
             self.onboarding_open = true;
         }
         if found {
-            self.check_scrcpy_update(true, cx);
+            self.check_scrcpy_update(false, cx);
         }
         self.reconcile_with_capabilities(cx);
         self.ensure_device_capabilities();
@@ -2944,10 +3022,9 @@ impl AppView {
     ) {
         match result {
             Ok(Some(info)) => {
-                let previous = self.app_update.as_ref().map(|u| u.latest.clone());
                 let latest = info.latest.clone();
                 self.app_update = Some(info.clone());
-                if previous.as_deref() != Some(latest.as_str()) {
+                if self.last_notified_update.as_deref() != Some(latest.as_str()) {
                     let ctx = NotifyContext {
                         enabled: self.notifications_enabled,
                         in_background: !self.window_active,
@@ -2956,13 +3033,15 @@ impl AppView {
                             .map(|d| d.as_millis() as u64)
                             .unwrap_or(0),
                     };
-                    self.notifications.notify(
+                    if self.notifications.notify(
                         CoreNotification::UpdateAvailable,
                         "",
                         &latest,
                         &self.i18n,
                         ctx,
-                    );
+                    ) {
+                        self.last_notified_update = Some(latest);
+                    }
                 }
                 if !silent {
                     self.open_app_update_modal(info);
@@ -3129,12 +3208,14 @@ impl AppView {
             return;
         }
         self.scrcpy_update_checked = Some(key.clone());
+        self.scrcpy_update_generation = self.scrcpy_update_generation.wrapping_add(1);
+        let generation = self.scrcpy_update_generation;
         let tx = self.ui_tx.clone();
         let rt = self.rt.clone();
         let path = self.config.scrcpy_path.clone();
         rt.spawn(async move {
             let value = binaries::check_scrcpy_update(path).await;
-            let _ = tx.send(UiMessage::ScrcpyUpdate(value));
+            let _ = tx.send(UiMessage::ScrcpyUpdate { value, generation });
         });
         cx.notify();
     }
@@ -3152,7 +3233,15 @@ impl AppView {
         self.download_scrcpy(cx);
     }
 
-    fn handle_scrcpy_update(&mut self, value: serde_json::Value, cx: &mut Context<Self>) {
+    fn handle_scrcpy_update(
+        &mut self,
+        value: serde_json::Value,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        if generation != self.scrcpy_update_generation {
+            return;
+        }
         if value["update_available"].as_bool().unwrap_or(false) {
             let local = value["local_version"].as_str().unwrap_or("unknown");
             let latest = value["latest_version"].as_str().unwrap_or("unknown");
@@ -3541,6 +3630,12 @@ impl AppView {
             }
         } else {
             self.running_devices.retain(|d| d != &device);
+            if self.started_mode_by_device.contains_key(&device) {
+                let running_still = self.running_devices.contains(&device);
+                if !running_still {
+                    self.started_mode_by_device.remove(&device);
+                }
+            }
             self.audio_status.remove(&device);
             self.mic_routes.remove(&device);
             self.mic_levels.remove(&device);
@@ -3591,14 +3686,17 @@ impl AppView {
                     status,
                     drivers,
                     capabilities,
-                } => self.handle_scrcpy_checked(status, drivers, capabilities, cx),
+                    generation,
+                } => self.handle_scrcpy_checked(status, drivers, capabilities, generation, cx),
                 UiMessage::DeviceCapabilities {
                     device,
                     generation,
                     capabilities,
                 } => self.handle_device_capabilities(device, generation, capabilities, cx),
                 UiMessage::DownloadDone(result) => self.handle_download_done(result, cx),
-                UiMessage::ScrcpyUpdate(value) => self.handle_scrcpy_update(value, cx),
+                UiMessage::ScrcpyUpdate { value, generation } => {
+                    self.handle_scrcpy_update(value, generation, cx)
+                }
                 UiMessage::AppUpdate { result, silent } => {
                     self.handle_app_update(result, silent, cx)
                 }
@@ -3611,6 +3709,7 @@ impl AppView {
                 UiMessage::StartFinished { device, result } => {
                     self.is_starting = false;
                     if let Err(error) = result {
+                        self.started_mode_by_device.remove(&device);
                         let line = self.trf("logs.failedToStartScrcpy", &[("error", &error)]);
                         self.logs
                             .add(line, Some(openscrcpy_core::logs::LogLevel::Err));
@@ -3666,7 +3765,8 @@ impl AppView {
                     device,
                     arg,
                     result,
-                } => self.handle_list_options(device, arg, result),
+                    generation,
+                } => self.handle_list_options(device, arg, result, generation),
                 UiMessage::TerminalResult(result) => self.handle_terminal_result(result),
                 UiMessage::Reconnect { ip, success } => {
                     self.reconnect_in_flight.remove(&ip);

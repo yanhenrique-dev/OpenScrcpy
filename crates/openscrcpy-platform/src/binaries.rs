@@ -33,9 +33,15 @@ pub fn get_binary_path(name: &str, custom_folder: Option<String>) -> String {
     if let Some(folder) = custom_folder
         && !folder.trim().is_empty()
     {
-        let full_path = Path::new(&folder).join(&binary_filename);
-        if is_file(&full_path) {
-            return full_path.to_string_lossy().to_string();
+        let folder_path = Path::new(folder.trim());
+        if folder_path.is_absolute()
+            && let Ok(canonical) = folder_path.canonicalize()
+            && canonical.is_dir()
+        {
+            let full_path = canonical.join(&binary_filename);
+            if is_file(&full_path) {
+                return full_path.to_string_lossy().to_string();
+            }
         }
     }
 

@@ -249,6 +249,7 @@
     "virtualDisplayName": "Имя дисплея",
     "virtualDisplayNameTooltip": "Имя виртуального дисплея (scrcpy 5.1+). Оставьте пустым для стандартного имени scrcpy (\"scrcpy\").",
     "backgroundColorNone": "По умолчанию",
+    "backgroundColorInvalid": "Используйте #RGB или #RRGGBB.",
     "badgeNew": "НОВОЕ",
     "cameraControls": "Параметры камеры",
     "ignoreEncoderConstraints": "Игнорировать ограничения энкодера",

@@ -233,8 +233,12 @@ impl TrayController {
         }
         #[cfg(not(target_os = "linux"))]
         {
-            let _ = (enabled, labels, events);
-            Err("system tray is not implemented on this platform yet".to_string())
+            let _ = (labels, events);
+            if enabled {
+                Err("system tray is not implemented on this platform yet".to_string())
+            } else {
+                Ok(())
+            }
         }
     }
 }

@@ -312,6 +312,9 @@ async fn mock_missing_scrcpy_binary_reports_start_failure_without_session() {
     let log_dir = base.join("logs");
     fs::create_dir_all(&log_dir).unwrap();
     plant_adb(&base, &log_dir.join("adb.log"));
+    // Make the custom folder hermetic even on hosts where a real scrcpy is
+    // installed in PATH: the non-executable placeholder makes the spawn fail.
+    fs::write(base.join("scrcpy"), b"not an executable").unwrap();
     let state = state_for(&base);
     let events = collect_events(&state);
     let config = ScrcpyConfig {
@@ -324,7 +327,9 @@ async fn mock_missing_scrcpy_binary_reports_start_failure_without_session() {
         .await
         .expect_err("spawn failure is returned to the caller");
     assert!(
-        error.contains("No such file") || error.contains("scrcpy"),
+        error.contains("No such file")
+            || error.contains("Permission denied")
+            || error.contains("scrcpy"),
         "diagnostic error: {error}"
     );
     wait_until(Duration::from_secs(5), || {

@@ -238,23 +238,47 @@ pub fn apply_android_audio_gate(
     config: &mut ScrcpyConfig,
     sdk: Option<u32>,
 ) -> Result<Option<String>, String> {
-    let Some(sdk) = sdk.filter(|sdk| !android_supports_audio(*sdk)) else {
+    let Some(sdk) = sdk else {
         return Ok(None);
     };
-    if !session_audio_enabled(config) {
+    if !android_supports_audio(sdk) {
+        if !session_audio_enabled(config) {
+            return Ok(None);
+        }
+        if config.session_mode == "mic" {
+            return Err(format!(
+                "Microphone bridge requires Android 11 or newer (device reports SDK {}).",
+                sdk
+            ));
+        }
+        config.audio_enabled = Some(false);
+        return Ok(Some(format!(
+            "[AUDIO] Android SDK {} does not support audio forwarding (Android 11+ required); starting without audio.",
+            sdk
+        )));
+    }
+    if !session_audio_enabled(config) || config.session_mode != "mirror" {
         return Ok(None);
     }
-    if config.session_mode == "mic" {
-        return Err(format!(
-            "Microphone bridge requires Android 11 or newer (device reports SDK {}).",
+    let source = config
+        .mirror_audio_source
+        .as_deref()
+        .unwrap_or("output")
+        .trim()
+        .to_string();
+    if source == "playback" && sdk < crate::device_caps::MIN_PLAYBACK_AUDIO_ANDROID_SDK {
+        config.mirror_audio_source = Some("output".to_string());
+        config.audio_dup = Some(false);
+        return Ok(Some(format!(
+            "[AUDIO] Android SDK {} does not support playback audio capture (Android 13+ required); using device output instead.",
             sdk
-        ));
+        )));
     }
-    config.audio_enabled = Some(false);
-    Ok(Some(format!(
-        "[AUDIO] Android SDK {} does not support audio forwarding (Android 11+ required); starting without audio.",
-        sdk
-    )))
+    if sdk < crate::device_caps::MIN_PLAYBACK_AUDIO_ANDROID_SDK && config.audio_dup.unwrap_or(false)
+    {
+        config.audio_dup = Some(false);
+    }
+    Ok(None)
 }
 
 /// Enforces the Android version floors required by scrcpy modes before
@@ -412,6 +436,7 @@ pub fn wants_virtual_mic(config: &ScrcpyConfig) -> bool {
 
 pub fn validate_scrcpy_config(config: &ScrcpyConfig) -> Result<(), String> {
     validate::device(&config.device)?;
+    validate::scrcpy_path(config.scrcpy_path.as_deref())?;
     validate::video_codec(config.codec.as_deref())?;
     validate::audio_codec(config.audio_codec.as_deref())?;
     validate::mirror_audio_source(config.mirror_audio_source.as_deref())?;
@@ -740,8 +765,12 @@ pub fn build_scrcpy_args(
 /// Screen-off sessions are the only ones where scrcpy must power the device
 /// on and then off again.
 pub fn wakes_before_screen_off(config: &ScrcpyConfig) -> bool {
+    let pure_hid = config.session_mode == "mirror"
+        && config.otg_pure.unwrap_or(false)
+        && (config.hid_keyboard.unwrap_or(false) || config.hid_mouse.unwrap_or(false));
     config.turn_off.unwrap_or(false)
         && !config.device.is_empty()
+        && !pure_hid
         && matches!(config.session_mode.as_str(), "mirror" | "desktop")
 }
 
@@ -797,12 +826,17 @@ pub fn reserve_mic_sink_user(users: &AtomicUsize) {
 /// Releases one user. Returns true when the caller must unload the sink
 /// because this was the last one; never underflows on a stray release.
 pub fn release_mic_sink_user(users: &AtomicUsize) -> bool {
-    let current = users.load(Ordering::Relaxed);
-    if current == 0 {
-        return false;
+    let mut current = users.load(Ordering::Acquire);
+    loop {
+        if current == 0 {
+            return false;
+        }
+        match users.compare_exchange_weak(current, current - 1, Ordering::AcqRel, Ordering::Acquire)
+        {
+            Ok(_) => return current == 1,
+            Err(observed) => current = observed,
+        }
     }
-    users.store(current - 1, Ordering::Relaxed);
-    current == 1
 }
 
 /// True when a `pactl list sink-inputs` block belongs to the scrcpy process
@@ -1064,6 +1098,11 @@ mod tests {
         }
         config.session_mode = "desktop".to_string();
         assert!(wakes_before_screen_off(&config));
+        let mut pure = base_config("mirror");
+        pure.turn_off = Some(true);
+        pure.otg_pure = Some(true);
+        pure.hid_keyboard = Some(true);
+        assert!(!wakes_before_screen_off(&pure));
     }
 
     #[test]
@@ -1536,6 +1575,32 @@ mod tests {
         let args = build_scrcpy_args(&mirror, None, None);
         assert!(args.contains(&"--no-audio".to_string()));
         assert!(!args.iter().any(|arg| arg.starts_with("--audio-codec")));
+    }
+
+    #[test]
+    fn android_playback_audio_and_dup_require_android_13() {
+        let mut config = base_config("mirror");
+        config.mirror_audio_source = Some("playback".to_string());
+        config.audio_dup = Some(true);
+        config.require_audio = Some(true);
+
+        let message = apply_android_audio_gate(&mut config, Some(32))
+            .unwrap()
+            .expect("Android 12 should fall back from playback");
+        assert!(message.contains("Android 13"));
+        assert_eq!(config.mirror_audio_source.as_deref(), Some("output"));
+        assert_eq!(config.audio_dup, Some(false));
+        assert!(config.require_audio.unwrap_or(false));
+
+        let mut config = base_config("mirror");
+        config.mirror_audio_source = Some("playback".to_string());
+        config.audio_dup = Some(true);
+        assert_eq!(
+            apply_android_audio_gate(&mut config, Some(33)).unwrap(),
+            None
+        );
+        assert_eq!(config.mirror_audio_source.as_deref(), Some("playback"));
+        assert_eq!(config.audio_dup, Some(true));
     }
 
     #[test]

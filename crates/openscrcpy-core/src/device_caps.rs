@@ -166,13 +166,17 @@ impl DeviceCapabilities {
 /// Parses the output of:
 /// `adb shell "getprop ro.build.version.sdk; getprop ro.build.version.release"`.
 pub fn parse_android_props(output: &str) -> (Option<u32>, Option<String>) {
-    let mut lines = output
+    let lines: Vec<&str> = output
         .lines()
-        .map(|line| line.trim().trim_end_matches('\r'));
-    let sdk = lines.next().and_then(parse_android_sdk);
-    let release = lines
-        .map(str::trim)
-        .find(|line| !line.is_empty())
+        .map(|line| line.trim().trim_end_matches('\r'))
+        .filter(|line| !line.is_empty())
+        .collect();
+    let sdk_index = lines
+        .iter()
+        .position(|line| parse_android_sdk(line).is_some());
+    let sdk = sdk_index.and_then(|index| parse_android_sdk(lines[index]));
+    let release = sdk_index
+        .and_then(|index| lines.get(index + 1).copied())
         .map(|line| {
             line.strip_prefix("Android ")
                 .unwrap_or(line)
@@ -187,6 +191,14 @@ pub fn parse_android_props(output: &str) -> (Option<u32>, Option<String>) {
 /// Returns `None` when the text does not look like a camera list at all.
 pub fn parse_camera_list(output: &str, fallback_label: &str) -> Option<Vec<CameraCapability>> {
     let has_header = output.contains("List of cameras:");
+    if output
+        .lines()
+        .any(|line| line.trim().eq_ignore_ascii_case("(access denied)"))
+    {
+        // scrcpy reports `(access denied)` when the server lacks camera
+        // permission; that is an unknown/failed probe, not "no cameras".
+        return None;
+    }
     let mut cameras = Vec::new();
     for line in output.lines() {
         let trimmed = line.trim();
@@ -207,9 +219,7 @@ pub fn parse_camera_list(output: &str, fallback_label: &str) -> Option<Vec<Camer
             && let Some(camera) = parse_old_camera(rest, fallback_label)
         {
             cameras.push(camera);
-        } else if !trimmed.starts_with("List of cameras")
-            && !trimmed.starts_with("High speed")
-            && !trimmed.starts_with('-')
+        } else if trimmed.starts_with('[')
             && let Some(camera) = parse_old_camera(trimmed, fallback_label)
         {
             cameras.push(camera);
@@ -228,8 +238,8 @@ fn split_metadata(inner: &str) -> Vec<&str> {
     let mut start = 0usize;
     for (index, character) in inner.char_indices() {
         match character {
-            '[' => depth += 1,
-            ']' => depth = depth.saturating_sub(1),
+            '[' | '{' => depth += 1,
+            ']' | '}' => depth = depth.saturating_sub(1),
             ',' if depth == 0 => {
                 parts.push(inner[start..index].trim());
                 start = index + 1;
@@ -314,7 +324,9 @@ fn parse_old_camera(line: &str, fallback_label: &str) -> Option<CameraCapability
     let rest = line.strip_prefix('[')?;
     let close = rest.find(']')?;
     let id = rest[..close].trim().to_string();
-    if id.is_empty() {
+    // Legacy camera ids are integer indices; bracketed log prefixes such as
+    // `[server]` or `[ERROR]` must not be mistaken for cameras.
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
         return None;
     }
     let after = rest[close + 1..].trim_start();
@@ -363,7 +375,10 @@ fn parse_size_token(value: &str) -> Option<(u32, u32)> {
 }
 
 fn parse_u32_values(value: &str) -> Vec<u32> {
-    let inner = value.trim().trim_start_matches('[').trim_end_matches(']');
+    let inner = value
+        .trim()
+        .trim_start_matches(['[', '{'])
+        .trim_end_matches([']', '}']);
     let mut values: Vec<u32> = inner
         .split(|c: char| !c.is_ascii_digit())
         .filter_map(|token| token.parse::<u32>().ok())
@@ -375,7 +390,10 @@ fn parse_u32_values(value: &str) -> Vec<u32> {
 }
 
 fn parse_f32_pair(value: &str) -> Option<(f32, f32)> {
-    let inner = value.trim().trim_start_matches('[').trim_end_matches(']');
+    let inner = value
+        .trim()
+        .trim_start_matches(['[', '{'])
+        .trim_end_matches([']', '}']);
     let mut parts = inner.split(',').map(|part| part.trim().parse::<f32>().ok());
     let min = parts.next()??;
     let max = parts.next()??;
@@ -426,6 +444,14 @@ mod tests {
         assert_eq!(
             parse_android_props("30\nAndroid 11\n"),
             (Some(30), Some("11".to_string()))
+        );
+        assert_eq!(
+            parse_android_props("\n34\n14\n"),
+            (Some(34), Some("14".into()))
+        );
+        assert_eq!(
+            parse_android_props("warning: adb\n34\nAndroid 14\n"),
+            (Some(34), Some("14".into()))
         );
         assert_eq!(parse_android_props("not-a-number\n"), (None, None));
         assert_eq!(parse_android_props(""), (None, None));
@@ -511,8 +537,8 @@ mod tests {
     fn parses_camera_lists_including_fps_and_zoom() {
         let output = "\
 List of cameras:
-    --camera-id=0    (back, 4080x3060, fps=[15, 24, 30], zoom-range=[1.0, 8.0])
-    --camera-id=1    (front, 3264x2448, fps=[30])
+    --camera-id=0    (back, 4080x3060, fps={15, 24, 30}, zoom-range=[1.0, 8.0])
+    --camera-id=1    (front, 3264x2448, fps={30})
 ";
         let cameras = parse_camera_list(output, "Camera").expect("camera list");
         assert_eq!(cameras.len(), 2);
@@ -554,8 +580,20 @@ List of cameras:
         );
         assert_eq!(
             parse_camera_list("List of cameras:\n    (access denied)\n", "Camera"),
-            Some(Vec::new())
+            None
         );
+        assert_eq!(
+            parse_camera_list("[server] ERROR: device offline\n[ERROR] failed\n", "Camera"),
+            None
+        );
+    }
+
+    #[test]
+    fn parses_legacy_bracket_fps_format_too() {
+        let output = "List of cameras:\n    --camera-id=0 (back, 4080x3060, fps=[15, 24, 30], zoom-range=[1.0, 8.0])\n";
+        let cameras = parse_camera_list(output, "Camera").expect("camera list");
+        assert_eq!(cameras[0].fps, vec![15, 24, 30]);
+        assert_eq!(cameras[0].zoom_max, Some(8.0));
     }
 
     #[test]

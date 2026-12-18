@@ -76,6 +76,12 @@ jobs:
       - name: Check generated locale files
         run: node scripts/extract-locales.mjs --check
 
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Frontend and version-parity tests
+        run: npm test
+
       - name: Check Rust formatting
         run: cargo fmt --all --check
 

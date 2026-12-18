@@ -215,14 +215,40 @@ pub fn external_url(value: &str) -> Result<(), String> {
         return Err(format!("External URL must use HTTPS: {:?}", value));
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host = if authority.starts_with('[') {
-        authority
-            .split_once(']')
-            .map(|(host, _)| host)
-            .unwrap_or("")
+    // Userinfo (`user@host`) and backslashes let browsers reinterpret the
+    // authority; never accept them even when the prefix looks like an
+    // allowlisted host.
+    if authority.is_empty() || authority.contains('@') || authority.contains('\\') {
+        return Err(format!("Invalid external URL authority: {:?}", value));
+    }
+    let (host, port) = if let Some(bracketed) = authority.strip_prefix('[') {
+        let Some((host, after)) = bracketed.split_once(']') else {
+            return Err(format!("Invalid external URL host: {:?}", value));
+        };
+        let port = if after.is_empty() {
+            None
+        } else {
+            Some(
+                after
+                    .strip_prefix(':')
+                    .ok_or_else(|| format!("Invalid external URL port: {:?}", value))?,
+            )
+        };
+        (host, port)
     } else {
-        authority.split(':').next().unwrap_or("")
+        match authority.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        }
     };
+    if let Some(port) = port {
+        if port.is_empty()
+            || !port.chars().all(|c| c.is_ascii_digit())
+            || port.parse::<u16>().map_or(true, |p| p == 0)
+        {
+            return Err(format!("Invalid external URL port: {:?}", value));
+        }
+    }
     if host.is_empty()
         || !EXTERNAL_URL_HOSTS
             .iter()
@@ -502,6 +528,11 @@ mod tests {
         assert!(external_url("http://github.com/").is_err());
         assert!(external_url("https://github.com.evil.example/").is_err());
         assert!(external_url("https://github.com@evil.example/").is_err());
+        assert!(external_url("https://github.com:443@evil.example/").is_err());
+        assert!(external_url("https://github.com:evil@evil.example/").is_err());
+        assert!(external_url("https://github.com:99999/").is_err());
+        assert!(external_url("https://github.com:/").is_err());
+        assert!(external_url("https://github.com\\@evil.example/").is_err());
         assert!(external_url("https://evil.example/").is_err());
         assert!(external_url("file:///etc/passwd").is_err());
         assert!(external_url("https://github.com/a b").is_err());

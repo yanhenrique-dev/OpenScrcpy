@@ -8,6 +8,7 @@ use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::combobox::Combobox;
 use gpui_kit::component::tag::{Tag, TagVariant};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _, Size as ComponentSize};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -131,7 +132,7 @@ pub fn section_header_with_icon(icon: IconName, title: impl Into<SharedString>, 
         .flex()
         .items_center()
         .gap_2()
-        .pb_2()
+        .pb_1()
         .border_b_1()
         .border_color(t.border_base)
         .child(Icon::new(icon).size(px(12.)).text_color(t.text_muted))
@@ -186,29 +187,37 @@ pub fn switch_row_state(
     let label_owned: SharedString = label.into();
     let handler: SwitchHandler = std::rc::Rc::new(on_change);
 
-    let mut label_col = div().flex().flex_col().gap(px(1.)).min_w_0().child(
-        div()
-            .text_size(px(13.))
-            .line_height(px(16.))
-            .text_color(t.text_base)
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .child(label_owned.clone()),
-    );
-    if let Some(hint) = hint {
-        label_col = label_col.child(
+    let mut label_row = div()
+        .flex()
+        .flex_1()
+        .items_center()
+        .gap_2()
+        .min_w_0()
+        .child(
             div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(13.))
+                .line_height(px(16.))
+                .text_color(t.text_base)
+                .truncate()
+                .child(label_owned.clone()),
+        );
+    if let Some(hint) = hint {
+        label_row = label_row.child(
+            div()
+                .flex_none()
                 .text_size(px(10.5))
                 .line_height(px(13.))
                 .text_color(t.text_muted)
-                .overflow_hidden()
                 .whitespace_nowrap()
                 .child(hint),
         );
     }
+    let label_col = label_row;
 
     let label_handler = handler.clone();
-    let label_click = div()
+    let mut label_click = div()
         .id(ElementId::Name(format!("{id}-label").into()))
         .flex()
         .items_center()
@@ -222,6 +231,10 @@ pub fn switch_row_state(
                 label_handler(&!checked, window, cx);
             })
         });
+    if let Some(tooltip) = tooltip.clone() {
+        label_click =
+            label_click.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx));
+    }
 
     let switch_handler = handler;
     let mut switch = gpui_kit::component::switch::Switch::new(id)
@@ -239,7 +252,8 @@ pub fn switch_row_state(
         .justify_between()
         .gap_3()
         .px_2()
-        .py(px(4.))
+        .py(px(2.))
+        .min_h(px(28.))
         .rounded(px(4.))
         .when(!disabled, |this| this.hover(|style| style.bg(t.bg_input)))
         .child(label_click)
@@ -250,6 +264,7 @@ pub fn switch_row_state(
 /// so tests and layout queries can address it by its stable field id.
 pub fn combo_select(
     id: &'static str,
+    label: impl Into<SharedString>,
     state: &SelectState,
     view: &AppView,
     t: &Tokens,
@@ -258,31 +273,39 @@ pub fn combo_select(
     let search_placeholder = view.tr("common.search");
     let no_results = view.tr("common.noResults");
     let muted = t.text_muted;
-    div().id(id).test_support().w_full().min_w_0().child(
-        Combobox::new(state)
-            .w_full()
-            .min_w_0()
-            .search_placeholder(search_placeholder)
-            .placeholder("—")
-            .empty(move |_, _| {
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .py_4()
-                    .text_size(px(12.))
-                    .text_color(muted)
-                    .child(no_results.clone())
-            })
-            .px_2()
-            .h(px(32.))
-            .rounded(px(4.))
-            .bg(t.bg_input)
-            .border_color(t.border_base)
-            .text_size(px(13.))
-            .line_height(px(18.))
-            .disabled(disabled),
-    )
+    let label = label.into();
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Group)
+        .aria_label(label)
+        .w_full()
+        .min_w_0()
+        .child(
+            Combobox::new(state)
+                .w_full()
+                .min_w_0()
+                .search_placeholder(search_placeholder)
+                .placeholder("—")
+                .empty(move |_, _| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .py_4()
+                        .text_size(px(12.))
+                        .text_color(muted)
+                        .child(no_results.clone())
+                })
+                .px_2()
+                .h(px(32.))
+                .rounded(px(4.))
+                .bg(t.bg_input)
+                .border_color(t.border_base)
+                .text_size(px(13.))
+                .line_height(px(18.))
+                .disabled(disabled),
+        )
 }
 
 /// Labeled config select with its label above the combobox.
@@ -294,6 +317,7 @@ pub fn combo_row(
     t: &Tokens,
     disabled: bool,
 ) -> Div {
+    let label: SharedString = label.into();
     div()
         .flex()
         .flex_col()
@@ -306,11 +330,10 @@ pub fn combo_row(
                 .line_height(px(16.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t.text_base)
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .child(label.into()),
+                .truncate()
+                .child(label.clone()),
         )
-        .child(combo_select(id, state, view, t, disabled))
+        .child(combo_select(id, label, state, view, t, disabled))
 }
 
 /// Small caption-labeled config select used for nested session settings
@@ -331,16 +354,22 @@ pub fn combo_caption_row(
             .flex()
             .items_center()
             .gap_1()
+            .flex_none()
             .child(caption_text(label.clone(), t))
             .child(help_button(format!("{id}-help"), tooltip)),
-        None => caption_text(label, t),
+        None => div().flex_none().child(caption_text(label.clone(), t)),
     };
     div()
         .flex()
-        .flex_col()
-        .gap(px(3.))
+        .items_center()
+        .gap_2()
         .min_w_0()
         .flex_1()
         .child(label_row)
-        .child(combo_select(id, state, view, t, disabled))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(combo_select(id, label, state, view, t, disabled)),
+        )
 }

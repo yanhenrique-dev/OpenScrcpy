@@ -248,6 +248,7 @@ fn main() {
                         let store = view_for_close.read(cx).store.clone();
                         save_main_window_geometry(store.as_ref(), window);
                         view_for_close.update(cx, |view, _| view.persist_config());
+                        cx.quit();
                         true
                     });
                 });

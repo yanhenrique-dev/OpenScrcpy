@@ -253,6 +253,7 @@ languages: {
         virtualDisplayName: "Nama layar",
         virtualDisplayNameTooltip: "Nama untuk tampilan virtual (scrcpy 5.1+). Kosongkan untuk memakai nama bawaan scrcpy (\"scrcpy\").",
         backgroundColorNone: 'Bawaan',
+        backgroundColorInvalid: 'Gunakan #RGB atau #RRGGBB.',
         badgeNew: 'BARU',
         cameraControls: 'Kontrol kamera',
         // v4.1 features

@@ -8,7 +8,6 @@ use gpui_kit::component::Icon;
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
-use gpui_kit::component::separator::Separator;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{Selectable as _, Sizable as _, Size as ComponentSize};
 use gpui_kit::*;
@@ -92,8 +91,8 @@ fn modal_panel(
         .test_support()
         .flex()
         .flex_col()
-        .gap_3()
-        .p_6()
+        .gap_2()
+        .p_5()
         .w(px(width))
         .max_h(relative(0.9))
         .overflow_y_scroll()
@@ -182,7 +181,6 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                 ))
                 .child(color_tabs),
         );
-        panel = panel.child(Separator::horizontal().color(t.border_base));
 
         // scrcpy engine status + actions.
         let status_text = if view.is_downloading {
@@ -250,10 +248,8 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
         let actions = div()
             .flex_row_dir(cx)
             .items_center()
-            .justify_between()
-            .pt_2()
-            .border_t_1()
-            .border_color(t.border_base)
+            .justify_end()
+            .gap_1()
             .child(
                 Button::new("engine-select-folder")
                     .ghost()
@@ -306,7 +302,6 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
             );
         engine = engine.child(actions);
         panel = panel.child(engine);
-        panel = panel.child(Separator::horizontal().color(t.border_base));
 
         // Language picker (two-column grid keeps the panel compact).
         let locales = view.available_locales();
@@ -358,7 +353,12 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                 this.show_settings_menu = false;
                 cx.notify();
             }));
-        layer = layer.child(outside).child(panel);
+        use gpui_kit::base::FocusTrapElement as _;
+        layer = layer.child(outside).child(
+            panel
+                .focus_trap("settings-menu", view.settings_focus_handle())
+                .into_any_element(),
+        );
     }
 
     layer
@@ -376,19 +376,25 @@ fn add_onboarding_overlay(
         let mut panel = modal_panel("onboarding-panel", t, 560.)
             .aria_label(view.tr("onboarding.setupCoreComponents"));
         panel = panel.child(modal_title(view.tr("onboarding.setupCoreComponents"), t));
-        panel = panel.child(caption_text(view.tr("onboarding.coreInitialization"), t));
-        panel = panel.child(caption_text(view.tr("onboarding.introQuote"), t));
-        panel = panel.child(caption_text(view.tr("onboarding.setupCoreSubtitle"), t));
-        panel = panel.child(label_text(view.tr("onboarding.binariesAndDrivers"), t));
-        panel = panel.child(caption_text(view.tr("onboarding.binariesDescription"), t));
-        if let Some(error) = &view.download_error {
-            panel = panel.child(
-                Alert::error("onboarding-error", error.clone())
-                    .title(view.tr("onboarding.downloadFailed"))
-                    .with_size(ComponentSize::XSmall),
-            );
-        }
         if !ready {
+            panel = panel.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(caption_text(view.tr("onboarding.coreInitialization"), t))
+                    .child(caption_text(view.tr("onboarding.introQuote"), t))
+                    .child(caption_text(view.tr("onboarding.setupCoreSubtitle"), t)),
+            );
+            panel = panel.child(label_text(view.tr("onboarding.binariesAndDrivers"), t));
+            panel = panel.child(caption_text(view.tr("onboarding.binariesDescription"), t));
+            if let Some(error) = &view.download_error {
+                panel = panel.child(
+                    Alert::error("onboarding-error", error.clone())
+                        .title(view.tr("onboarding.downloadFailed"))
+                        .with_size(ComponentSize::XSmall),
+                );
+            }
             panel = panel.child(
                 Button::new("onboarding-download")
                     .primary()
@@ -519,38 +525,43 @@ fn add_help_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Context
             modal_panel("help-panel", t, 480.).aria_label(view.tr("header.manualSetupGuide"));
         panel = panel.child(modal_title(view.tr("header.manualSetupGuide"), t));
         panel = panel.child(caption_text(view.tr("header.manualSetupIntro"), t));
-        panel = panel.child(caption_text(
-            format!(
-                "1. {} {}",
-                view.tr("header.manualStep1"),
-                view.tr("header.manualStep1Link")
-            ),
-            t,
-        ));
-        panel = panel.child(caption_text(
-            format!("2. {}", view.tr("header.manualStep2")),
-            t,
-        ));
-        panel = panel.child(caption_text(
-            format!(
-                "3. {} {} {}",
-                view.tr("header.manualStep3Before"),
-                view.tr("header.manualStep3Browse"),
-                view.tr("header.manualStep3After")
-            ),
-            t,
-        ));
-        panel = panel.child(caption_text(
-            format!(
-                "4. {} {} {}",
-                view.tr("header.manualStep4Before"),
-                view.tr("header.manualStep4Executable"),
-                view.tr("header.manualStep4After")
-            ),
-            t,
-        ));
+        panel = panel.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(caption_text(
+                    format!(
+                        "1. {} {}",
+                        view.tr("header.manualStep1"),
+                        view.tr("header.manualStep1Link")
+                    ),
+                    t,
+                ))
+                .child(caption_text(
+                    format!("2. {}", view.tr("header.manualStep2")),
+                    t,
+                ))
+                .child(caption_text(
+                    format!(
+                        "3. {} {} {}",
+                        view.tr("header.manualStep3Before"),
+                        view.tr("header.manualStep3Browse"),
+                        view.tr("header.manualStep3After")
+                    ),
+                    t,
+                ))
+                .child(caption_text(
+                    format!(
+                        "4. {} {} {}",
+                        view.tr("header.manualStep4Before"),
+                        view.tr("header.manualStep4Executable"),
+                        view.tr("header.manualStep4After")
+                    ),
+                    t,
+                )),
+        );
         panel = panel.child(caption_text(view.tr("header.manualNote"), t));
-        panel = panel.child(Separator::horizontal().color(t.border_base));
         panel = panel.child(
             div()
                 .flex_row_dir(cx)
@@ -593,7 +604,23 @@ fn add_about_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
             modal_panel("about-panel", t, 460.).aria_label(view.tr("header.aboutTitle"));
         panel = panel
             .child(modal_title(view.tr("header.aboutTitle"), t))
-            .child(caption_text(format!("OpenScrcpy V{}", view.app_version), t))
+            .child(
+                div()
+                    .flex_row_dir(cx)
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(caption_text(format!("OpenScrcpy V{}", view.app_version), t))
+                    .child(
+                        Button::new("about-check-update")
+                            .ghost()
+                            .compact()
+                            .label(view.tr("header.checkAppUpdate"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.check_app_update(cx, false);
+                            })),
+                    ),
+            )
             .child(caption_text(view.tr("header.aboutDescription"), t));
         panel = panel.child(
             div()
@@ -638,26 +665,27 @@ fn add_about_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                 ),
         );
         panel = panel.child(
-            Button::new("about-check-update")
-                .ghost()
-                .label(view.tr("header.checkAppUpdate"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.check_app_update(cx, false);
-                })),
-        );
-        panel = panel.child(Separator::horizontal().color(t.border_base));
-        panel = panel.child(caption_text(view.tr("header.aboutLicense"), t));
-        panel = panel.child(
-            div().flex_row_dir(cx).justify_flex_end().child(
-                Button::new("about-close")
-                    .primary()
-                    .label(view.tr("header.gotIt"))
-                    .track_focus(&view.about_action_focus)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.show_about = false;
-                        cx.notify();
-                    })),
-            ),
+            div()
+                .flex_row_dir(cx)
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(caption_text(view.tr("header.aboutLicense"), t)),
+                )
+                .child(
+                    Button::new("about-close")
+                        .primary()
+                        .label(view.tr("header.gotIt"))
+                        .track_focus(&view.about_action_focus)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_about = false;
+                            cx.notify();
+                        })),
+                ),
         );
         layer = layer.child(backdrop().child(trap_modal(view, ModalKind::About, panel)));
     }
@@ -715,7 +743,6 @@ fn add_alert_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
             panel = panel.child(caption_text(detail.clone(), t));
         }
         if alert.progress.is_none() {
-            panel = panel.child(Separator::horizontal().color(t.border_base));
             let mut buttons = div()
                 .flex_row_dir(cx)
                 .items_center()

@@ -219,15 +219,21 @@ pub fn verify_app_update_signature(
 /// The file that should be replaced by an in-place update: the backing
 /// AppImage when present, otherwise the current executable.
 pub fn current_update_target() -> Result<PathBuf, String> {
-    #[cfg(target_os = "linux")]
-    if let Some(path) = std::env::var_os("APPIMAGE") {
-        let path = PathBuf::from(path);
-        if path.is_file() {
-            return Ok(path);
-        }
-    }
     let exe = std::env::current_exe()
         .map_err(|error| format!("Could not locate the current executable: {error}"))?;
+    #[cfg(target_os = "linux")]
+    if exe.to_string_lossy().contains("/.mount_") {
+        if let Some(path) = std::env::var_os("APPIMAGE") {
+            let path = PathBuf::from(path);
+            if path.is_absolute() && path.is_file() {
+                return Ok(path);
+            }
+        }
+        return Err(
+            "Could not determine the AppImage path; download the update from the releases page."
+                .to_string(),
+        );
+    }
     if exe.to_string_lossy().contains("/.mount_") {
         return Err(
             "Could not determine the AppImage path; download the update from the releases page."

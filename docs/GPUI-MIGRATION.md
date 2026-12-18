@@ -35,6 +35,7 @@ scripts/
   extract-locales.mjs          src/i18n/locales/*.ts -> core/locales/*.json
 docs/GPUI-MIGRATION.md         this document
 docs/GPUI-OPTIONS-AUDIT.md   option-by-option audit + device capability gating
+docs/GPUI-COMPONENT-AUDIT.md component-by-component audit and refinements
 ```
 
 `src-tauri` remains a separate Cargo package and is excluded from the root
@@ -53,8 +54,8 @@ the workspace build stays independent.
 
 Validated in the Rust 1.98.0 toolchain on Linux:
 
-- `cargo test --workspace`: **190 tests passing**
-  (116 core + 39 platform [35 unit + 4 mock-binary integration] + 35 GPUI
+- `cargo test --workspace`: **202 tests passing**
+  (125 core + 39 platform [35 unit + 4 mock-binary integration] + 38 GPUI
   UI/unit tests).
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 - `cargo check -p openscrcpy-gpui` (without test-support) and
@@ -126,7 +127,7 @@ Locale JSON files under `crates/openscrcpy-core/locales/` are generated from
 | Events | `events.rs`: typed `AppEvent` bus replacing Tauri `emit`/`listen` (logs, status/download, audio status, window position, mic route/level) |
 | Paths/storage | `paths.rs` (XDG/standard dirs), `storage.rs` (`FileStore` JSON key/value store with atomic writes) |
 | Binaries/engine | `binaries.rs`: binary resolution, `check_scrcpy`, `list_scrcpy_options`, render drivers, local/latest version + update check, SHA-256 verified download/install with swap/backup, external URL allowlist opener, report save |
-| Devices | `devices.rs`: `get_devices`, mDNS services, `adb_connect` (with stale-connection retry), `adb_pair`, `adb_shell`, `kill_adb`, `goto_wireless`, `run_terminal_command`, `push_file`, `install_apk` |
+| Devices | `devices.rs`: `get_devices`, mDNS services, `adb_connect` (stale-connection retry is driven by `app.rs`), `adb_pair`, `adb_shell`, `kill_adb`, `goto_wireless`, `run_terminal_command`, `push_file`, `install_apk` |
 | Sessions | `session.rs`: `run_scrcpy` (validation, capability/SDK gates, replacement, cancellation, wake-before-screen-off, mic sink reservation, stream readers), monitor loop with audio codec fallback chain, stop with fresh window capture, app-exit teardown |
 | Microphone (Linux) | `mic.rs`: `pactl` sink create/unload (RNNoise fallback), default input save/restore, route watcher, `parec` RMS level meter |
 | Window/process | `window.rs`: position capture (xdotool/KWin/Windows/macOS), recentre, display wake, graceful/forced termination, force kill; `kwin.rs`: KWin D-Bus position service and scripts |
@@ -156,10 +157,12 @@ Locale JSON files under `crates/openscrcpy-core/locales/` are generated from
   select (resolution, codec, FPS, rotation, camera/aspect, renderer, mic
   source/bitrate/codec, virtual-display preset, audio codec/source) plus the
   localized option/value builders synchronised from `AppView::sync_combos`.
-- `widgets.rs` — cards/panels/insets, labels, switch rows (with disabled
-  state), GPUI Kit `Combobox` wrappers (`combo_select`, `combo_row`,
-  `combo_caption_row`), status `Tag` (`status_tag`), `Alert` inline errors
-  (`inline_error`) and shared modal titles.
+- `widgets.rs` — cards/panels/insets, labels, compact one-line switch rows
+  (inline hint + label tooltip, disabled state), labeled GPUI Kit `Combobox`
+  wrappers (`combo_select`, `combo_row`, inline `combo_caption_row`), status
+  `Tag` (`status_tag`), `Alert` inline errors (`inline_error`) and shared
+  modal titles. Refinement rules live in the always-loaded
+  `.opencode/skills/ui-refinement/SKILL.md` skill.
 - Views: `header.rs`, `sidebar.rs` (device groups, transport switch, mDNS
   pairing, history, file drop), `control_panel.rs` (mode tabs + mirror/camera/
   desktop/mic panels, performance grid, bitrate/zoom sliders, start/stop),

@@ -210,12 +210,7 @@ pub fn find_wlan_ipv4(text: &str) -> Option<String> {
             continue;
         };
         let candidate = raw.split('/').next().unwrap_or("");
-        let segs: Vec<&str> = candidate.split('.').collect();
-        let is_v4 = segs.len() == 4
-            && segs
-                .iter()
-                .all(|s| !s.is_empty() && s.len() <= 3 && s.chars().all(|c| c.is_ascii_digit()));
-        if is_v4 {
+        if candidate.parse::<std::net::Ipv4Addr>().is_ok() {
             return Some(candidate.to_string());
         }
     }

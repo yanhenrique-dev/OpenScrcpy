@@ -57,6 +57,12 @@ jobs:
       - name: Check generated locale files
         run: node scripts/extract-locales.mjs --check
 
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Frontend and version-parity tests
+        run: npm test
+
       - name: Cache Rust
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

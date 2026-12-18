@@ -10,6 +10,7 @@ pub const MAX_TERMINAL_OUTPUT_BYTES: usize = 256 * 1024;
 pub fn split_args(s: &str) -> Result<Vec<String>, String> {
     let mut args = Vec::new();
     let mut current = String::new();
+    let mut token_started = false;
     let mut quote: Option<char> = None;
     let mut chars = s.chars();
 
@@ -20,27 +21,35 @@ pub fn split_args(s: &str) -> Result<Vec<String>, String> {
                 current.push(chars.next().unwrap());
             }
             Some(_) => current.push(c),
-            None if c == '"' || c == '\'' => quote = Some(c),
+            None if c == '"' || c == '\'' => {
+                token_started = true;
+                quote = Some(c);
+            }
             None if c == '\\'
                 && matches!(
                     chars.clone().next(),
                     Some(n) if n.is_whitespace() || n == '"' || n == '\''
                 ) =>
             {
+                token_started = true;
                 current.push(chars.next().unwrap());
             }
             None if c.is_whitespace() => {
-                if !current.is_empty() {
+                if token_started {
                     args.push(std::mem::take(&mut current));
+                    token_started = false;
                 }
             }
-            None => current.push(c),
+            None => {
+                token_started = true;
+                current.push(c);
+            }
         }
     }
     if let Some(q) = quote {
         return Err(format!("Unclosed {} quote", q));
     }
-    if !current.is_empty() {
+    if token_started {
         args.push(current);
     }
     Ok(args)
@@ -117,6 +126,15 @@ pub fn parse_shell_var_int(text: &str, key: &str) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_args_preserves_empty_quoted_arguments() {
+        assert_eq!(
+            split_args("push \"\" /sdcard/Download/").unwrap(),
+            vec!["push", "", "/sdcard/Download/"]
+        );
+        assert_eq!(split_args("adb shell input text ''").unwrap().len(), 5);
+    }
 
     #[test]
     fn split_args_supports_quotes_and_escapes() {

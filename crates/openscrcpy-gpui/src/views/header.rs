@@ -75,8 +75,13 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> TitleBar
             .selected(view.show_settings_menu)
             .tooltip(settings_label.clone())
             .accessibility_label(settings_label)
-            .on_click(cx.listener(|this, _, _, cx| {
+            .on_click(cx.listener(|this, _, window, cx| {
                 this.show_settings_menu = !this.show_settings_menu;
+                if this.show_settings_menu {
+                    this.settings_focus.focus(window, cx);
+                } else {
+                    this.focus_handle.focus(window, cx);
+                }
                 cx.notify();
             })),
     );

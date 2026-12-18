@@ -258,6 +258,7 @@ export const ru: Translations = {
     virtualDisplayName: "Имя дисплея",
     virtualDisplayNameTooltip: "Имя виртуального дисплея (scrcpy 5.1+). Оставьте пустым для стандартного имени scrcpy (\"scrcpy\").",
     backgroundColorNone: 'По умолчанию',
+    backgroundColorInvalid: 'Используйте #RGB или #RRGGBB.',
     badgeNew: 'НОВОЕ',
     cameraControls: 'Параметры камеры',
     // v4.1 features

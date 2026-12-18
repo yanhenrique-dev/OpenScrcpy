@@ -75,13 +75,6 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             cx.notify();
         }))
         .min_w_0();
-    let capture_label = div()
-        .flex_none()
-        .text_size(px(13.))
-        .line_height(px(16.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(t.text_secondary)
-        .child(view.tr("controlPanel.captureSource"));
     let unavailable: Vec<String> = modes
         .iter()
         .filter_map(|(id, label_key)| {
@@ -89,26 +82,11 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             Some(format!("{}: {}", view.tr(label_key), reason))
         })
         .collect();
-    let mut tab_column = div().flex().flex_col().gap_1().flex_1().min_w_0().child(
-        div()
-            .flex_row_dir(cx)
-            .items_center()
-            .justify_flex_end()
-            .child(tabs),
-    );
+    let mut capture_card = card(t).p_2().gap_2().child(tabs);
     if !unavailable.is_empty() {
-        tab_column = tab_column.child(caption_text(unavailable.join(" · "), t));
+        capture_card = capture_card.child(caption_text(unavailable.join(" · "), t));
     }
-    main = main.child(
-        card(t).p_3().child(
-            div()
-                .flex_row_dir(cx)
-                .items_center()
-                .gap_3()
-                .child(capture_label)
-                .child(tab_column),
-        ),
-    );
+    main = main.child(capture_card);
 
     // ── Engine configuration card ───────────────────────────────────────
     let is_running = view.session_running();
@@ -148,23 +126,24 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         badges = badges.child(status_tag(view.tr(key), variant));
     }
 
-    let mut config_card = card(t).p_3().gap_3();
+    let mut config_card = card(t).p_3().gap_2();
     config_card = config_card.child(
         div()
             .flex_row_dir(cx)
             .items_center()
             .justify_between()
-            .pb_2()
-            .border_b_1()
-            .border_color(t.border_base)
+            .flex_wrap()
+            .gap_2()
             .child(
                 div()
+                    .min_w_0()
                     .text_size(px(13.))
+                    .line_height(px(16.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text_base)
                     .child(view.tr("controlPanel.engineConfiguration")),
             )
-            .child(badges),
+            .child(badges.flex_wrap()),
     );
 
     let panel = match view.config.session_mode.as_str() {
@@ -325,26 +304,15 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         view.tr("controlPanel.webcamProTipTextAfter"),
     );
     let tip = panel(t)
-        .p_3()
+        .p_2()
         .flex_row_dir(cx)
-        .items_center()
-        .gap_3()
+        .items_start()
+        .gap_2()
         .child(
-            div()
-                .flex_row_dir(cx)
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(34.))
-                .rounded(px(4.))
-                .bg(t.bg_input)
-                .border_1()
-                .border_color(t.border_base)
-                .child(
-                    Icon::new(IconName::Video)
-                        .size(px(15.))
-                        .text_color(t.primary),
-                ),
+            Icon::new(IconName::Video)
+                .size(px(15.))
+                .text_color(t.accent_text)
+                .mt(px(1.)),
         )
         .child(
             div()
@@ -363,7 +331,7 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                         .child(
                             Button::new("get-obs-btn")
                                 .link()
-                                .text_color(t.primary)
+                                .text_color(t.accent_text)
                                 .label(view.tr("controlPanel.getObs"))
                                 .on_click(cx.listener(|this, _, _, _| {
                                     let _ = openscrcpy_platform::binaries::open_external_url(
@@ -377,30 +345,45 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         );
     section = section.child(tip);
 
-    // Camera device + refresh lenses.
+    // Camera device + refresh lenses, on one row when it fits.
     let camera_label = view.tr("controlPanel.cameraDevice");
     let show_camera_id = view.host_supports("camera-id");
     let show_refresh = view.host_supports("list-cameras");
     if show_camera_id || show_refresh {
-        let mut header = div()
+        let mut row = div()
             .flex_row_dir(cx)
             .items_center()
-            .justify_between()
+            .flex_wrap()
             .gap_2()
-            .child(label_with_tooltip(
-                "camera-device-help",
+            .child(
+                label_with_tooltip(
+                    "camera-device-help",
+                    camera_label.clone(),
+                    view.tr("controlPanel.cameraDeviceTooltip"),
+                    t,
+                )
+                .flex_none(),
+            );
+        if show_camera_id {
+            row = row.child(div().flex_1().min_w(px(140.)).child(combo_select(
+                "camera-device-select",
                 camera_label,
-                view.tr("controlPanel.cameraDeviceTooltip"),
+                &view.combos.camera_id.state,
+                view,
                 t,
-            ));
+                false,
+            )));
+        }
         if show_refresh {
-            header = header.child(
+            let refresh_label = view.tr("controlPanel.refreshLenses");
+            row = row.child(
                 Button::new("refresh-lenses-btn")
                     .ghost()
                     .compact()
+                    .flex_none()
                     .icon(Icon::new(IconName::RefreshCw))
-                    .label(view.tr("controlPanel.refreshLenses"))
                     .tooltip(view.tr("controlPanel.refreshLensesTooltip"))
+                    .accessibility_label(refresh_label)
                     .disabled(view.active_device.is_empty())
                     .on_click(cx.listener(|this, _, _, cx| {
                         let device = this.active_device.clone();
@@ -408,17 +391,7 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                     })),
             );
         }
-        let mut block = div().flex().flex_col().gap_2().child(header);
-        if show_camera_id {
-            block = block.child(combo_select(
-                "camera-device-select",
-                &view.combos.camera_id.state,
-                view,
-                t,
-                false,
-            ));
-        }
-        section = section.child(block);
+        section = section.child(row);
     }
 
     // Codec + aspect.
@@ -454,18 +427,7 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     let zoom_max = view.active_camera_zoom_max().unwrap_or(5.0);
     let show_zoom = view.host_supports("camera-zoom") && zoom_max > 1.005;
     if show_torch || show_zoom {
-        let mut controls = panel(t).p_3().gap_2();
-        controls = controls.child(
-            div()
-                .flex_row_dir(cx)
-                .items_center()
-                .gap_2()
-                .child(caption_text(view.tr("controlPanel.cameraControls"), t))
-                .child(status_tag(
-                    view.tr("controlPanel.badgeNew"),
-                    TagVariant::Primary,
-                )),
-        );
+        let mut controls = panel(t).p_2().gap_1();
         if show_torch {
             controls = controls.child(switch_row(
                 "camera-torch",
@@ -508,7 +470,7 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                                     ),
                                     t,
                                 )
-                                .text_color(t.primary),
+                                .text_color(t.accent_text),
                             ),
                     )
                     .child(
@@ -522,7 +484,7 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
 
     #[cfg(target_os = "linux")]
     if view.config.audio_enabled.unwrap_or(true) && view.audio_available() {
-        section = section.child(panel(t).p_2().child(switch_row(
+        section = section.child(switch_row(
             "camera-mic-sink",
             view.tr("controlPanel.cameraMicSink"),
             Some(view.tr("controlPanel.cameraMicSinkTooltip")),
@@ -533,7 +495,7 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 this.update_config(|c| c.camera_mic_sink = Some(*checked));
                 cx.notify();
             }),
-        )));
+        ));
     }
 
     section = section.child(performance_grid(view, t, cx, false, false, false));
@@ -544,6 +506,7 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
 }
 
 fn vd_slider_row(
+    id: &'static str,
     label: String,
     tooltip: Option<String>,
     value: String,
@@ -554,7 +517,7 @@ fn vd_slider_row(
     let accessible_label = label.clone();
     let header = match tooltip {
         Some(tooltip) => label_with_tooltip(
-            ElementId::Name(format!("{label}-help").into()),
+            ElementId::Name(format!("{id}-help").into()),
             label,
             tooltip,
             t,
@@ -571,7 +534,7 @@ fn vd_slider_row(
                 .items_center()
                 .justify_between()
                 .child(header)
-                .child(caption_text(value, t).text_color(t.primary)),
+                .child(caption_text(value, t).text_color(t.accent_text)),
         )
         .child(Slider::new(slider).accessibility_label(accessible_label))
 }
@@ -592,7 +555,7 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
         })
         .label(view.tr("controlPanel.ratioLock"))
         .tooltip(view.tr("controlPanel.ratioLockTitle"))
-        .when(lock_on, |b| b.text_color(t.primary))
+        .when(lock_on, |b| b.primary())
         .on_click(cx.listener(|this, _, _, cx| {
             let next = !this.config.aspect_ratio_lock.unwrap_or(true);
             this.update_config(|c| c.aspect_ratio_lock = Some(next));
@@ -622,9 +585,6 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
         .items_center()
         .justify_between()
         .gap_2()
-        .pb_2()
-        .border_b_1()
-        .border_color(t.border_base)
         .child(
             div()
                 .flex_row_dir(cx)
@@ -643,6 +603,7 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
     // Width / height on the first row, UI scaling + quick presets on the
     // second (mirrors the 2-column grid in `DesktopPanel.svelte`).
     let width_row = vd_slider_row(
+        "vd-width",
         view.tr("controlPanel.width"),
         None,
         format!("{}px", view.config.vd_width.unwrap_or(1920)),
@@ -651,6 +612,7 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
         cx,
     );
     let height_row = vd_slider_row(
+        "vd-height",
         view.tr("controlPanel.height"),
         None,
         format!("{}px", view.config.vd_height.unwrap_or(1080)),
@@ -659,6 +621,7 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
         cx,
     );
     let dpi_row = vd_slider_row(
+        "vd-dpi",
         view.tr("controlPanel.uiScaling"),
         Some(view.tr("controlPanel.uiScalingTooltip")),
         format!("{} DPI", view.config.vd_dpi.unwrap_or(420)),
@@ -768,7 +731,15 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
                                     &view.background_color_input,
                                 )
                                 .id("cp-background-color")
-                                .aria_label(view.tr("controlPanel.backgroundColor"))
+                                .aria_label(if invalid_color {
+                                    format!(
+                                        "{} — {}",
+                                        view.tr("controlPanel.backgroundColor"),
+                                        view.tr("controlPanel.backgroundColorInvalid")
+                                    )
+                                } else {
+                                    view.tr("controlPanel.backgroundColor")
+                                })
                                 .when(invalid_color, |input| input.border_color(t.status_err)),
                             ),
                         )
@@ -787,7 +758,13 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
                                     cx.notify();
                                 })),
                         ),
-                ),
+                )
+                .when(invalid_color, |column| {
+                    column.child(
+                        caption_text(view.tr("controlPanel.backgroundColorInvalid"), t)
+                            .text_color(t.status_err),
+                    )
+                }),
         );
     }
     section
@@ -808,14 +785,11 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     let is_running = view.session_running();
     let mut section = div().flex().flex_col().gap_3();
 
-    let mut bridge = panel(t).p_3().gap_3();
+    let mut bridge = panel(t).p_3().gap_2();
     let mut title_row = div()
         .flex_row_dir(cx)
         .items_center()
         .gap_2()
-        .pb_2()
-        .border_b_1()
-        .border_color(t.border_base)
         .child(
             Icon::new(IconName::Mic)
                 .size(px(12.))
@@ -963,10 +937,16 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             }),
         ));
     }
-    bridge = bridge.child(caption_text(view.tr("controlPanel.micBridgeDesc"), t));
-    bridge = bridge.child(caption_text(view.tr("controlPanel.micAndroidReq"), t));
-    bridge = bridge.child(caption_text(view.tr("controlPanel.micDestLinux"), t));
-    bridge = bridge.child(caption_text(view.tr("controlPanel.micDestOther"), t));
+    bridge = bridge.child(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(caption_text(view.tr("controlPanel.micBridgeDesc"), t))
+            .child(caption_text(view.tr("controlPanel.micAndroidReq"), t))
+            .child(caption_text(view.tr("controlPanel.micDestLinux"), t))
+            .child(caption_text(view.tr("controlPanel.micDestOther"), t)),
+    );
     section = section.child(bridge);
 
     section = section.child(caption_text(
@@ -1050,7 +1030,13 @@ fn performance_grid(
         )));
     }
     if !fields.is_empty() {
-        let columns: usize = if show_resolution { 3 } else { 2 };
+        let columns: usize = if show_resolution {
+            3
+        } else if fields.len() == 4 {
+            4
+        } else {
+            3
+        };
         let mut rows = div().flex().flex_col().gap_2();
         let mut iter = fields.into_iter().peekable();
         while iter.peek().is_some() {
@@ -1072,7 +1058,7 @@ fn performance_grid(
                 "vsync-switch",
                 view.tr("controlPanel.vsync"),
                 Some(view.tr("controlPanel.vsyncTooltip")),
-                Some(view.tr("controlPanel.vsyncHint")),
+                None,
                 view.config.vsync.unwrap_or(true),
                 disabled,
                 t,
@@ -1087,7 +1073,7 @@ fn performance_grid(
                 "ignore-constraints-switch",
                 view.tr("controlPanel.ignoreEncoderConstraints"),
                 Some(view.tr("controlPanel.ignoreEncoderConstraintsTooltip")),
-                Some("v4.1".to_string()),
+                None,
                 view.config
                     .ignore_video_encoder_constraints
                     .unwrap_or(false),
@@ -1118,7 +1104,7 @@ fn bitrate_slider(view: &AppView, t: &Tokens, cx: &mut Context<AppView>, disable
                 .items_center()
                 .justify_between()
                 .child(label_text(view.tr("controlPanel.bitrate"), t))
-                .child(caption_text(format!("{value}M"), t).text_color(t.primary)),
+                .child(caption_text(format!("{value}M"), t).text_color(t.accent_text)),
         )
         .child(
             Slider::new(&view.bitrate_slider)

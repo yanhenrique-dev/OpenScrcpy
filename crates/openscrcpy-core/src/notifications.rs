@@ -14,13 +14,7 @@ pub const SESSION_GRACE_MS: u64 = 15_000;
 pub fn clean_text(value: &str, limit: usize) -> String {
     let replaced: String = value
         .chars()
-        .map(|c| {
-            if c.is_control() && (c as u32) <= 0x1f || c as u32 == 0x7f {
-                ' '
-            } else {
-                c
-            }
-        })
+        .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     let collapsed = replaced.split_whitespace().collect::<Vec<_>>().join(" ");
     collapsed.chars().take(limit).collect()
@@ -93,6 +87,21 @@ impl NotificationService {
         i18n: &I18n,
         ctx: NotifyContext,
     ) -> bool {
+        self.notify_labeled(notification, device, device, version, i18n, ctx)
+    }
+
+    /// Like [`Self::notify`], but separates the stable notification key
+    /// (`device_key`, e.g. the adb serial) from the text shown to the user
+    /// (`device_label`, e.g. the friendly model name).
+    pub fn notify_labeled(
+        &mut self,
+        notification: Notification,
+        device_key: &str,
+        device_label: &str,
+        version: &str,
+        i18n: &I18n,
+        ctx: NotifyContext,
+    ) -> bool {
         let (key, title, body, force) = match notification {
             Notification::Enabled => (
                 "enabled".to_string(),
@@ -101,24 +110,30 @@ impl NotificationService {
                 true,
             ),
             Notification::SessionFailed => (
-                format!("session-start:{device}"),
+                format!("session-start:{device_key}"),
                 i18n.t("notifications.sessionFailedTitle"),
-                i18n.tf("notifications.sessionFailedBody", &[("device", device)]),
+                i18n.tf(
+                    "notifications.sessionFailedBody",
+                    &[("device", device_label)],
+                ),
                 false,
             ),
-            Notification::SessionEnded => {
-                self.session_ended_at.insert(device.to_string(), ctx.now_ms);
-                (
-                    format!("session-end:{device}"),
-                    i18n.t("notifications.sessionEndedTitle"),
-                    i18n.tf("notifications.sessionEndedBody", &[("device", device)]),
-                    true,
-                )
-            }
+            Notification::SessionEnded => (
+                format!("session-end:{device_key}"),
+                i18n.t("notifications.sessionEndedTitle"),
+                i18n.tf(
+                    "notifications.sessionEndedBody",
+                    &[("device", device_label)],
+                ),
+                true,
+            ),
             Notification::DeviceAdded => (
-                format!("device-added:{device}"),
+                format!("device-added:{device_key}"),
                 i18n.t("notifications.deviceConnectedTitle"),
-                i18n.tf("notifications.deviceConnectedBody", &[("device", device)]),
+                i18n.tf(
+                    "notifications.deviceConnectedBody",
+                    &[("device", device_label)],
+                ),
                 false,
             ),
             Notification::DeviceRemoved => {
@@ -126,17 +141,17 @@ impl NotificationService {
                 // ended notification; do not repeat the same event twice.
                 if ctx
                     .now_ms
-                    .saturating_sub(self.session_ended_at.get(device).copied().unwrap_or(0))
+                    .saturating_sub(self.session_ended_at.get(device_key).copied().unwrap_or(0))
                     < SESSION_GRACE_MS
                 {
                     return false;
                 }
                 (
-                    format!("device-removed:{device}"),
+                    format!("device-removed:{device_key}"),
                     i18n.t("notifications.deviceDisconnectedTitle"),
                     i18n.tf(
                         "notifications.deviceDisconnectedBody",
-                        &[("device", device)],
+                        &[("device", device_label)],
                     ),
                     false,
                 )
@@ -164,6 +179,10 @@ impl NotificationService {
         let body = clean_text(&body, 180);
         match self.backend.send(&title, &body) {
             Ok(()) => {
+                if notification == Notification::SessionEnded {
+                    self.session_ended_at
+                        .insert(device_key.to_string(), ctx.now_ms);
+                }
                 self.last_sent.insert(key, ctx.now_ms);
                 true
             }
@@ -243,6 +262,35 @@ mod tests {
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].0, "Session ended");
         assert_eq!(sent[0].1, "The session on phone ended unexpectedly.");
+    }
+
+    #[test]
+    fn clean_text_strips_c1_controls_and_suppresses_grace_only_after_send() {
+        assert_eq!(clean_text("a\u{0085}b\u{0000}c", 50), "a b c");
+
+        let backend = Arc::new(MockBackend::default());
+        *backend.granted.lock().unwrap() = true;
+        let mut service = NotificationService::new(backend.clone());
+        let i18n = I18n::new(Locale::En);
+        let disabled = NotifyContext {
+            enabled: false,
+            in_background: true,
+            now_ms: 100_000,
+        };
+        assert!(!service.notify(Notification::SessionEnded, "serial-1", "", &i18n, disabled));
+        let background = NotifyContext {
+            enabled: true,
+            in_background: true,
+            now_ms: 200_000,
+        };
+        assert!(service.notify_labeled(
+            Notification::DeviceRemoved,
+            "serial-1",
+            "Phone",
+            "",
+            &i18n,
+            background
+        ));
     }
 
     #[test]

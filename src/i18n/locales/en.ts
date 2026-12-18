@@ -254,6 +254,7 @@ export const en = {
         virtualDisplayName: "Display name",
         virtualDisplayNameTooltip: "Name shown for the virtual display (scrcpy 5.1+). Leave blank to use scrcpy's default (\"scrcpy\").",
         backgroundColorNone: 'Default',
+        backgroundColorInvalid: 'Use #RGB or #RRGGBB.',
         badgeNew: 'New',
         cameraControls: 'Camera controls',
         // v4.1 features

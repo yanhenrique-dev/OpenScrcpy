@@ -253,6 +253,7 @@ export const zhTW: Translations = {
         virtualDisplayName: "顯示器名稱",
         virtualDisplayNameTooltip: "虛擬顯示器的名稱（scrcpy 5.1+）。留白則使用 scrcpy 預設名稱（\"scrcpy\"）。",
         backgroundColorNone: '預設',
+        backgroundColorInvalid: '請使用 #RGB 或 #RRGGBB。',
         badgeNew: '新',
         cameraControls: '相機控制',
         // v4.1 features

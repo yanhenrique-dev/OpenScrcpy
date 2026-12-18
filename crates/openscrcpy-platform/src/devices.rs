@@ -137,6 +137,7 @@ pub async fn adb_pair(
     custom_path: Option<String>,
 ) -> Result<CommandResult, String> {
     validate::adb_address(&ip)?;
+    validate::pairing_code(&code)?;
     let adb_path = get_binary_path("adb", custom_path);
     events.log(format!("[SYSTEM] Pairing with {}...", ip));
 
@@ -232,7 +233,9 @@ pub async fn probe_device_capabilities(
     let mut command = create_command(&scrcpy_path);
     command.arg("-s").arg(&device);
     command.args(&flags);
-    if let Ok(output) = output_with_timeout(command, Duration::from_secs(20)).await {
+    if let Ok(output) = output_with_timeout(command, Duration::from_secs(20)).await
+        && output.status.success()
+    {
         let text = format!(
             "{}{}",
             String::from_utf8_lossy(&output.stdout),
@@ -240,14 +243,14 @@ pub async fn probe_device_capabilities(
         );
         if probe_encoders {
             let (video, audio) = parse_encoder_capabilities(&text);
-            caps.video_codecs = video;
-            caps.audio_codecs = audio;
-            caps.encoders_probed = true;
-        }
-        if probe_cameras {
-            if let Some(cameras) = parse_camera_list(&text, &camera_fallback_label) {
-                caps.cameras = Some(cameras);
+            if video.is_some() || audio.is_some() {
+                caps.video_codecs = video;
+                caps.audio_codecs = audio;
+                caps.encoders_probed = true;
             }
+        }
+        if probe_cameras && let Some(cameras) = parse_camera_list(&text, &camera_fallback_label) {
+            caps.cameras = Some(cameras);
             caps.cameras_probed = true;
         }
     }
@@ -475,6 +478,7 @@ pub async fn goto_wireless(
     tokio::time::sleep(Duration::from_millis(1500)).await;
 
     let target = format!("{}:5555", ip);
+    validate::adb_address(&target)?;
     let mut cmd = create_command(&adb_path);
     cmd.args(["connect", &target]);
     let output = output_with_timeout(cmd, Duration::from_secs(7)).await?;
@@ -484,7 +488,7 @@ pub async fn goto_wireless(
     }
     let success = output.status.success()
         && !out_text.contains("cannot connect")
-        && !out_text.contains("failed");
+        && !out_text.contains("failed to connect");
     if success {
         events.log(format!(
             "[OK] Wireless ready at {} — you can unplug the cable.",
@@ -539,7 +543,7 @@ mod tests {
         let scrcpy = dir.join("scrcpy");
         std::fs::write(
             &scrcpy,
-            "#!/bin/sh\nprintf 'List of video encoders:\\n    --video-codec=h264 --video-encoder=x (hw)\\nList of audio encoders:\\n    --audio-codec=opus --audio-encoder=y (hw)\\nList of cameras:\\n    --camera-id=0    (back, 4080x3060, fps=[15, 24, 30], zoom-range=[1.0, 8.0])\\n'\n",
+            "#!/bin/sh\nprintf 'List of video encoders:\\n    --video-codec=h264 --video-encoder=x (hw)\\nList of audio encoders:\\n    --audio-codec=opus --audio-encoder=y (hw)\\nList of cameras:\\n    --camera-id=0    (back, 4080x3060, fps={15, 24, 30}, zoom-range=[1.0, 8.0])\\n'\n",
         )
         .unwrap();
         std::fs::set_permissions(&scrcpy, std::fs::Permissions::from_mode(0o755)).unwrap();

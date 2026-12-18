@@ -256,6 +256,7 @@ export const ar: Translations = {
         virtualDisplayName: "اسم الشاشة",
         virtualDisplayNameTooltip: "الاسم الظاهر للشاشة الافتراضية (scrcpy 5.1+). اتركه فارغًا لاستخدام اسم scrcpy الافتراضي (\"scrcpy\").",
         backgroundColorNone: 'الافتراضي',
+        backgroundColorInvalid: 'استخدم #RGB أو #RRGGBB.',
         badgeNew: 'جديد',
         cameraControls: 'أدوات الكاميرا',
         // v4.1 features

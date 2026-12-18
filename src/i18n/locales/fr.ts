@@ -253,6 +253,7 @@ export const fr: Translations = {
         virtualDisplayName: "Nom de l'écran",
         virtualDisplayNameTooltip: "Nom affiché pour l'écran virtuel (scrcpy 5.1+). Laissez vide pour utiliser le nom par défaut de scrcpy (« scrcpy »).",
         backgroundColorNone: 'Défaut',
+        backgroundColorInvalid: 'Utilisez #RGB ou #RRGGBB.',
         badgeNew: 'NOUVEAU',
         cameraControls: 'Réglages caméra',
         // v4.1 features

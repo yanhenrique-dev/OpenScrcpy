@@ -37,7 +37,7 @@ use crate::window;
 
 #[cfg(target_os = "linux")]
 use crate::kwin;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 use crate::mic;
 
 /// Runs `action` only while the device is still registered AND the session
@@ -341,6 +341,7 @@ async fn retry_audio_codec(
             }
             _ = window::terminate_child(&mut runtime.child, Duration::from_secs(2)) => {}
         }
+        runtime.pid.store(0, Ordering::Relaxed);
     }
 
     if let Some(outcome) =
@@ -390,13 +391,15 @@ async fn retry_audio_codec(
     }
 
     let new_pid = new_child.id().unwrap_or(0);
-    runtime.pid.store(new_pid, Ordering::Relaxed);
     #[cfg(target_os = "linux")]
     if ctx.track_position {
-        kwin::stop_tracking(old_pid);
+        if old_pid != 0 {
+            kwin::stop_tracking(old_pid);
+        }
         kwin::track_window(new_pid, ctx.config.window_x.zip(ctx.config.window_y));
     }
     runtime.child = new_child;
+    runtime.pid.store(new_pid, Ordering::Relaxed);
     runtime.audio_state = new_state;
     runtime.first_window_pos = None;
     runtime.last_window_pos = None;
@@ -416,6 +419,7 @@ async fn stop_session_runtime(
 ) {
     emit_audio_status(state, device, generation, "off");
     let graceful = window::terminate_child(&mut runtime.child, Duration::from_secs(2)).await;
+    runtime.pid.store(0, Ordering::Relaxed);
     let samples = stop_window_position_samples(
         requested_pos,
         runtime.first_window_pos,
@@ -588,14 +592,36 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
         state
             .events
             .log("[SYSTEM] Replacing the previous session for this device.");
+        // Supersede the old generation before asking it to stop, so a slow
+        // monitor cannot keep publishing events or spawn an audio retry while
+        // the replacement is being prepared.
+        {
+            let mut generations = state
+                .session_generations
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            bump_session_generation(&mut generations, &config.device);
+        }
         let notified = existing.done.notified();
         let pid = existing.pid.load(Ordering::Relaxed);
         let stop_request =
             stop_request_for(existing.track_position, pid, window::try_capture_window_pos);
         let _ = existing.stop.send(stop_request);
         if timeout(Duration::from_secs(5), notified).await.is_err() {
-            window::force_kill_pid(existing.pid.load(Ordering::Relaxed));
-            let _ = timeout(Duration::from_secs(2), existing.done.notified()).await;
+            let remaining_pid = existing.pid.load(Ordering::Relaxed);
+            if remaining_pid != 0 {
+                window::force_kill_pid(remaining_pid);
+            }
+            if timeout(Duration::from_secs(2), existing.done.notified())
+                .await
+                .is_err()
+            {
+                release_starting_device(state, &config.device);
+                return Err(
+                    "The previous session did not stop in time; refusing to start a duplicate."
+                        .to_string(),
+                );
+            }
         }
     }
 
@@ -623,7 +649,7 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
     let audio_enabled = session_audio_enabled(&config);
     let wants_virtual_mic = wants_virtual_mic(&config);
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     let (pulse_sink, uses_mic_sink, uses_mic_default_source): (Option<String>, bool, bool) =
         if wants_virtual_mic {
             let _sink_guard = state.mic_sink_lock.lock().await;
@@ -644,7 +670,7 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
             (None, false, false)
         };
 
-    #[cfg(not(unix))]
+    #[cfg(not(target_os = "linux"))]
     let pulse_sink: Option<String> = if wants_virtual_mic {
         state.events.log(
             "[MIC] Virtual-microphone routing requires Linux; audio goes to the default output.",
@@ -655,11 +681,11 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
     };
 
     if start_is_cancelled(&start_token) {
-        #[cfg(unix)]
+        #[cfg(target_os = "linux")]
         if uses_mic_default_source {
             mic::release_default_mic_source(state).await;
         }
-        #[cfg(unix)]
+        #[cfg(target_os = "linux")]
         if uses_mic_sink {
             mic::release_mic_sink(state).await;
         }
@@ -691,11 +717,11 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
     } = match spawned {
         Ok(spawned) => spawned,
         Err(error) => {
-            #[cfg(unix)]
+            #[cfg(target_os = "linux")]
             if uses_mic_default_source {
                 mic::release_default_mic_source(state).await;
             }
-            #[cfg(unix)]
+            #[cfg(target_os = "linux")]
             if uses_mic_sink {
                 mic::release_mic_sink(state).await;
             }
@@ -745,11 +771,11 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
     };
     if !try_register_session(state, &config.device, &start_token, handle) {
         let _ = window::terminate_child(&mut child, Duration::from_secs(2)).await;
-        #[cfg(unix)]
+        #[cfg(target_os = "linux")]
         if uses_mic_default_source {
             mic::release_default_mic_source(state).await;
         }
-        #[cfg(unix)]
+        #[cfg(target_os = "linux")]
         if uses_mic_sink {
             mic::release_mic_sink(state).await;
         }
@@ -773,7 +799,7 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
             .audio_status(&config.device, if audio_enabled { "ok" } else { "off" });
     });
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     if uses_mic_sink {
         mic::spawn_mic_route_watcher(
             Arc::clone(state),
@@ -795,7 +821,7 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
             );
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(not(target_os = "linux"))]
     let _ = uses_mic_sink;
 
     let device_mon = config.device.clone();
@@ -953,12 +979,18 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
             }
 
             let outcome = match runtime.child.try_wait() {
-                Ok(Some(status)) => AttemptOutcome::Exited {
-                    description: status.to_string(),
-                    success: status.success(),
-                },
+                Ok(Some(status)) => {
+                    runtime.pid.store(0, Ordering::Relaxed);
+                    AttemptOutcome::Exited {
+                        description: status.to_string(),
+                        success: status.success(),
+                    }
+                }
                 Ok(None) => continue,
-                Err(error) => AttemptOutcome::WaitError(error.to_string()),
+                Err(error) => {
+                    runtime.pid.store(0, Ordering::Relaxed);
+                    AttemptOutcome::WaitError(error.to_string())
+                }
             };
 
             match outcome {
@@ -1117,11 +1149,11 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
                 sessions.remove(&device_mon);
             }
         }
-        #[cfg(unix)]
+        #[cfg(target_os = "linux")]
         if uses_mic_default_source {
             mic::release_default_mic_source(&state_mon).await;
         }
-        #[cfg(unix)]
+        #[cfg(target_os = "linux")]
         if uses_mic_sink {
             mic::release_mic_sink(&state_mon).await;
         }
@@ -1167,7 +1199,9 @@ pub async fn stop_scrcpy(state: &ScrcpyState, device: &str) -> Result<(), String
     match timeout(Duration::from_secs(5), notified).await {
         Ok(_) => Ok(()),
         Err(_) => {
-            window::force_kill_pid(pid_value);
+            if pid_value != 0 {
+                window::force_kill_pid(pid_value);
+            }
             Err("session did not stop within 5s".to_string())
         }
     }
@@ -1176,6 +1210,19 @@ pub async fn stop_scrcpy(state: &ScrcpyState, device: &str) -> Result<(), String
 /// App exit teardown: kill every registered child and unload the mic sink, so
 /// closing the app cannot leave audio or a mirror running in the background.
 pub fn teardown_sessions(state: &ScrcpyState) {
+    // Cancel any start task still preparing a child before draining active
+    // sessions, so it aborts at its next checkpoint instead of registering a
+    // new session after teardown.
+    {
+        let mut starting = state
+            .starting_devices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        for token in starting.values() {
+            token.store(true, Ordering::SeqCst);
+        }
+        starting.clear();
+    }
     let handles: Vec<SessionHandle> = {
         let mut sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
         sessions.drain().map(|(_, handle)| handle).collect()
@@ -1183,13 +1230,15 @@ pub fn teardown_sessions(state: &ScrcpyState) {
     for handle in handles {
         let pid = handle.pid.load(Ordering::Relaxed);
         #[cfg(target_os = "linux")]
-        if handle.track_position {
+        if handle.track_position && pid != 0 {
             kwin::stop_tracking(pid);
         }
         let _ = handle.stop.send(StopRequest { position: None });
-        window::force_kill_pid(pid);
+        if pid != 0 {
+            window::force_kill_pid(pid);
+        }
     }
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     {
         mic::restore_default_source_sync(state);
         mic::teardown_mic_sink();

@@ -359,6 +359,12 @@ pub fn normalize_config_value(value: &Value) -> ScrcpyConfig {
     config.background_color = Some(validate::normalize_background_color(
         config.background_color.as_deref(),
     ));
+    config.scrcpy_path = match config.scrcpy_path.as_deref() {
+        Some(path) if !path.trim().is_empty() && validate::scrcpy_path(Some(path)).is_ok() => {
+            Some(path.trim().to_string())
+        }
+        _ => None,
+    };
     if let Some(driver) = config.render_driver.as_deref() {
         let trimmed = driver.trim();
         if trimmed.is_empty() || trimmed == "auto" || !validate::RENDER_DRIVERS.contains(&trimmed) {
@@ -384,6 +390,16 @@ pub fn normalize_config_value(value: &Value) -> ScrcpyConfig {
     }
     if !validate::VD_DPI_RANGE.contains(&config.vd_dpi.unwrap_or(0)) {
         config.vd_dpi = Some(420);
+    }
+    if let Some(bitrate) = config.bitrate
+        && !validate::BITRATE_RANGE.contains(&bitrate)
+    {
+        config.bitrate = d.bitrate;
+    }
+    if let Some(fps) = config.fps
+        && !validate::FPS_RANGE.contains(&fps)
+    {
+        config.fps = d.fps;
     }
     if let Some(bitrate) = config.mic_bitrate
         && !validate::MIC_BITRATE_RANGE.contains(&bitrate)
@@ -528,10 +544,12 @@ impl Serialize for ScrcpyConfig {
         if self.remember_window_position.is_some() {
             state.serialize_field("rememberWindowPosition", &self.remember_window_position)?;
         }
-        state.serialize_field(
-            "ignoreVideoEncoderConstraints",
-            &self.ignore_video_encoder_constraints,
-        )?;
+        if self.ignore_video_encoder_constraints.is_some() {
+            state.serialize_field(
+                "ignoreVideoEncoderConstraints",
+                &self.ignore_video_encoder_constraints,
+            )?;
+        }
         if self.window_x.is_some() {
             state.serialize_field("windowX", &self.window_x)?;
         }
@@ -648,6 +666,16 @@ mod tests {
         assert_eq!(config.background_color.as_deref(), Some(""));
         assert_eq!(config.vd_name.as_deref(), Some("My Display"));
         assert_eq!(config.otg_pure, Some(false));
+    }
+
+    #[test]
+    fn bitrate_and_fps_out_of_range_fall_back_to_defaults() {
+        let config = normalize_config_value(&json!({ "bitrate": 0, "fps": 999 }));
+        assert_eq!(config.bitrate, Some(8));
+        assert_eq!(config.fps, None);
+        let config = normalize_config_value(&json!({ "bitrate": 999, "fps": 0 }));
+        assert_eq!(config.bitrate, Some(8));
+        assert_eq!(config.fps, None);
     }
 
     #[test]

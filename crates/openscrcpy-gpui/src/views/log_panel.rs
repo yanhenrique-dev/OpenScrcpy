@@ -112,6 +112,8 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                             .text_color(t.log_muted)
                             .icon(Icon::new(IconName::Download))
                             .label(view.tr("logPanel.report"))
+                            .tooltip(view.tr("logPanel.reportTitle"))
+                            .accessibility_label(view.tr("logPanel.reportTitle"))
                             .on_click(cx.listener(|this, _, _, cx| this.export_report(cx))),
                     )
                     .child(
@@ -279,7 +281,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 div()
                     .text_size(px(12.))
                     .font_weight(FontWeight::BOLD)
-                    .text_color(t.primary)
+                    .text_color(t.accent_text)
                     .child("$"),
             )
             .child(

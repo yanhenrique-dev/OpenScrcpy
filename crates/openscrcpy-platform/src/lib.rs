@@ -5,7 +5,7 @@ pub mod binaries;
 pub mod devices;
 pub mod events;
 pub mod http;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 pub mod mic;
 pub mod notifications;
 pub mod paths;

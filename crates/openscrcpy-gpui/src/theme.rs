@@ -9,6 +9,9 @@ use openscrcpy_core::ColorMode;
 #[derive(Clone, Copy)]
 pub struct Tokens {
     pub primary: Hsla,
+    /// Accent color used for text/icons on surfaces (higher contrast than the
+    /// saturated primary fill in dark mode).
+    pub accent_text: Hsla,
     pub on_primary: Hsla,
     pub bg_base: Hsla,
     pub bg_surface: Hsla,
@@ -42,6 +45,7 @@ pub fn tokens(cx: &App) -> Tokens {
         // Dark tokens match the color-mix() results in src/index.css.
         Tokens {
             primary: c(0x3B5CF6),
+            accent_text: c(0x8FA6FF),
             on_primary: c(0xFAFAFA),
             bg_base: c(0x202020),
             bg_surface: c(0x323232),
@@ -67,6 +71,7 @@ pub fn tokens(cx: &App) -> Tokens {
     } else {
         Tokens {
             primary: c(0x3B5CF6),
+            accent_text: c(0x3B5CF6),
             on_primary: c(0xFAFAFA),
             bg_base: c(0xEEEEEE),
             bg_surface: c(0xFAFAFA),
@@ -109,11 +114,30 @@ pub fn apply_color_mode(mode: ColorMode, cx: &mut App) {
     let theme_mode = effective_mode(mode, cx);
     Theme::change(theme_mode, None, cx);
     let t = tokens(cx);
+    let primary_hover = Hsla {
+        l: (t.primary.l + 0.07).min(1.0),
+        ..t.primary
+    };
+    let primary_active = Hsla {
+        l: (t.primary.l + 0.12).min(1.0),
+        ..t.primary
+    };
+    let neutral_hover = if theme_mode.is_dark() {
+        Hsla {
+            l: (t.bg_input.l + 0.06).min(1.0),
+            ..t.bg_input
+        }
+    } else {
+        Hsla {
+            l: (t.bg_input.l - 0.04).max(0.0),
+            ..t.bg_input
+        }
+    };
     Theme::update(cx, |theme| {
         theme.colors.primary = t.primary;
         theme.colors.primary_foreground = t.on_primary;
-        theme.colors.primary_hover = t.primary;
-        theme.colors.primary_active = t.primary;
+        theme.colors.primary_hover = primary_hover;
+        theme.colors.primary_active = primary_active;
         theme.colors.background = t.bg_base;
         theme.colors.foreground = t.text_base;
         theme.colors.border = t.border_base;
@@ -136,16 +160,16 @@ pub fn apply_color_mode(mode: ColorMode, cx: &mut App) {
         theme.colors.list_hover = t.bg_input;
         theme.colors.list_active = t.bg_input;
         theme.colors.button = t.bg_input;
-        theme.colors.button_hover = t.bg_input;
+        theme.colors.button_hover = neutral_hover;
         theme.colors.button_active = t.bg_base;
         theme.colors.button_foreground = t.text_base;
         theme.colors.button_primary = t.primary;
         theme.colors.button_primary_foreground = t.on_primary;
-        theme.colors.button_primary_hover = t.primary;
-        theme.colors.button_primary_active = t.primary;
+        theme.colors.button_primary_hover = primary_hover;
+        theme.colors.button_primary_active = primary_active;
         theme.colors.button_secondary = t.bg_input;
         theme.colors.button_secondary_foreground = t.text_base;
-        theme.colors.button_secondary_hover = t.bg_input;
+        theme.colors.button_secondary_hover = neutral_hover;
         theme.colors.button_secondary_active = t.bg_base;
         theme.font_size = px(15.);
         theme.radius = px(4.);

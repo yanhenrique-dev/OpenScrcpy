@@ -49,11 +49,23 @@ pub fn detect_render_drivers_from_help(help_output: &str) -> Vec<String> {
 
     let lower = help_output.to_lowercase();
     let render_context = if let Some(start) = lower.find("--render-driver") {
-        let mut end = (start + 1600).min(lower.len());
-        while end > start && !lower.is_char_boundary(end) {
+        // Only inspect the `--render-driver` option description: stop at the
+        // next option header (indented `--flag`) or after a bounded window.
+        let tail = &lower[start..];
+        let mut end = tail.len().min(1600);
+        for line_end in tail.match_indices('\n').map(|(idx, _)| idx) {
+            if line_end > 0 && line_end < end {
+                let next_line = &tail[line_end + 1..];
+                if next_line.trim_start().starts_with("--") {
+                    end = line_end;
+                    break;
+                }
+            }
+        }
+        while end > 0 && !tail.is_char_boundary(end) {
             end -= 1;
         }
-        lower[start..end].to_string()
+        tail[..end].to_string()
     } else {
         String::new()
     };
@@ -78,7 +90,7 @@ pub fn detect_render_drivers_from_help(help_output: &str) -> Vec<String> {
 pub fn render_driver_support(combined: &str, success: bool) -> RenderDriverSupport {
     let host_os = detect_host_os();
     let lower = combined.to_lowercase();
-    if !lower.contains("--render-driver") {
+    if !success || !lower.contains("--render-driver") {
         return RenderDriverSupport {
             host_os: host_os.to_string(),
             supports_render_driver: false,
@@ -94,7 +106,6 @@ pub fn render_driver_support(combined: &str, success: bool) -> RenderDriverSuppo
             label: render_driver_label(driver).to_string(),
         })
         .collect();
-    let _ = success;
     RenderDriverSupport {
         host_os: host_os.to_string(),
         supports_render_driver: true,

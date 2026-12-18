@@ -110,8 +110,13 @@ async fn read_capped<R: AsyncRead + Unpin>(
             return Ok((out, true));
         }
         out.extend_from_slice(&buf[..read]);
-        if out.len() >= cap {
-            return Ok((out, true));
+        if out.len() == cap {
+            // Exactly at the cap is only truncation if more bytes follow.
+            let extra = reader.read(&mut buf).await?;
+            if extra > 0 {
+                return Ok((out, true));
+            }
+            return Ok((out, false));
         }
     }
 }
@@ -185,6 +190,19 @@ mod tests {
         assert_eq!(out.stdout, b"ok");
         assert!(!stdout_truncated);
         assert!(!stderr_truncated);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn capped_output_at_exact_limit_is_not_truncated() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "head -c 1024 /dev/zero"]);
+        let (out, stdout_truncated, _) =
+            output_with_timeout_capped(cmd, Duration::from_secs(2), 1024)
+                .await
+                .expect("command should finish");
+        assert_eq!(out.stdout.len(), 1024);
+        assert!(!stdout_truncated);
     }
 
     #[cfg(unix)]

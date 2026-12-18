@@ -253,6 +253,7 @@ export const ptBR: Translations = {
         virtualDisplayName: "Nome do display",
         virtualDisplayNameTooltip: "Nome exibido para a tela virtual (scrcpy 5.1+). Deixe em branco para usar o padrão do scrcpy (\"scrcpy\").",
         backgroundColorNone: 'Padrão',
+        backgroundColorInvalid: 'Use #RGB ou #RRGGBB.',
         badgeNew: 'NOVO',
         cameraControls: 'Controles da câmera',
         // v4.1 features

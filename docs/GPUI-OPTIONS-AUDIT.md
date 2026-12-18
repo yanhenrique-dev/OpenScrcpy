@@ -26,13 +26,17 @@ device reconnect), the app runs:
   - `--list-encoders` yields declared video codecs (`h264`, `h265`, `av1`, …)
     and audio codecs (`opus`, `aac`, `flac`, …);
   - `--list-cameras` yields camera ids, facing, sensor size, declared frame
-    rates and zoom range (both scrcpy 5.x metadata format and the legacy
-    `[id]` format are parsed).
+    rates and zoom range (both scrcpy 5.1 `fps={15, 24, 30}` metadata and the
+    earlier bracket/legacy `[id]` formats are parsed; `(access denied)` and
+    bracketed log lines are treated as unknown, not as an empty camera list).
 
 The result is cached per device, shown on the device card (`Android 14`), and
-re-probed automatically when scrcpy is installed/updated or the custom binary
-path changes. Unknown/failed probes stay permissive so the UI never blocks a
-working setup; the backend retains its own start-time validation.
+re-probed automatically (15 s backoff, merged with earlier known fields) when a
+probe fails or is incomplete, and invalidated when scrcpy is installed/updated
+or the custom binary path changes. Unknown/failed probes stay permissive so the
+UI never blocks a working setup; the backend retains its own start-time
+validation. Persisted option preferences are preserved across device/scrcpy
+changes and only stripped from the effective start config.
 
 ## Android floors (from scrcpy 5.1 server checks)
 
@@ -48,7 +52,8 @@ working setup; the backend retains its own start-time validation.
 Mode tabs that the selected phone/scrcpy cannot run are disabled and a compact
 line under the tabs explains why (e.g. `Câmera: requer Android 12+`). Switching
 to an incompatible device automatically falls back to Mirror mode. The backend
-now enforces the same camera/desktop/mic floors via `apply_android_mode_gate`
+enforces the same camera/desktop/mic floors via `apply_android_mode_gate` and
+the Android 13 playback/`--audio-dup` floor via `apply_android_audio_gate`
 before spawning.
 
 ## Option-by-option audit
@@ -69,7 +74,7 @@ before spawning.
 | HID Keyboard / HID Mouse | `--keyboard=uhid` / `--mouse=uhid` | host supports `keyboard` / `mouse`; cleared outside Mirror | fixed hidden leak into other modes |
 | HID Puro (`otg_pure`) | USB: `--otg` + disabled unselected input; TCP: `--no-video --no-audio --keyboard/mouse=uhid|disabled` | host supports `otg` (USB) or `no-video`/`no-audio`/`keyboard`/`mouse` (TCP) | **bug fixed**: previously always enabled both inputs and leaked HID flags into camera/desktop |
 | Resolution | allowlist `0/3840/2560/1920/1600/1280/1024/800`; `--max-size` (display) / camera-size map | host `max-size` (or camera mode) | OK |
-| Codec | allowlist `h264/h265/av1`; `--video-codec=` | host `video-codec` AND device declared encoder | fixed: filtered per phone; stale value reset |
+| Codec | allowlist `h264/h265/av1`; `--video-codec=` | host `video-codec` AND device declared encoder | fixed: filtered per phone; stale value stripped from the effective config, preference preserved |
 | FPS | allowlist 1..240; `--max-fps` / `--camera-fps` | host `max-fps`/`camera-fps`; camera mode uses declared camera FPS | fixed: camera FPS list from `--list-cameras`, stale FPS reset |
 | Rotation | allowlist `0/90/180/270`; `--orientation` | host `orientation` | **bug fixed**: Desktop mode silently dropped Rotation because the odd field was not rendered |
 | Graphics renderer | allowlist + OS/help detection; `--render-driver` | host advertises driver; list from `--help` | fixed: stale persisted driver falls back to Auto |
@@ -122,9 +127,9 @@ before spawning.
 | Keep active | `--keep-active` (Mirror/Desktop) | host `keep-active` | fixed |
 | Turn screen off | `--turn-screen-off` + adb wake-before-off | host `turn-screen-off` | fixed |
 | Forward audio | `--no-audio` when off | device Android 11+ AND host `audio-codec` (camera also `audio-source`) | fixed: shows explanatory block instead of dead controls on Android 10 |
-| Audio codec | `auto/opus/aac/flac/raw`; `auto` uses fallback chain | device declared audio codecs; stale forced codec resets to `auto` | fixed |
-| Audio source | `output/playback/mic/voice-call/voice-performance`; `--audio-source=` | host source token list; `playback` additionally Android 13+ | fixed: obsolete sources hidden |
-| Keep playing on device | `--audio-dup` only with `playback` | Android 13+ AND host `audio-dup` | fixed: hidden/cleared otherwise |
+| Audio codec | `auto/opus/aac/flac/raw`; `auto` uses fallback chain | host help values + device declared audio codecs; unsupported values fall back to `auto` in the effective config | fixed |
+| Audio source | `output/playback/mic/voice-call/voice-performance`; `--audio-source=` | host source token list; `playback` additionally Android 13+ (also enforced at start in core) | fixed: obsolete sources hidden; backend rewrites Android <13 playback to output |
+| Keep playing on device | `--audio-dup` only with `playback` | Android 13+ AND host `audio-dup` | fixed: hidden/cleared otherwise; backend clears it below API 33 |
 | Require audio | `--require-audio` | host `require-audio` + audio available | fixed: hidden/stripped otherwise |
 | Always on top / Fullscreen / Borderless | `--always-on-top`, `--fullscreen`, `--window-borderless` | respective host flags | fixed: hidden/stripped if unsupported |
 | Remember window position | app-level window position persistence | Mirror only | OK |
@@ -138,10 +143,23 @@ before spawning.
 | Notifications | permission requested; deduped notifications | OK |
 | Color mode | Light / Dark / System, persisted, projected to GPUI Kit theme | OK |
 | Language | 8 locales, parity test + extraction check; RTL layout direction | OK |
-| scrcpy path / download / reset | allowlisted path resolution, verified download, re-probes capabilities | OK |
+| scrcpy path / download / reset | validated absolute custom path, canonicalized directory before binary resolution, verified download, re-probes capabilities | hardened |
 | App updates | signed/trusted asset selection and restart flow | OK |
 | File drop | APK install / file push to `/sdcard/Download/`; drop disabled without active device | OK |
 | Console command | argument splitting, no shell interpolation, 30 s timeout/capped output | OK |
+
+## Component audit follow-up (2026-12-18)
+
+The follow-up component-by-component audit corrected several discrepancies in
+this document and hardened shared logic: real scrcpy 5.1 `fps={…}` camera
+metadata is parsed; `(access denied)`/bracketed log output is ignored instead
+of disabling camera mode; Android 13 playback/`--audio-dup` floors are enforced
+in the backend; persisted option preferences are no longer erased by
+capability reconciliation; failed probes retry and merge with known data;
+external URL authorities reject userinfo/brace tricks; pairing codes and custom
+paths are validated; and capability/probe results carry generations so stale
+async replies cannot overwrite newer state. Details and residual notes are in
+`docs/GPUI-COMPONENT-AUDIT.md`.
 
 ## Fix summary
 
@@ -167,7 +185,10 @@ before spawning.
 
 - Unknown capability probes (adb/scrcpy unavailable or unrecognized output)
   remain permissive by design; start-time backend validation still rejects
-  impossible modes/flags with a clear message.
+  impossible modes/flags with a clear message. Camera parser, external URL
+  authority validation, Android 13 playback gate, pairing code validation,
+  config range normalization and custom-path validation were hardened in the
+  2026-12-18 component audit (see `docs/GPUI-COMPONENT-AUDIT.md`).
 - Legacy persisted `cameraFacing`/`cameraHighSpeed` fields stay in the config
   schema for Svelte parity; they are not exposed in GPUI and are stripped when
   the host binary lacks the flags.

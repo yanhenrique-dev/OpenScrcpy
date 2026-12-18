@@ -215,7 +215,10 @@ fn device_capabilities_gate_modes_options_and_codecs(cx: &mut TestAppContext) {
             assert_eq!(codec_values, vec!["h264", "h265"]);
             view.config.fps = Some(120);
             view.reconcile_with_capabilities(cx);
-            assert_eq!(view.config.fps, None);
+            // The persisted preference is preserved; only the effective start
+            // config strips the value the camera cannot use.
+            assert_eq!(view.config.fps, Some(120));
+            assert_eq!(view.effective_config().fps, None);
             cx.notify();
         });
     });
@@ -1300,6 +1303,123 @@ fn start_failure_notifies_the_device_that_failed(cx: &mut TestAppContext) {
             assert!(!view.is_starting);
             assert!(view.alert.open);
             assert_eq!(view.alert.kind, "error");
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn persisted_preferences_survive_startup_and_device_capabilities(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, _cx| {
+            view.config.render_driver = Some("opengl".into());
+            view.config.audio_codec = Some("aac".into());
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let view = view.read(cx);
+        assert_eq!(view.config.render_driver.as_deref(), Some("opengl"));
+        assert_eq!(view.config.audio_codec.as_deref(), Some("aac"));
+    })
+    .unwrap();
+
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            let flags: Vec<&str> = HOST_FLAGS
+                .iter()
+                .copied()
+                .filter(|flag| *flag != "render-driver")
+                .collect();
+            view.devices = vec!["old".into()];
+            view.active_device = "old".into();
+            view.config.device = "old".into();
+            view.scrcpy_status.found = true;
+            view.scrcpy_checked_once = true;
+            view.scrcpy_capabilities = host_caps(&flags, &["output"]);
+            view.device_capabilities.insert(
+                "old".into(),
+                DeviceCapabilities {
+                    android_sdk: Some(29),
+                    android_release: Some("10".into()),
+                    ..Default::default()
+                },
+            );
+            view.reconcile_with_capabilities(cx);
+            assert_eq!(view.config.render_driver.as_deref(), Some("opengl"));
+            assert_eq!(view.config.audio_codec.as_deref(), Some("aac"));
+            let effective = view.effective_config();
+            assert_eq!(effective.render_driver, None);
+            assert_eq!(effective.audio_codec.as_deref(), Some("auto"));
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let view = view.read(cx);
+        assert_eq!(view.config.render_driver.as_deref(), Some("opengl"));
+        assert_eq!(view.config.audio_codec.as_deref(), Some("aac"));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn device_list_error_clears_selection_and_probe_storm(cx: &mut TestAppContext) {
+    use openscrcpy_core::models::DeviceListResult;
+
+    let (_handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.devices = vec!["device1".into()];
+            view.active_device = "device1".into();
+            view.config.device = "device1".into();
+            view.capabilities_in_flight.insert("device1".into());
+            let generation = view.device_request_generation;
+            view.handle_devices(
+                DeviceListResult {
+                    error: true,
+                    message: Some("adb missing".into()),
+                    ..Default::default()
+                },
+                None,
+                false,
+                true,
+                generation,
+                cx,
+            );
+            assert!(view.devices.is_empty());
+            assert!(view.active_device.is_empty());
+            assert!(view.config.device.is_empty());
+            view.scrcpy_checked_once = true;
+            view.ensure_device_capabilities();
+            assert!(view.capabilities_in_flight.is_empty());
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn automatic_device_poll_coalesces_in_flight_requests(cx: &mut TestAppContext) {
+    use openscrcpy_core::models::DeviceListResult;
+
+    let (_handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.refresh_devices(cx, false, true);
+            let generation = view
+                .auto_refresh_generation
+                .expect("automatic request generation");
+            assert_eq!(view.device_request_generation, generation);
+            view.refresh_devices(cx, false, true);
+            assert_eq!(view.auto_refresh_generation, Some(generation));
+            assert_eq!(view.device_request_generation, generation);
+            view.handle_devices(
+                DeviceListResult::default(),
+                None,
+                false,
+                true,
+                generation,
+                cx,
+            );
+            assert!(view.auto_refresh_generation.is_none());
         });
     });
 }

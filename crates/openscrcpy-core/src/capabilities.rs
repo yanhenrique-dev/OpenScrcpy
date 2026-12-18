@@ -15,6 +15,8 @@ const HELP_TIMEOUT: Duration = Duration::from_secs(5);
 /// Below this count the output is not the expected scrcpy help format.
 const MIN_TRUSTED_OPTIONS: usize = 20;
 
+const KNOWN_AUDIO_CODECS: &[&str] = &["opus", "aac", "flac", "raw"];
+
 const KNOWN_AUDIO_SOURCES: &[&str] = &[
     "output",
     "playback",
@@ -34,6 +36,7 @@ pub struct Capabilities {
     version: Option<String>,
     options: HashSet<String>,
     audio_sources: HashSet<String>,
+    audio_codecs: HashSet<String>,
     reliable: bool,
 }
 
@@ -46,6 +49,13 @@ impl Capabilities {
 
     pub fn supports_audio_source(&self, source: &str) -> bool {
         !self.reliable || self.audio_sources.contains(source)
+    }
+
+    pub fn supports_audio_codec(&self, codec: &str) -> bool {
+        if codec.eq_ignore_ascii_case("auto") {
+            return true;
+        }
+        !self.reliable || self.audio_codecs.is_empty() || self.audio_codecs.contains(codec)
     }
 
     pub fn version(&self) -> &str {
@@ -65,6 +75,7 @@ impl Capabilities {
                 .iter()
                 .map(|source| (*source).to_string())
                 .collect(),
+            audio_codecs: HashSet::new(),
             reliable: true,
         }
     }
@@ -91,10 +102,16 @@ pub async fn detect(exe_path: &str) -> Capabilities {
     } else {
         HashSet::new()
     };
+    let audio_codecs = if reliable {
+        parse_audio_codecs(&help)
+    } else {
+        HashSet::new()
+    };
     Capabilities {
         version,
         options,
         audio_sources,
+        audio_codecs,
         reliable,
     }
 }
@@ -180,6 +197,17 @@ fn option_name(line: &str) -> Option<&str> {
     let long = rest.strip_prefix("--")?;
     let name = long.split(|c: char| c == '=' || c.is_whitespace()).next()?;
     (!name.is_empty()).then_some(name)
+}
+
+fn parse_audio_codecs(help: &str) -> HashSet<String> {
+    let Some(block) = option_block(help, "audio-codec") else {
+        return HashSet::new();
+    };
+    KNOWN_AUDIO_CODECS
+        .iter()
+        .filter(|codec| contains_token(&block, codec))
+        .map(|codec| (*codec).to_string())
+        .collect()
 }
 
 fn parse_audio_sources(help: &str) -> HashSet<String> {

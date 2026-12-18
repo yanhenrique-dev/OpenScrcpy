@@ -8,7 +8,6 @@ use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::empty::{Empty, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle};
 use gpui_kit::component::input::Input;
-use gpui_kit::component::separator::Separator;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::TagVariant;
@@ -21,14 +20,14 @@ use crate::app::{
 };
 use crate::theme::Tokens;
 use crate::widgets::{
-    caption_text, card, inline_error, inset, label_text, modal_title, panel, status_tag,
+    caption_text, card, inline_error, label_text, modal_title, panel, status_tag,
 };
 
 pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
-    let mut column = div().flex().flex_col().gap_4().w_full();
+    let mut column = div().flex().flex_col().gap_3().w_full();
 
     // ── Device hub card ─────────────────────────────────────────────────
-    let mut hub = card(t).gap_3();
+    let mut hub = card(t).p_3().gap_2();
     let hub_title = div()
         .flex_row_dir(cx)
         .items_center()
@@ -47,21 +46,23 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 .text_color(t.text_muted)
                 .child(view.tr("sidebar.deviceHub")),
         );
+    let refresh_label = if view.is_refreshing {
+        view.tr("sidebar.syncing")
+    } else {
+        view.tr("sidebar.refresh")
+    };
     let hub_actions = div()
         .flex_row_dir(cx)
         .items_center()
-        .gap_2()
-        // Cancels the compact ghost button's inline padding so the actions
-        // line up with the card content edge when the header wraps, and their
-        // label ends flush with the content edge on wide layouts.
-        .ms(px(-6.), cx)
+        .gap_1()
+        .flex_none()
         .child(
             Button::new("sidebar-kill-adb")
                 .ghost()
                 .compact()
                 .icon(Icon::new(IconName::Zap))
-                .label(view.tr("sidebar.killAdb"))
                 .tooltip(view.tr("sidebar.killAdbTitle"))
+                .accessibility_label(view.tr("sidebar.killAdb"))
                 .on_click(cx.listener(|this, _, _, cx| this.kill_adb(cx))),
         )
         .child(
@@ -69,11 +70,8 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 .ghost()
                 .compact()
                 .icon(Icon::new(IconName::RefreshCw))
-                .label(if view.is_refreshing {
-                    view.tr("sidebar.syncing")
-                } else {
-                    view.tr("sidebar.refresh")
-                })
+                .tooltip(refresh_label.clone())
+                .accessibility_label(refresh_label)
                 .disabled(view.is_refreshing)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.refresh_devices(cx, true, false);
@@ -95,7 +93,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     // Device list.
     if view.devices.is_empty() {
         hub = hub.child(
-            Empty::new().flex_none().p_4().header(
+            Empty::new().flex_none().p_3().header(
                 EmptyHeader::new()
                     .media(
                         EmptyMedia::new()
@@ -129,7 +127,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 .as_ref()
                 .is_some_and(|switching| ids.contains(switching));
 
-            let mut row = panel(t).p_2().gap_2().flex_row_dir(cx).items_center();
+            let mut row = panel(t).p_2().gap_1();
             if is_selected {
                 row = row.border_color(t.primary);
             }
@@ -143,7 +141,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 .cursor_pointer()
                 .focusable()
                 .tab_stop(true)
-                .focus(|style| style.border_color(t.primary))
+                .focus(|style| style.border_color(t.text_base).bg(t.bg_input))
                 .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
                     if matches!(event.keystroke.key.as_str(), "enter" | "space") {
                         cx.stop_propagation();
@@ -154,7 +152,6 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                     this.set_active_device(primary_for_click.clone(), cx);
                 }));
 
-            let mut meta = div().flex_row_dir(cx).items_center().flex_wrap().gap_2();
             let mut chips = div()
                 .id(ElementId::Name(format!("transports-{index}").into()))
                 .flex_row_dir(cx)
@@ -185,7 +182,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                             })
                             .size(px(10.))
                             .text_color(if selected_transport {
-                                t.primary
+                                t.accent_text
                             } else {
                                 t.text_muted
                             }),
@@ -203,7 +200,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                         .text_size(px(10.))
                         .line_height(px(13.))
                         .text_color(if selected_transport {
-                            t.primary
+                            t.accent_text
                         } else {
                             t.text_secondary
                         })
@@ -218,13 +215,54 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                     .role(Role::Group)
                     .aria_label(view.tr("sidebar.transport"));
             }
-            meta = meta.child(chips);
+            let mut meta_info = div()
+                .flex_row_dir(cx)
+                .items_center()
+                .flex_wrap()
+                .gap_2()
+                .flex_1()
+                .min_w_0()
+                .child(chips);
             if let Some(android) = ids.iter().find_map(|id| {
                 view.device_capabilities
                     .get(id)
                     .and_then(|caps| caps.short_android_label())
             }) {
-                meta = meta.child(caption_text(android, t));
+                meta_info = meta_info.child(caption_text(android, t));
+            }
+            let mut meta = div()
+                .flex_row_dir(cx)
+                .items_center()
+                .gap_2()
+                .w_full()
+                .child(meta_info);
+            if let Some(usb) = usb_id.clone().filter(|_| !has_wireless) {
+                let device_for_switch = usb.clone();
+                let label = if switching {
+                    view.tr("sidebar.switching")
+                } else {
+                    view.tr("sidebar.gotoWireless")
+                };
+                meta = meta.child(
+                    Button::new(ElementId::Name(format!("goto-wireless-{}", usb).into()))
+                        .ghost()
+                        .compact()
+                        .flex_none()
+                        .icon(Icon::new(IconName::Wifi).size(px(11.)))
+                        .tooltip(label.clone())
+                        .accessibility_label(label)
+                        .px_2()
+                        .py(px(2.))
+                        .min_h(px(24.))
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(t.border_base)
+                        .disabled(view.wireless_switching.is_some())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.goto_wireless(device_for_switch.clone(), cx);
+                        })),
+                );
             }
 
             let mut name_row = div()
@@ -240,8 +278,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                         .line_height(px(16.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(t.text_base)
-                        .overflow_hidden()
-                        .whitespace_nowrap()
+                        .truncate()
                         .child(name.clone()),
                 );
             if let Some(battery) = ids.iter().find_map(|id| view.device_batteries.get(id)) {
@@ -296,7 +333,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 );
             }
 
-            let mut right = div()
+            let right = div()
                 .flex()
                 .flex_col()
                 .gap_1()
@@ -304,30 +341,6 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 .min_w_0()
                 .child(name_row)
                 .child(meta);
-
-            if let Some(usb) = usb_id
-                && !has_wireless
-            {
-                let device_for_switch = usb.clone();
-                right = right.child(
-                    Button::new(ElementId::Name(format!("goto-wireless-{}", usb).into()))
-                        .secondary()
-                        .compact()
-                        .w_full()
-                        .mt_1()
-                        .icon(Icon::new(IconName::Wifi))
-                        .label(if switching {
-                            view.tr("sidebar.switching")
-                        } else {
-                            view.tr("sidebar.gotoWireless")
-                        })
-                        .disabled(view.wireless_switching.is_some())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.goto_wireless(device_for_switch.clone(), cx);
-                        })),
-                );
-            }
 
             row = row.child(right);
             list = list.child(row);
@@ -370,8 +383,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                             .min_w_0()
                             .text_size(px(11.))
                             .text_color(t.text_secondary)
-                            .overflow_hidden()
-                            .whitespace_nowrap()
+                            .truncate()
                             .child(label),
                     )
                     .child(status_tag(
@@ -417,27 +429,24 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         SidebarTab::Usb => {
             hub = hub.child(
                 panel(t)
-                    .p_3()
-                    .gap_1()
+                    .p_2()
+                    .gap(px(2.))
+                    .child(label_text(view.tr("sidebar.usbSetupTip"), t))
                     .child(
-                        div()
-                            .flex_row_dir(cx)
-                            .items_center()
-                            .gap_2()
-                            .child(div().size(px(8.)).rounded(px(9999.)).bg(t.border_strong))
-                            .child(label_text(view.tr("sidebar.usbSetupTip"), t)),
-                    )
-                    .child(caption_text(
-                        format!(
-                            "{} {} {} {} {}",
-                            view.tr("sidebar.usbSetupTipTextBefore"),
-                            view.tr("sidebar.usbSetupTipDeveloperOptions"),
-                            view.tr("sidebar.usbSetupTipAnd"),
-                            view.tr("sidebar.usbSetupTipUsbDebugging"),
-                            view.tr("sidebar.usbSetupTipTextAfter"),
-                        ),
-                        t,
-                    )),
+                        caption_text(
+                            format!(
+                                "{} {} {} {} {}",
+                                view.tr("sidebar.usbSetupTipTextBefore"),
+                                view.tr("sidebar.usbSetupTipDeveloperOptions"),
+                                view.tr("sidebar.usbSetupTipAnd"),
+                                view.tr("sidebar.usbSetupTipUsbDebugging"),
+                                view.tr("sidebar.usbSetupTipTextAfter"),
+                            ),
+                            t,
+                        )
+                        .w_full()
+                        .min_w_0(),
+                    ),
             );
         }
         SidebarTab::Wireless => {
@@ -453,32 +462,38 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     // selected. Without a device the card stays inert instead of looking
     // clickable but doing nothing.
     let mut drop_card = panel(t)
-        .p_4()
+        .p_3()
         .gap_2()
-        .items_center()
         .border_dashed()
         .id("file-drop-card")
         .test_support()
         .role(Role::Group)
         .aria_label(view.tr("sidebar.flashPushFiles"))
         .child(
-            inset(t)
-                .p_2()
-                .rounded(px(9999.))
-                .flex()
+            div()
+                .flex_row_dir(cx)
                 .items_center()
-                .justify_center()
+                .gap_2()
                 .child(
                     Icon::new(IconName::CloudUpload)
-                        .size(px(22.))
+                        .size(px(18.))
                         .text_color(t.text_muted),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .flex_1()
+                        .min_w_0()
+                        .child(label_text(view.tr("sidebar.flashPushFiles"), t))
+                        .child(caption_text(view.tr("sidebar.flashPushSubtitle"), t)),
                 ),
         )
-        .child(label_text(view.tr("sidebar.flashPushFiles"), t))
-        .child(caption_text(view.tr("sidebar.flashPushSubtitle"), t))
         .child(
             Button::new("sidebar-browse-files")
                 .secondary()
+                .compact()
                 .label(view.tr("sidebar.selectFiles"))
                 .disabled(view.active_device.is_empty())
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -506,31 +521,28 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
 }
 
 fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
-    let mut section = div().flex().flex_col().gap_3().pt_2();
+    let mut section = div().flex().flex_col().gap_2().pt_1();
 
     section = section.child(
         panel(t)
-            .p_3()
-            .gap_1()
+            .p_2()
+            .gap(px(2.))
+            .child(label_text(view.tr("sidebar.wirelessSetupTip"), t))
             .child(
-                div()
-                    .flex_row_dir(cx)
-                    .items_center()
-                    .gap_2()
-                    .child(div().size(px(8.)).rounded(px(9999.)).bg(t.border_strong))
-                    .child(label_text(view.tr("sidebar.wirelessSetupTip"), t)),
-            )
-            .child(caption_text(
-                format!(
-                    "{} {} {} {} {}",
-                    view.tr("sidebar.wirelessSetupTipTextBefore"),
-                    view.tr("sidebar.wirelessSetupTipSameWifi"),
-                    view.tr("sidebar.wirelessSetupTipAnd"),
-                    view.tr("sidebar.wirelessSetupTipWirelessDebugging"),
-                    view.tr("sidebar.wirelessSetupTipTextAfter"),
-                ),
-                t,
-            )),
+                caption_text(
+                    format!(
+                        "{} {} {} {} {}",
+                        view.tr("sidebar.wirelessSetupTipTextBefore"),
+                        view.tr("sidebar.wirelessSetupTipSameWifi"),
+                        view.tr("sidebar.wirelessSetupTipAnd"),
+                        view.tr("sidebar.wirelessSetupTipWirelessDebugging"),
+                        view.tr("sidebar.wirelessSetupTipTextAfter"),
+                    ),
+                    t,
+                )
+                .w_full()
+                .min_w_0(),
+            ),
     );
 
     // IP connect.
@@ -548,21 +560,18 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
                         .aria_label(view.tr("sidebar.ipConnect")),
                 ),
             )
-            .child(
+            .child({
+                let can_connect = !view.connect_ip_input.read(cx).value().trim().is_empty();
                 Button::new("sidebar-connect-btn")
                     .secondary()
-                    .label(if view.connecting {
-                        view.tr("sidebar.connecting")
-                    } else {
-                        view.tr("sidebar.connect")
-                    })
+                    .label(view.tr("sidebar.connect"))
                     .loading(view.connecting)
-                    .disabled(view.connecting)
+                    .disabled(view.connecting || !can_connect)
                     .on_click(cx.listener(|this, _, _, cx| {
                         let ip = this.connect_ip_input.read(cx).value().trim().to_string();
                         this.connect_device(ip, cx);
-                    })),
-            ),
+                    }))
+            }),
     );
     if let Some(error) = &view.connect_error {
         connect = connect.child(inline_error("connect-error", error.clone(), t));
@@ -616,14 +625,14 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
                         .on_click(cx.listener(|this, _, _, cx| this.clear_history(cx))),
                 ),
         );
-        history = history.child(Separator::horizontal().color(t.border_base));
         for (index, ip) in view.history_devices.iter().enumerate() {
             let ip_owned = ip.clone();
             history = history.child(
                 Button::new(("history-device", index))
                     .secondary()
                     .icon(Icon::new(IconName::Wifi))
-                    .label(format!("{} — {}", ip, view.tr("sidebar.connect")))
+                    .label(ip.clone())
+                    .accessibility_label(format!("{} {}", ip, view.tr("sidebar.connect")))
                     .disabled(view.connecting || view.is_refreshing)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.connect_ip_input.update(cx, |input, cx| {
@@ -642,34 +651,19 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
         view.tr("sidebar.pairDeviceTitle"),
         t,
     ));
-    // Each field gets its own full-width row with a caption label above it,
-    // so localized placeholders like "Código de Pareamento" are never clipped
-    // by the narrow sidebar column.
     pair = pair.child(
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(caption_text(view.tr("sidebar.ipPortPlaceholder"), t))
-            .child(
-                Input::new(&view.pair_ip_input)
-                    .id("sidebar-pair-ip")
-                    .aria_label(view.tr("sidebar.ipPortPlaceholder")),
-            ),
+        Input::new(&view.pair_ip_input)
+            .id("sidebar-pair-ip")
+            .aria_label(view.tr("sidebar.ipPortPlaceholder")),
     );
     pair = pair.child(
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(caption_text(view.tr("sidebar.pairingCodePlaceholder"), t))
-            .child(
-                Input::new(&view.pair_code_input)
-                    .id("sidebar-pair-code")
-                    .aria_label(view.tr("sidebar.pairingCodePlaceholder")),
-            ),
+        Input::new(&view.pair_code_input)
+            .id("sidebar-pair-code")
+            .aria_label(view.tr("sidebar.pairingCodePlaceholder")),
     );
-    pair = pair.child(
+    pair = pair.child({
+        let pair_ready = !view.pair_ip_input.read(cx).value().trim().is_empty()
+            && !view.pair_code_input.read(cx).value().trim().is_empty();
         Button::new("sidebar-pair-btn")
             .primary()
             .label(if view.pairing {
@@ -678,13 +672,13 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
                 view.tr("sidebar.startPairing")
             })
             .loading(view.pairing)
-            .disabled(view.pairing || view.is_refreshing)
+            .disabled(view.pairing || view.is_refreshing || !pair_ready)
             .on_click(cx.listener(|this, _, _, cx| {
                 let ip = this.pair_ip_input.read(cx).value().trim().to_string();
                 let code = this.pair_code_input.read(cx).value().trim().to_string();
                 this.pair_device(ip, code, cx);
-            })),
-    );
+            }))
+    });
     if let Some(error) = &view.pair_error {
         pair = pair.child(inline_error("pair-error", error.clone(), t));
     }
@@ -694,11 +688,10 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
 
 fn wireless_section_header(label: impl Into<SharedString>, t: &Tokens) -> Div {
     div()
-        .flex()
-        .flex_col()
-        .gap_2()
+        .pb(px(4.))
+        .border_b_1()
+        .border_color(t.border_base)
         .child(label_text(label, t))
-        .child(Separator::horizontal().color(t.border_base))
 }
 
 pub fn format_mdns_name(name: &str) -> String {

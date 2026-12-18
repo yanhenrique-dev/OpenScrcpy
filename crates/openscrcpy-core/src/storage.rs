@@ -165,8 +165,12 @@ pub fn redact_diagnostic_text(text: &str) -> String {
     static IPV4: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b").expect("ipv4 regex")
     });
-    static IPV6: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\[[0-9a-fA-F:]+\](?::\d{1,5})?").expect("ipv6 regex"));
+    static IPV6: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"\[[0-9a-fA-F:]+\](?::\d{1,5})?|\b(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}\b|\b(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{0,4}\b",
+        )
+        .expect("ipv6 regex")
+    });
     static ADB_SERIAL: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"adb-[A-Za-z0-9._-]+").expect("adb serial regex"));
     static EMULATOR: LazyLock<Regex> =
@@ -197,6 +201,9 @@ pub fn redact_diagnostic_text(text: &str) -> String {
 /// Only `scrcpy_config` needs field-level redaction: the config shape is kept
 /// so support can still see settings.
 fn redact_stored_value(key: &str, value: &str) -> String {
+    if key == MIC_DEVICE_KEY {
+        return "<redacted-device>".to_string();
+    }
     if key != CONFIG_KEY {
         return value.to_string();
     }
@@ -221,6 +228,9 @@ pub fn storage_snapshot(
     match allowlist {
         Some(keys) => {
             for key in keys {
+                if key == HISTORY_KEY || key == WINDOW_POSITIONS_KEY {
+                    continue;
+                }
                 if let Some(value) = store.get(key) {
                     out.insert(key.clone(), redact_stored_value(key, &value));
                 }
@@ -228,7 +238,7 @@ pub fn storage_snapshot(
         }
         None => {
             for key in store.keys() {
-                if key.is_empty() || key == HISTORY_KEY {
+                if key.is_empty() || key == HISTORY_KEY || key == WINDOW_POSITIONS_KEY {
                     continue;
                 }
                 if let Some(value) = store.get(&key) {
@@ -375,6 +385,7 @@ mod tests {
     fn snapshot_redacts_config_and_skips_history() {
         let store = MemoryStore::new();
         store.set(HISTORY_KEY, r#"["192.168.0.5:5555"]"#);
+        store.set(WINDOW_POSITIONS_KEY, r#"{"serial-abc":{"x":1,"y":2}}"#);
         store.set(
             CONFIG_KEY,
             &json!({
@@ -397,9 +408,18 @@ mod tests {
 
         let full = storage_snapshot(&store, None);
         assert!(!full.contains_key(HISTORY_KEY));
+        assert!(!full.contains_key(WINDOW_POSITIONS_KEY));
         assert!(full.contains_key("other"));
         let config: Value = serde_json::from_str(&full[CONFIG_KEY]).unwrap();
         assert_eq!(config["device"], "<redacted>");
+    }
+
+    #[test]
+    fn redact_diagnostic_text_hides_bare_ipv6_and_serials() {
+        let redacted = redact_diagnostic_text("link fe80::1 and 2001:db8::42 serial ABCDEFGH12");
+        assert!(!redacted.contains("fe80::1"));
+        assert!(!redacted.contains("2001:db8::42"));
+        assert!(!redacted.contains("ABCDEFGH12"));
     }
 
     #[test]

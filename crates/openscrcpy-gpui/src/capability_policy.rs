@@ -24,26 +24,43 @@ impl AppView {
         capabilities: DeviceCapabilities,
         cx: &mut Context<Self>,
     ) {
+        self.capabilities_in_flight.remove(&device);
         if generation != self.capability_generation {
             return;
         }
-        self.capabilities_in_flight.remove(&device);
         if !self.devices.contains(&device) {
+            // The device disappeared while the probe was in flight; apply a
+            // backoff so a stale selection cannot trigger a probe storm.
+            self.capabilities_next_at
+                .insert(device, Instant::now() + Duration::from_secs(15));
             return;
         }
+        let existing = self
+            .device_capabilities
+            .get(&device)
+            .cloned()
+            .unwrap_or_default();
+        let merged = DeviceCapabilities {
+            android_sdk: capabilities.android_sdk.or(existing.android_sdk),
+            android_release: capabilities.android_release.or(existing.android_release),
+            video_codecs: capabilities.video_codecs.or(existing.video_codecs),
+            audio_codecs: capabilities.audio_codecs.or(existing.audio_codecs),
+            cameras: capabilities.cameras.or(existing.cameras),
+            encoders_probed: existing.encoders_probed || capabilities.encoders_probed,
+            cameras_probed: existing.cameras_probed || capabilities.cameras_probed,
+        };
         let host_supports_encoders =
             self.scrcpy_status.found && self.scrcpy_capabilities.supports("list-encoders");
         let host_supports_cameras =
             self.scrcpy_status.found && self.scrcpy_capabilities.supports("list-cameras");
-        let needs_retry = capabilities.android_sdk.is_none()
-            || (host_supports_encoders && !capabilities.encoders_probed)
+        let needs_retry = merged.android_sdk.is_none()
+            || (host_supports_encoders && !merged.encoders_probed)
             || (host_supports_cameras
-                && capabilities
+                && merged
                     .android_sdk
                     .is_none_or(|sdk| sdk >= MIN_CAMERA_ANDROID_SDK)
-                && !capabilities.cameras_probed);
-        self.device_capabilities
-            .insert(device.clone(), capabilities);
+                && !merged.cameras_probed);
+        self.device_capabilities.insert(device.clone(), merged);
         if needs_retry {
             self.capabilities_next_at
                 .insert(device, Instant::now() + Duration::from_secs(15));
@@ -149,6 +166,7 @@ impl AppView {
             return true;
         }
         self.audio_available()
+            && self.scrcpy_capabilities.supports_audio_codec(codec)
             && self
                 .active_capabilities()
                 .is_none_or(|caps| caps.supports_audio_codec(codec))
@@ -254,7 +272,7 @@ impl AppView {
             return;
         }
         let device = self.active_device.clone();
-        if device.is_empty() {
+        if device.is_empty() || !self.devices.contains(&device) {
             return;
         }
         let probe_encoders = self.scrcpy_status.found && self.host_supports("list-encoders");
@@ -307,125 +325,26 @@ impl AppView {
     }
 
     pub(crate) fn reconcile_with_capabilities(&mut self, cx: &mut Context<Self>) {
-        let changed = self.reconcile_config_fields();
-        if changed {
-            self.mark_config_dirty();
+        if self.reconcile_config_fields() {
             cx.notify();
         }
     }
 
     pub(crate) fn reconcile_with_capabilities_quiet(&mut self) {
-        if self.reconcile_config_fields() {
-            self.mark_config_dirty();
-        }
+        let _ = self.reconcile_config_fields();
     }
 
+    /// Capability reconciliation only changes values that are impossible to
+    /// keep active (an incompatible capture mode falls back to Mirror).
+    /// User preferences for individual options stay persisted so switching to
+    /// another phone or scrcpy build restores them; `effective_config` strips
+    /// unsupported values only for the start request.
     fn reconcile_config_fields(&mut self) -> bool {
-        let mut changed = false;
-        // Fall back to mirror if the selected mode is not available for the
-        // connected phone / scrcpy build.
         if !self.mode_available(&self.config.session_mode) && self.config.session_mode != "mirror" {
             self.config.session_mode = "mirror".to_string();
-            changed = true;
+            return true;
         }
-        // Video codec: keep a codec the device advertises; None means h264.
-        let current_video = self
-            .config
-            .codec
-            .clone()
-            .unwrap_or_else(|| "h264".to_string());
-        if !self.video_codec_available(&current_video) {
-            let replacement = validate::VIDEO_CODECS
-                .iter()
-                .find(|codec| self.video_codec_available(codec))
-                .map(|codec| (*codec).to_string());
-            if replacement.is_some() && self.config.codec != replacement {
-                self.config.codec = replacement;
-                changed = true;
-            }
-        }
-        // Audio codec / source.
-        if let Some(codec) = self.config.audio_codec.clone()
-            && codec != "auto"
-            && !self.audio_codec_available(&codec)
-        {
-            self.config.audio_codec = Some("auto".to_string());
-            changed = true;
-        }
-        if let Some(source) = self.config.mirror_audio_source.clone()
-            && !self.audio_source_available(&source)
-        {
-            self.config.mirror_audio_source = Some("output".to_string());
-            changed = true;
-        }
-        if self.config.audio_dup.unwrap_or(false) && !self.audio_dup_available() {
-            self.config.audio_dup = Some(false);
-            changed = true;
-        }
-        // Microphone source/codec.
-        if let Some(source) = self.config.mic_source.clone()
-            && !self.mic_source_available(&source)
-        {
-            self.config.mic_source = Some("mic".to_string());
-            changed = true;
-        }
-        if let Some(codec) = self.config.mic_codec.clone()
-            && !self.mic_codec_available(&codec)
-        {
-            let replacement = validate::MIC_CODECS
-                .iter()
-                .find(|codec| self.mic_codec_available(codec))
-                .map(|codec| (*codec).to_string())
-                .unwrap_or_else(|| "opus".to_string());
-            if self.config.mic_codec.as_deref() != Some(replacement.as_str()) {
-                self.config.mic_codec = Some(replacement);
-                changed = true;
-            }
-        }
-        // Renderer must still be advertised by this scrcpy build.
-        if let Some(driver) = self.config.render_driver.clone()
-            && (!self.render_driver_support.supports_render_driver
-                || !self
-                    .render_driver_support
-                    .supported_drivers
-                    .iter()
-                    .any(|option| option.id == driver))
-        {
-            self.config.render_driver = None;
-            changed = true;
-        }
-        if !self.render_driver_support.supports_render_driver {
-            self.render_driver_support.supported_drivers.clear();
-        }
-        // Camera id and FPS must exist in the probed camera list.
-        if let Some(cameras) = self
-            .active_capabilities()
-            .and_then(|caps| caps.cameras.clone())
-            && let Some(id) = self.config.camera_id.clone()
-            && !id.is_empty()
-            && !cameras.iter().any(|camera| camera.id == id)
-        {
-            self.config.camera_id = Some(String::new());
-            changed = true;
-        }
-        if self.config.session_mode == "camera"
-            && let Some(fps) = self.config.fps
-            && let Some(supported) = self.active_camera_fps()
-            && !supported.contains(&fps)
-        {
-            self.config.fps = None;
-            changed = true;
-        }
-        if let Some(max_zoom) = self.active_camera_zoom_max() {
-            let allowed = (max_zoom.max(1.0) * 10.0).round() / 10.0;
-            if let Some(zoom) = self.config.camera_zoom
-                && zoom > allowed
-            {
-                self.config.camera_zoom = Some(allowed);
-                changed = true;
-            }
-        }
-        changed
+        false
     }
 
     /// Effective config handed to the backend: strips persisted options whose

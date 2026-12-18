@@ -60,7 +60,12 @@ fn write_entries(path: &Path, entries: &BTreeMap<String, String>) -> std::io::Re
     let tmp = path.with_extension(format!("json.tmp-{}", std::process::id()));
     let body = serde_json::to_vec_pretty(entries)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-    std::fs::write(&tmp, body)?;
+    {
+        use std::io::Write as _;
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(&body)?;
+        file.sync_all()?;
+    }
     if let Err(error) = std::fs::rename(&tmp, path) {
         #[cfg(target_os = "windows")]
         {
@@ -80,6 +85,12 @@ fn write_entries(path: &Path, entries: &BTreeMap<String, String>) -> std::io::Re
         }
         let _ = std::fs::remove_file(&tmp);
         return Err(error);
+    }
+    #[cfg(unix)]
+    if let Some(parent) = path.parent()
+        && let Ok(dir) = std::fs::File::open(parent)
+    {
+        let _ = dir.sync_all();
     }
     Ok(())
 }
