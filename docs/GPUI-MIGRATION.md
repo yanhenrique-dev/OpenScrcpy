@@ -279,10 +279,12 @@ A component may move from **Partial** to **Done** in manual sign-off only when:
   decorations (and hides the custom controls) on X11 sessions without a
   compositor. Explicit frameless resize grips (`WindowResizeEdges.svelte`) are
   not drawn; resizing relies on GPUI/compositor edges.
-- **Modal accessibility**: focus trap, initial focus and focus restore are in
-  place for every modal, config selects use GPUI Kit `Combobox` (role,
-  searchable popup and keyboard focus) and the console exposes `Role::Log`; a
-  manual screen-reader pass is still recommended.
+- **Modal accessibility**: focus trap, initial action focus and focus restore
+  are in place for every modal, config selects use GPUI Kit `Combobox` (role,
+  searchable popup and keyboard focus) and the console exposes `Role::Log` with
+  a focusable, keyboard-scrollable viewport; GPUI 0.3 does not expose an
+  `aria-live` region, so polite log announcements still require a manual
+  screen-reader pass.
 - **Legacy settings**: Tauri stored settings in WebKit `localStorage`; the GPUI
   app uses `~/.local/share/openscrcpy/storage.json` (`FileStore`). Plan a
   one-time import or accept a reset at cutover.

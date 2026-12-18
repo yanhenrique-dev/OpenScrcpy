@@ -132,13 +132,15 @@ cargo test --workspace # core + platform (mock adb/scrcpy) + GPUI headless tests
 
 ### Updates
 
-The app updates through the Tauri updater plugin, which polls
+The legacy Tauri shell updates through the Tauri updater plugin, which polls
 `releases/latest/download/latest.json` on GitHub. `scripts/publish-release.mjs
 manifest` builds that asset from the published release assets: it maps each
 platform to the signed artifact and uses the release body as the notes. An
 empty body falls back to `Release v<version>` instead of the old placeholder.
 The manifest is uploaded to the release itself, so the protected `main` branch
-is never written by the release bot.
+is never written by the release bot. The native GPUI shell updates from the
+GitHub releases API and verifies the Minisign signature before replacing the
+AppImage.
 
 The manual and automated release steps are documented in
 [docs/RELEASING.md](docs/RELEASING.md).
