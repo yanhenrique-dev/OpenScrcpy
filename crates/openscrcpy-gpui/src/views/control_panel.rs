@@ -101,14 +101,33 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             this.apply_field_select("sessionMode", mode);
             this.mark_config_dirty();
             cx.notify();
-        }));
+        }))
+        .min_w_0();
     let capture_label = div()
+        .flex_none()
         .text_size(px(13.))
         .line_height(px(16.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(t.text_secondary)
         .child(view.tr("controlPanel.captureSource"));
-    main = main.child(card(t).p_3().gap_2().child(capture_label).child(tabs));
+    main = main.child(
+        card(t).p_3().child(
+            div()
+                .flex_row_dir(cx)
+                .items_center()
+                .gap_3()
+                .child(capture_label)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex_row_dir(cx)
+                        .items_center()
+                        .justify_flex_end()
+                        .child(tabs),
+                ),
+        ),
+    );
 
     // ── Engine configuration card ───────────────────────────────────────
     let is_running = view.session_running();
