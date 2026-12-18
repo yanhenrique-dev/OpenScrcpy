@@ -231,7 +231,7 @@ fn main() {
                 let view_for_close = view.clone();
                 let _ = handle.update(cx, |_, window, cx| {
                     window.on_window_should_close(cx, move |window, cx| {
-                        let background = view_for_close.read(cx).background_mode;
+                        let background = view_for_close.read(cx).background_active();
                         if background {
                             window.minimize_window();
                             return false;

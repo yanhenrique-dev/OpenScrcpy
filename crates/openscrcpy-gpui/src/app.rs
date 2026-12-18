@@ -959,12 +959,8 @@ impl AppView {
             .single_instance
             .as_ref()
             .is_some_and(|instance| instance.take_activation())
-            && let Some(handle) = self.window_handle
         {
-            let _ = handle.update(cx, |_, window, _| {
-                window.activate_window();
-            });
-            cx.activate(true);
+            self.present_window(cx);
         }
         if self.config_dirty {
             // The debounce must keep rendering until it fires; otherwise a
@@ -1175,10 +1171,29 @@ impl AppView {
         );
     }
 
+    /// True when the tray is enabled and currently registered, so closing the
+    /// window can safely minimize it instead of quitting.
+    pub fn background_active(&self) -> bool {
+        self.background_mode && self.tray.is_visible()
+    }
+
+    /// Brings the main window back from the tray (including unminimizing it)
+    /// and focuses it.
+    pub fn present_window(&mut self, cx: &mut Context<Self>) {
+        if let Some(handle) = self.window_handle {
+            let _ = handle.update(cx, |_, window, _| {
+                window.activate_window();
+            });
+        }
+        #[cfg(target_os = "linux")]
+        openscrcpy_platform::kwin::present(std::process::id());
+        cx.activate(true);
+    }
+
     /// Handles the custom title bar close button: minimizes to the tray when
     /// background mode is enabled, otherwise persists state and closes.
     pub fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.background_mode {
+        if self.background_active() {
             window.minimize_window();
             return;
         }
@@ -1381,12 +1396,7 @@ impl AppView {
     pub fn handle_tray_event(&mut self, event: TrayEvent, cx: &mut Context<Self>) {
         match event {
             TrayEvent::Show => {
-                if let Some(handle) = self.window_handle {
-                    let _ = handle.update(cx, |_, window, _| {
-                        window.activate_window();
-                    });
-                }
-                cx.activate(true);
+                self.present_window(cx);
             }
             TrayEvent::Quit => {
                 self.persist_config();

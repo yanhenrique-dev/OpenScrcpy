@@ -5,9 +5,36 @@
 //! SNI host without linking libappindicator. Labels are localized by the UI
 //! and validated with `validate::tray_label` before reaching this module.
 
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
 use tokio::sync::mpsc::UnboundedSender;
 
 pub const TRAY_ID: &str = "openscrcpy";
+
+/// Bundled application icon exported as a real file so StatusNotifierItem hosts
+/// that resolve `IconName` (including KDE Plasma and Ayatana-based panels) can
+/// load it directly, with the generated ARGB pixmaps kept as a fallback.
+const TRAY_ICON_PNG: &[u8] = include_bytes!("../../../packaging/appimage/openscrcpy.png");
+
+fn tray_icon_file() -> Option<PathBuf> {
+    static ICON_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
+    ICON_PATH
+        .get_or_init(|| {
+            let path = if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") {
+                PathBuf::from(runtime).join("openscrcpy-tray.png")
+            } else if let Some(cache) = std::env::var_os("XDG_CACHE_HOME") {
+                let dir = PathBuf::from(cache).join("openscrcpy");
+                std::fs::create_dir_all(&dir).ok()?;
+                dir.join("tray.png")
+            } else {
+                std::env::temp_dir().join(format!("openscrcpy-tray-{}.png", std::process::id()))
+            };
+            std::fs::write(&path, TRAY_ICON_PNG).ok()?;
+            Some(path)
+        })
+        .clone()
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrayLabels {
@@ -32,6 +59,7 @@ mod linux {
     pub struct OpenScrcpyTray {
         pub show_label: String,
         pub quit_label: String,
+        pub icon_path: String,
         pub events: UnboundedSender<TrayEvent>,
     }
 
@@ -90,8 +118,19 @@ mod linux {
             "OpenScrcpy".to_string()
         }
 
+        fn icon_name(&self) -> String {
+            self.icon_path.clone()
+        }
+
         fn icon_pixmap(&self) -> Vec<Icon> {
             vec![icon(22), icon(44)]
+        }
+
+        fn tool_tip(&self) -> ksni::ToolTip {
+            ksni::ToolTip {
+                title: "OpenScrcpy".to_string(),
+                ..Default::default()
+            }
         }
 
         fn activate(&mut self, _x: i32, _y: i32) {
@@ -143,7 +182,9 @@ impl TrayController {
     pub fn is_visible(&self) -> bool {
         #[cfg(target_os = "linux")]
         {
-            self.handle.is_some()
+            self.handle
+                .as_ref()
+                .is_some_and(|handle| !handle.is_closed())
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -179,6 +220,9 @@ impl TrayController {
             let tray = linux::OpenScrcpyTray {
                 show_label: show,
                 quit_label: quit,
+                icon_path: tray_icon_file()
+                    .map(|path| path.to_string_lossy().to_string())
+                    .unwrap_or_else(|| TRAY_ID.to_string()),
                 events,
             };
             let handle = tray
@@ -234,5 +278,41 @@ mod tests {
         assert!(tray.configure(true, &labels, tx.clone()).is_err());
         // Disabling never depends on labels and never fails.
         assert!(tray.configure(false, &labels, tx).is_ok());
+    }
+
+    #[test]
+    fn tray_icon_png_asset_is_valid() {
+        assert!(TRAY_ICON_PNG.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert!(TRAY_ICON_PNG.len() > 1024);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn tray_pixmap_fallback_is_valid_argb32() {
+        use ksni::Tray as _;
+
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let tray = linux::OpenScrcpyTray {
+            show_label: "Show".into(),
+            quit_label: "Quit".into(),
+            icon_path: String::new(),
+            events: tx,
+        };
+        let pixmaps = tray.icon_pixmap();
+        assert_eq!(pixmaps.len(), 2);
+        for pixmap in pixmaps {
+            assert!(pixmap.width > 0);
+            assert_eq!(pixmap.width, pixmap.height);
+            assert_eq!(
+                pixmap.data.len(),
+                (pixmap.width * pixmap.height * 4) as usize
+            );
+            let center = ((pixmap.height / 2 * pixmap.width + pixmap.width / 2) * 4) as usize;
+            assert!(
+                pixmap.data[center..center + 4]
+                    .iter()
+                    .any(|&byte| byte != 0)
+            );
+        }
     }
 }

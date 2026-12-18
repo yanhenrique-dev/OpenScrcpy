@@ -52,8 +52,8 @@ the workspace build stays independent.
 
 Validated in the Rust 1.98.0 toolchain on Linux:
 
-- `cargo test --workspace`: **160 tests passing**
-  (105 core + 31 platform + 24 GPUI UI/unit tests).
+- `cargo test --workspace`: **162 tests passing**
+  (105 core + 33 platform + 24 GPUI UI/unit tests).
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 - `cargo check -p openscrcpy-gpui` (without test-support) and
   `cargo build -p openscrcpy-gpui`: compile cleanly.
@@ -282,6 +282,11 @@ A component may move from **Partial** to **Done** in manual sign-off only when:
 - **Tray**: implemented with `ksni` (StatusNotifierItem); availability depends
   on a status notifier host (KDE, GNOME AppIndicator extension). Failure is
   reported as "system tray is unavailable" and background mode is reverted.
+  The bundled app icon is exported as a PNG file referenced by `IconName`
+  (with generated ARGB32 `IconPixmap` fallback) so KDE/Ayatana hosts render
+  it regardless of the installed icon theme. `Show`/single-instance
+  activation restores and focuses the window (KWin D-Bus script unminimizes
+  on Wayland), and closing only minimizes while the tray handle is alive.
 - **Rendering**: GPUI requires a working Vulkan/GL stack; verify on Wayland and
   X11 sessions and document software-rendering behaviour.
 - **Global shortcuts**: `global-hotkey` is X11-first; on native Wayland the

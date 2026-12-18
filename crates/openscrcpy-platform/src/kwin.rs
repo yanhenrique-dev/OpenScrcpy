@@ -204,6 +204,25 @@ pub fn recenter(pid: u32) {
     });
 }
 
+/// Brings the application's main window back from a minimized state and
+/// focuses it. Wayland does not expose `unminimize()` through GPUI 0.3, so on
+/// KDE Wayland the compositor scripting API does it directly.
+pub fn present(pid: u32) {
+    if pid == 0 || !is_kwin_wayland() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_millis());
+        let name = format!("openscrcpy-present-{pid}-{stamp}");
+        if run_script(&name, &present_script(pid)) {
+            std::thread::sleep(Duration::from_secs(2));
+            unload_script(&name);
+        }
+    });
+}
+
 fn track_script(pid: u32, position: Option<(i32, i32)>) -> String {
     let (has_target, target_x, target_y) = match position {
         Some((x, y)) => ("true", x, y),
@@ -290,6 +309,32 @@ fn recenter_script(pid: u32) -> String {
     )
 }
 
+fn present_script(pid: u32) -> String {
+    format!(
+        r#"(function () {{
+    var target = {pid};
+    function presentWindow(w) {{
+        w.minimized = false;
+        workspace.activeWindow = w;
+        return true;
+    }}
+    var wins = workspace.windowList();
+    for (var i = 0; i < wins.length; i++) {{
+        if (wins[i].pid === target) {{
+            presentWindow(wins[i]);
+            return;
+        }}
+    }}
+    workspace.windowAdded.connect(function (w) {{
+        if (w.pid === target) {{
+            presentWindow(w);
+        }}
+    }});
+}})();
+"#
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,5 +351,9 @@ mod tests {
         let body = recenter_script(1234);
         assert!(body.contains("workspace.clientArea(KWin.PlacementArea, w)"));
         assert!(body.contains("workspace.activeWindow = w"));
+        let body = present_script(1234);
+        assert!(body.contains("var target = 1234;"));
+        assert!(body.contains("w.minimized = false;"));
+        assert!(body.contains("workspace.activeWindow = w;"));
     }
 }
