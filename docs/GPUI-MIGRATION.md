@@ -161,8 +161,7 @@ Locale JSON files under `crates/openscrcpy-core/locales/` are generated from
   (inline hint + label tooltip, disabled state), labeled GPUI Kit `Combobox`
   wrappers (`combo_select`, `combo_row`, inline `combo_caption_row`), status
   `Tag` (`status_tag`), `Alert` inline errors (`inline_error`) and shared
-  modal titles. Refinement rules live in the always-loaded
-  `.opencode/skills/ui-refinement/SKILL.md` skill.
+  modal titles.
 - Views: `header.rs`, `sidebar.rs` (device groups, transport switch, mDNS
   pairing, history, file drop), `control_panel.rs` (mode tabs + mirror/camera/
   desktop/mic panels, performance grid, bitrate/zoom sliders, start/stop),

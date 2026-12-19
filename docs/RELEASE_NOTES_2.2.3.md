@@ -4,7 +4,6 @@ Audit and refinement release on the restored classic GPUI front-end.
 
 ### UI refinement (compact, minimal, same classic layout)
 
-- **Always-on UI refinement skill** committed at `.opencode/skills/ui-refinement/SKILL.md` and loaded via `.opencode/opencode.json` / `AGENTS.md`.
 - **One-line-first layout**: Device Hub header actions as compact icons with tooltips; device cards compressed to two rows with inline Go Wireless action; pairing form duplicate labels removed; file-drop card compacted; shortcut tiles now single-line icon + key with tooltips; VSync/Ignore Constraints single-line; audio codec/source selects inline; record path in one row; camera device + refresh on one row; settings/help/about/alerts separators removed.
 - **Minimal chrome**: removed decorative bullet dots, nested camera-mic panel, dead “New” badge, redundant capture-source label (tabs now fit at 960 px), and redundant dividers.
 - **Accessibility & polish**: ellipsis on long labels, label/switch tooltips, accessible combobox names, visible invalid background-color error, settings-popover focus trap, dark-mode accent text contrast, button hover/active states, distinct device-row focus.
