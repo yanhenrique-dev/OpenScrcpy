@@ -42,6 +42,7 @@ export const ar: Translations = {
     header: {
         updateBadge: 'الإصدار الجديد v{v} متاح',
         checkAppUpdate: 'تحقق من التحديثات',
+        checkingAppUpdate: 'جارٍ التحقق…',
         colorModes: {
             label: 'وضع الألوان',
             light: 'فاتح',
@@ -82,6 +83,7 @@ export const ar: Translations = {
         autoDownloading: 'جارٍ التنزيل…',
         autoProgress: 'جارٍ تنزيل التحديث… {p}%',
         autoProgressDetail: '{done}/{total} MB',
+        autoProgressUnknown: 'جارٍ تنزيل التحديث… {done} ميجابايت',
         autoInstalled: 'تم التثبيت — إعادة تشغيل التطبيق…',
         autoFailTitle: 'فشل التحديث',
         autoFailMsg: 'تعذّر التثبيت الآن. نزّل يدويًا من صفحة الإصدار.',
@@ -398,6 +400,7 @@ export const ar: Translations = {
         newAppVersionTitle: 'إصدار جديد متاح',
         newAppVersionMsg: 'اطّلع على الجديد ونزّل الإصدار الجديد من صفحة الإصدارات على GitHub.',
         updateOpenBtn: 'فتح على GitHub',
+        updateDownloadBtn: 'تنزيل التحديث',
         updateInstallBtn: 'تنزيل وتثبيت',
         updateDownloadingMsg: 'جارٍ تنزيل التحديث والتحقق منه…',
         updateInstallFailedTitle: 'فشل التحديث',

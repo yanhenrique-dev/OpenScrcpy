@@ -39,6 +39,7 @@ export const fr: Translations = {
     header: {
         updateBadge: 'Nouvelle version v{v} disponible',
         checkAppUpdate: 'Rechercher des mises à jour',
+        checkingAppUpdate: 'Vérification…',
         colorModes: {
             label: 'Mode de couleur',
             light: 'Clair',
@@ -79,6 +80,7 @@ export const fr: Translations = {
         autoDownloading: 'Téléchargement…',
         autoProgress: 'Téléchargement de la mise à jour… {p}%',
         autoProgressDetail: '{done}/{total} Mo',
+        autoProgressUnknown: 'Téléchargement de la mise à jour… {done} Mo',
         autoInstalled: "Installé — relance de l'app en cours…",
         autoFailTitle: 'Échec de la mise à jour',
         autoFailMsg: "Impossible d'installer maintenant. Téléchargez manuellement sur la page de la release.",
@@ -395,6 +397,7 @@ export const fr: Translations = {
         newAppVersionTitle: 'Nouvelle version disponible',
         newAppVersionMsg: 'Consultez les nouveautés et téléchargez la nouvelle version sur la page des releases GitHub.',
         updateOpenBtn: 'Voir sur GitHub',
+        updateDownloadBtn: 'Télécharger la mise à jour',
         updateInstallBtn: 'Télécharger et installer',
         updateDownloadingMsg: 'Téléchargement et vérification de la mise à jour…',
         updateInstallFailedTitle: 'Échec de la mise à jour',

@@ -7,6 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::combobox::ComboboxEvent;
@@ -151,12 +152,17 @@ pub enum UiMessage {
     AppUpdate {
         result: Result<Option<AppUpdate>, String>,
         silent: bool,
+        generation: u64,
     },
     AppUpdateInstallProgress {
         downloaded: u64,
         total: Option<u64>,
+        generation: u64,
     },
-    AppUpdateInstalled(Result<String, String>),
+    AppUpdateInstalled {
+        result: Result<Option<String>, String>,
+        generation: u64,
+    },
     StartFinished {
         device: String,
         result: Result<(), String>,
@@ -198,6 +204,7 @@ pub enum AlertAction {
     UpdateScrcpy,
     OpenUrl(String),
     InstallAppUpdate,
+    CancelAppUpdate,
 }
 
 #[derive(Debug, Clone)]
@@ -210,6 +217,7 @@ pub struct AlertState {
     pub action: Option<AlertAction>,
     pub show_cancel: bool,
     pub cancel_label: Option<String>,
+    pub cancel_action: Option<AlertAction>,
     pub secondary_label: Option<String>,
     pub secondary_action: Option<AlertAction>,
     pub progress: Option<f32>,
@@ -227,6 +235,7 @@ impl Default for AlertState {
             action: None,
             show_cancel: false,
             cancel_label: None,
+            cancel_action: None,
             secondary_label: None,
             secondary_action: None,
             progress: None,
@@ -294,6 +303,10 @@ pub struct AppView {
     pub trigger_render_panic: bool,
     pub app_version: String,
     pub app_update: Option<AppUpdate>,
+    pub app_update_checking: bool,
+    pub app_update_check_generation: u64,
+    pub app_update_install_generation: u64,
+    pub app_update_cancel: Option<Arc<AtomicBool>>,
     pub is_updating_app: bool,
     pub pending_restart_at: Option<Instant>,
     pub scrcpy_update_checked: Option<String>,
@@ -610,6 +623,10 @@ impl AppView {
             trigger_render_panic: false,
             app_version: APP_VERSION.to_string(),
             app_update: None,
+            app_update_checking: false,
+            app_update_check_generation: 0,
+            app_update_install_generation: 0,
+            app_update_cancel: None,
             is_updating_app: false,
             pending_restart_at: None,
             scrcpy_update_checked: None,
@@ -1139,10 +1156,9 @@ impl AppView {
                 });
             }
         }
-        if (self.background_mode || self.notifications_enabled)
+        if !self.app_update_checking
             && self.last_update_check.elapsed() >= Duration::from_secs(6 * 60 * 60)
         {
-            self.last_update_check = Instant::now();
             self.check_app_update(cx, true);
         }
     }
@@ -1588,6 +1604,7 @@ impl AppView {
                 let _ = binaries::open_external_url(&url);
             }
             AlertAction::InstallAppUpdate => self.install_app_update(cx),
+            AlertAction::CancelAppUpdate => self.cancel_app_update(cx),
         }
         cx.notify();
     }
@@ -3037,22 +3054,38 @@ impl AppView {
     }
 
     pub fn check_app_update(&mut self, cx: &mut Context<Self>, silent: bool) {
+        if self.app_update_checking {
+            return;
+        }
+        self.app_update_checking = true;
+        self.last_update_check = Instant::now();
+        self.app_update_check_generation = self.app_update_check_generation.wrapping_add(1);
+        let generation = self.app_update_check_generation;
         let tx = self.ui_tx.clone();
         let rt = self.rt.clone();
         let current = self.app_version.clone();
         rt.spawn(async move {
             let result = updater::check_app_update(&current).await;
-            let _ = tx.send(UiMessage::AppUpdate { result, silent });
+            let _ = tx.send(UiMessage::AppUpdate {
+                result,
+                silent,
+                generation,
+            });
         });
         cx.notify();
     }
 
-    fn handle_app_update(
+    pub(crate) fn handle_app_update(
         &mut self,
         result: Result<Option<AppUpdate>, String>,
         silent: bool,
+        generation: u64,
         cx: &mut Context<Self>,
     ) {
+        if generation != self.app_update_check_generation {
+            return;
+        }
+        self.app_update_checking = false;
         match result {
             Ok(Some(info)) => {
                 let latest = info.latest.clone();
@@ -3126,13 +3159,17 @@ impl AppView {
                 ..AlertState::default()
             };
         } else {
+            let (action_label, target) = match info.download_url.clone() {
+                Some(download_url) => (self.tr("alerts.updateDownloadBtn"), download_url),
+                None => (self.tr("alerts.updateOpenBtn"), url),
+            };
             self.alert = AlertState {
                 open: true,
                 title: self.tr("alerts.newAppVersionTitle"),
                 message,
                 kind: "info".into(),
-                action_label: Some(self.tr("alerts.updateOpenBtn")),
-                action: Some(AlertAction::OpenUrl(url)),
+                action_label: Some(action_label),
+                action: Some(AlertAction::OpenUrl(target)),
                 show_cancel: true,
                 cancel_label: Some(self.tr("alerts.appCloseBtn")),
                 ..AlertState::default()
@@ -3152,66 +3189,105 @@ impl AppView {
             return;
         }
         self.is_updating_app = true;
+        self.app_update_install_generation = self.app_update_install_generation.wrapping_add(1);
+        let generation = self.app_update_install_generation;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.app_update_cancel = Some(cancel.clone());
         self.alert = AlertState {
             open: true,
             title: self.tr("header.autoDownloading"),
             message: self.trf("header.autoProgress", &[("p", "0")]),
             kind: "info".into(),
             progress: Some(0.0),
+            show_cancel: true,
+            cancel_label: Some(self.tr("common.cancel")),
+            cancel_action: Some(AlertAction::CancelAppUpdate),
             ..AlertState::default()
         };
         let tx = self.ui_tx.clone();
         let rt = self.rt.clone();
         rt.spawn(async move {
             let progress_tx = tx.clone();
-            let result =
-                updater::download_and_install_app_update(&info, move |downloaded, total| {
-                    let _ =
-                        progress_tx.send(UiMessage::AppUpdateInstallProgress { downloaded, total });
-                })
-                .await;
-            let _ = tx.send(UiMessage::AppUpdateInstalled(result));
+            let result = updater::download_and_install_app_update(
+                &info,
+                cancel,
+                move |downloaded, total| {
+                    let _ = progress_tx.send(UiMessage::AppUpdateInstallProgress {
+                        downloaded,
+                        total,
+                        generation,
+                    });
+                },
+            )
+            .await;
+            let _ = tx.send(UiMessage::AppUpdateInstalled { result, generation });
         });
         cx.notify();
     }
 
-    fn handle_app_update_progress(
-        &mut self,
-        downloaded: u64,
-        total: Option<u64>,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.is_updating_app || !self.alert.open {
-            return;
+    pub fn cancel_app_update(&mut self, cx: &mut Context<Self>) {
+        if let Some(cancel) = self.app_update_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
         }
-        let percent = total
-            .filter(|total| *total > 0)
-            .map(|total| (downloaded as f32 / total as f32 * 100.0).clamp(0.0, 100.0));
-        let p = percent.map(|value| value.round() as u32).unwrap_or(0);
-        self.alert.title = self.tr("header.autoDownloading");
-        self.alert.message = self.trf("header.autoProgress", &[("p", &p.to_string())]);
-        self.alert.progress = Some(p as f32 / 100.0);
-        self.alert.progress_detail = match total {
-            Some(total) if total > 0 => Some(self.trf(
-                "header.autoProgressDetail",
-                &[
-                    ("done", &format!("{:.1}", downloaded as f64 / 1_048_576.0)),
-                    ("total", &format!("{:.1}", total as f64 / 1_048_576.0)),
-                ],
-            )),
-            _ => None,
-        };
+        if self.is_updating_app {
+            self.is_updating_app = false;
+            self.app_update_install_generation = self.app_update_install_generation.wrapping_add(1);
+            self.alert = AlertState::default();
+        }
         cx.notify();
     }
 
-    fn handle_app_update_installed(
+    pub(crate) fn handle_app_update_progress(
         &mut self,
-        result: Result<String, String>,
+        downloaded: u64,
+        total: Option<u64>,
+        generation: u64,
         cx: &mut Context<Self>,
     ) {
+        if generation != self.app_update_install_generation
+            || !self.is_updating_app
+            || !self.alert.open
+        {
+            return;
+        }
+        self.alert.title = self.tr("header.autoDownloading");
+        match total.filter(|total| *total > 0) {
+            Some(total) => {
+                let percent = ((downloaded as f64 / total as f64) * 100.0).clamp(0.0, 100.0) as u32;
+                self.alert.message =
+                    self.trf("header.autoProgress", &[("p", &percent.to_string())]);
+                self.alert.progress = Some(percent as f32 / 100.0);
+                self.alert.progress_detail = Some(self.trf(
+                    "header.autoProgressDetail",
+                    &[
+                        ("done", &format!("{:.1}", downloaded as f64 / 1_048_576.0)),
+                        ("total", &format!("{:.1}", total as f64 / 1_048_576.0)),
+                    ],
+                ));
+            }
+            None => {
+                let done = format!("{:.1}", downloaded as f64 / 1_048_576.0);
+                self.alert.message = self.trf("header.autoProgressUnknown", &[("done", &done)]);
+                self.alert.progress = Some(0.0);
+                self.alert.progress_detail = None;
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn handle_app_update_installed(
+        &mut self,
+        result: Result<Option<String>, String>,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        if generation != self.app_update_install_generation {
+            return;
+        }
         self.is_updating_app = false;
+        self.app_update_cancel = None;
         match result {
-            Ok(_path) => {
+            Ok(Some(_path)) => {
                 self.alert = AlertState {
                     open: true,
                     title: self.tr("header.autoInstalled"),
@@ -3220,6 +3296,11 @@ impl AppView {
                     ..AlertState::default()
                 };
                 self.pending_restart_at = Some(Instant::now() + Duration::from_millis(1200));
+            }
+            Ok(None) => {
+                if self.alert.progress.is_some() {
+                    self.alert = AlertState::default();
+                }
             }
             Err(error) => {
                 self.show_alert(
@@ -3861,14 +3942,18 @@ impl AppView {
                 UiMessage::ScrcpyUpdate { value, generation } => {
                     self.handle_scrcpy_update(value, generation, cx)
                 }
-                UiMessage::AppUpdate { result, silent } => {
-                    self.handle_app_update(result, silent, cx)
-                }
-                UiMessage::AppUpdateInstallProgress { downloaded, total } => {
-                    self.handle_app_update_progress(downloaded, total, cx)
-                }
-                UiMessage::AppUpdateInstalled(result) => {
-                    self.handle_app_update_installed(result, cx)
+                UiMessage::AppUpdate {
+                    result,
+                    silent,
+                    generation,
+                } => self.handle_app_update(result, silent, generation, cx),
+                UiMessage::AppUpdateInstallProgress {
+                    downloaded,
+                    total,
+                    generation,
+                } => self.handle_app_update_progress(downloaded, total, generation, cx),
+                UiMessage::AppUpdateInstalled { result, generation } => {
+                    self.handle_app_update_installed(result, generation, cx)
                 }
                 UiMessage::StartFinished { device, result } => {
                     self.is_starting = false;

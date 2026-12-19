@@ -35,7 +35,7 @@
 - **Mirror audio control** — choose device output, media playback, microphone, voice-call, or voice-performance audio; playback capture and keep-playing duplicate are gated to Android 13+.
 - **Precision input over HID/OTG** — hardware keyboard and mouse modes, including a pure-HID control-only mode (USB OTG or wireless UHID) with the extra flags filtered per transport.
 - **Wireless pairing with history** — pair Android 11+ devices over Wi-Fi, reconnect from history, and switch a USB connection to Wi-Fi with a clear USB→Wi-Fi handoff (no false disconnect error/notification).
-- **One-click core setup and signed updates** — downloads and verifies `adb`/`scrcpy` (SHA-256 checksums), checks for engine updates, and updates the AppImage itself after verifying the Minisign signature.
+- **One-click core setup and signed updates** — downloads and verifies `adb`/`scrcpy` (SHA-256 checksums), checks for engine and app updates on launch and every 6 hours, shows cancellable update progress, verifies the embedded Minisign signature/version and atomically replaces the Linux AppImage; macOS and Windows offer a direct download for the matching release package.
 - **Capability-aware rendering** — graphics driver selection filtered by scrcpy support and host OS.
 - **Clean system console** — localized session/device/microphone logs, filtered harmless SDL/xkbcommon/adb noise, multi-line log selection/copy, diagnostic report export, and a restricted command input for `adb`/`scrcpy` commands.
 - **Files by drag and drop** — drop an APK to install it or push any file to `/sdcard/Download/`.
@@ -67,7 +67,7 @@ Wireless debugging also requires Android 11+.
 - **Android device** with **USB debugging** enabled; **Wireless debugging** for Wi-Fi pairing.
 - **`adb` and `scrcpy`** — OpenScrcpy downloads verified builds for you, or you can select a custom folder in Settings.
 - Optional host tools: `xdotool` for window position tracking on Linux X11, `pactl`/`parec` for the microphone bridge and level meter on Linux audio, and the Ayatana AppIndicator library for the Linux tray icon. On KDE Plasma Wayland, window tracking uses KWin's scripting interface directly. Windows uses native Win32 window APIs and macOS uses System Events/Accessibility permissions.
-- Platform notes: the Linux build is the most complete (tray/background mode, global recenter shortcut, virtual microphone and signed in-app AppImage updates). Windows and macOS builds provide the full capture/control UI and device orchestration; tray, virtual microphone and automatic in-app replacement remain Linux-only for now.
+- Platform notes: the Linux build is the most complete (tray/background mode, global recenter shortcut, virtual microphone and signed in-app AppImage updates). Windows and macOS builds provide the full capture/control UI, device orchestration and direct package downloads from the update dialog; tray, virtual microphone and automatic in-app replacement remain Linux-only for now.
 
 ---
 
@@ -95,7 +95,7 @@ macOS: open the `.dmg`, drag **OpenScrcpy** to Applications, and allow it in **S
 
 Windows: run `OpenScrcpy_<version>_windows-x64-setup.exe` (per-user install with Start Menu/Desktop shortcuts) or extract the portable `.zip` and run `openscrcpy.exe`. If SmartScreen warns, choose **More info → Run anyway**.
 
-The Linux AppImage supports in-app updates: the app downloads the next signed AppImage, verifies the version-bound Minisign signature and restarts automatically. On macOS and Windows, download new releases manually from the releases page.
+The updater checks GitHub releases on launch and every 6 hours (and from **About → Check for Updates**) without overlapping requests. On Linux it downloads the signed AppImage with throttled progress and a Cancel action, verifies the version-bound Minisign signature and atomically replaces the AppImage before restarting automatically. On macOS and Windows the update dialog links directly to the matching `.dmg`/installer/`.zip` asset for manual installation.
 
 ### Build from source
 
@@ -184,7 +184,7 @@ Keep the classic compact layout and palette: prefer one-line rows, remove redund
 
 ### Updates and releases
 
-Pushing a `vX.Y.Z` tag triggers `.github/workflows/gpui-release.yml`, which checks formatting/lints/tests and version consistency, then builds the native GPUI app on Linux, macOS and Windows in parallel. The Linux AppImage is signed with the project Minisign key (version-bound trusted comment); macOS and Windows builds are packaged as universal `.dmg`/`.zip` and x64 installer/`.zip`. A final publish job collects every artifact, generates a unified `SHA256SUMS.txt` and creates the GitHub release. `GPUI CI` runs the workspace test/lint/build matrix on all three platforms. The Linux updater reads the GitHub releases API, verifies the signature and atomically replaces the AppImage.
+Pushing a `vX.Y.Z` tag triggers `.github/workflows/gpui-release.yml`, which checks formatting/lints/tests and version consistency, then builds the native GPUI app on Linux, macOS and Windows in parallel. The Linux AppImage is signed with the project Minisign key (version-bound trusted comment); macOS and Windows builds are packaged as universal `.dmg`/`.zip` and x64 installer/`.zip`. A final publish job collects every artifact, generates a unified `SHA256SUMS.txt` and creates the GitHub release. `GPUI CI` runs the workspace test/lint/build matrix on all three platforms. The updater reads the GitHub releases API (with transient-failure retry and strict asset URL/filename matching), selects the Linux, macOS or Windows package for the host, verifies the version-bound Minisign signature on Linux and atomically replaces the AppImage.
 
 The app version must stay aligned across `package.json`, `package-lock.json`, `Cargo.toml`, `Cargo.lock`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock`; `scripts/__tests__/version-consistency.test.ts` enforces it. See [docs/RELEASING.md](docs/RELEASING.md) for the full process.
 
@@ -195,7 +195,7 @@ The app version must stay aligned across `package.json`, `package-lock.json`, `C
 - External processes (`adb`, `scrcpy`, `pactl`, `adb`-backed helpers) are spawned with argument vectors, never shell interpolation.
 - Every command argument is validated against allowlists/ranges in `openscrcpy-core`; custom binary paths must be absolute and existing directories are canonicalized.
 - Downloaded `scrcpy` archives are verified against `SHA256SUMS.txt` and extracted with traversal/symlink protections.
-- App updates require a valid Minisign signature bound to the release version.
+- App updates require a valid Minisign signature bound to the release version; update assets must come from the official release download path with a filename matching the asset metadata.
 - External URLs are restricted to an allowlist of HTTPS hosts with strict authority parsing.
 - Diagnostic exports redact device serials, IP addresses (IPv4/IPv6) and personal paths.
 

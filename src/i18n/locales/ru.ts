@@ -42,6 +42,7 @@ export const ru: Translations = {
   header: {
     updateBadge: 'Доступна новая версия v{v}',
     checkAppUpdate: 'Проверить обновления',
+    checkingAppUpdate: 'Проверка…',
     colorModes: {
       label: 'Цветовая схема',
       light: 'Светлая',
@@ -82,6 +83,7 @@ export const ru: Translations = {
     autoDownloading: 'Загрузка…',
     autoProgress: 'Загрузка обновления… {p}%',
     autoProgressDetail: '{done}/{total} МБ',
+    autoProgressUnknown: 'Загрузка обновления… {done} МБ',
     autoInstalled: 'Установлено — приложение перезапускается…',
     autoFailTitle: 'Сбой обновления',
     autoFailMsg: 'Сейчас не удалось установить. Скачайте вручную со страницы релиза.',
@@ -406,6 +408,7 @@ export const ru: Translations = {
     newAppVersionTitle: 'Доступна новая версия',
     newAppVersionMsg: 'Посмотрите изменения и скачайте новую версию на странице релизов GitHub.',
     updateOpenBtn: 'Открыть на GitHub',
+    updateDownloadBtn: 'Скачать обновление',
     updateInstallBtn: 'Скачать и установить',
     updateDownloadingMsg: 'Загрузка и проверка обновления…',
     updateInstallFailedTitle: 'Ошибка обновления',

@@ -54,8 +54,8 @@ the workspace build stays independent.
 
 Validated in the Rust 1.98.0 toolchain on Linux:
 
-- `cargo test --workspace`: **209 tests passing**
-  (127 core + 39 platform [35 unit + 4 mock-binary integration] + 43 GPUI
+- `cargo test --workspace`: **217 tests passing**
+  (127 core + 44 platform [40 unit + 4 mock-binary integration] + 46 GPUI
   UI/unit tests).
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 - `cargo check -p openscrcpy-gpui` (without test-support) and
@@ -229,7 +229,7 @@ gaps listed in the notes, **Todo** = not started.
 | Settings store | `settings.svelte.ts` | `core::storage` + `AppView` | Done |
 | Devices store | `devices.svelte.ts` | `AppView` + `platform::devices` | Done |
 | Session store | `session.svelte.ts` | `AppView` + `platform::session`/`mic` | Done |
-| Engine store | `engine.svelte.ts` | `AppView` + `platform::binaries`/`updater` | Done — app update checks GitHub releases, downloads the Linux AppImage, verifies the embedded-key Minisign signature/version, atomically replaces the AppImage/executable and restarts; `GPUI Release CI (Linux)` packages and signs the GPUI AppImage + `.sig` on `v*` tags |
+| Engine store | `engine.svelte.ts` | `AppView` + `platform::binaries`/`updater` | Done — app update checks GitHub releases with generation guards, transient retry and periodic background refresh, selects the host package (Linux AppImage or macOS/Windows download), downloads the Linux AppImage with throttled/cancellable progress, verifies the embedded-key Minisign signature/version, atomically replaces the AppImage/executable and restarts; `GPUI Release CI` packages and signs the GPUI releases on `v*` tags |
 | Logs store | `logs.svelte.ts` | `core::logs::LogStore` | Done |
 | Notifications | `notifications.ts` | `core::notifications` + `platform::notifications` | Done |
 | Storage/redaction | `storage.ts` | `core::storage` + `platform::storage` | Done |
