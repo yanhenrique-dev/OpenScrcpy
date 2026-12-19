@@ -4,9 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{
-    AppContext, Bounds, Entity, Point, TestAppContext, WindowBounds, WindowOptions, px, size,
-};
+use gpui_kit::{AppContext, Entity, TestAppContext, WindowOptions};
 use openscrcpy_core::ColorMode;
 use openscrcpy_core::capabilities::Capabilities;
 use openscrcpy_core::device_caps::{CameraCapability, DeviceCapabilities, parse_camera_list};
@@ -46,21 +44,15 @@ fn test_view(cx: &mut TestAppContext) -> (gpui_kit::AnyWindowHandle, Entity<AppV
     let store = Arc::new(FileStore::open(&paths.state_file));
     let state = Arc::new(ScrcpyState::new(paths));
     let (tx, rx) = unbounded_channel();
-    let (handle, view) = cx.update(|cx| {
-        gpui_kit::init(cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds {
-                origin: Point::default(),
-                size: size(px(1280.), px(860.)),
-            })),
-            ..Default::default()
-        };
-        gpui_kit::open_window(options, cx, move |window, cx| {
-            cx.new(|cx| AppView::new(state, store, rt, tx, rx, window, cx))
-        })
-        .expect("window")
+    cx.update(gpui_kit::init);
+    let mut content = None;
+    let window = cx.add_window(|window, cx| {
+        let view = cx.new(|cx| AppView::new(state, store, rt, tx, rx, window, cx));
+        content = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
     });
-    (handle, view)
+    let view = content.expect("the test window ran its builder");
+    (window.into(), view)
 }
 
 const HOST_FLAGS: &[&str] = &[
@@ -1854,4 +1846,56 @@ fn event_bus_lag_resyncs_running_devices_from_state(cx: &mut TestAppContext) {
             assert!(view.running_devices.is_empty());
         });
     });
+}
+
+fn ready_task<T: 'static>(task: gpui_kit::Task<T>) -> T {
+    use std::future::Future as _;
+    let mut task = std::pin::pin!(task);
+    match task
+        .as_mut()
+        .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+    {
+        std::task::Poll::Ready(output) => output,
+        std::task::Poll::Pending => panic!("task has not finished after run_until_parked"),
+    }
+}
+
+#[gpui_kit::test]
+fn production_open_window_wraps_the_app_view_in_root(cx: &mut TestAppContext) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let rt = Box::leak(Box::new(runtime)).handle().clone();
+    let base = std::env::temp_dir().join(format!(
+        "openscrcpy-gpui-open-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::create_dir_all(&base).unwrap();
+    let paths = HostPaths {
+        app_data_dir: base.clone(),
+        video_dir: base.join("Videos"),
+        download_dir: base.join("Downloads"),
+        state_file: base.join("storage.json"),
+    };
+    let store = Arc::new(FileStore::open(&paths.state_file));
+    let state = Arc::new(ScrcpyState::new(paths));
+    let (tx, rx) = unbounded_channel();
+    cx.update(gpui_kit::init);
+    let opening = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+            cx.new(|cx| AppView::new(state, store, rt, tx, rx, window, cx))
+        })
+    });
+    cx.run_until_parked();
+    let (handle, view) = ready_task(opening).expect("open_window");
+    let root = handle
+        .downcast::<gpui_kit::base::Root>()
+        .expect("the production helper wraps the app view in Root");
+    let root_view = root.read_with(cx, |root, _| root.view().clone()).unwrap();
+    assert_eq!(root_view.entity_id(), view.entity_id());
 }
