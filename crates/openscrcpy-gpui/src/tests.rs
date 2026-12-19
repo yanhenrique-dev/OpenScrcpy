@@ -849,6 +849,38 @@ fn update_progress_handles_unknown_size_and_cancel_action(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn installed_update_remembers_restart_program(cx: &mut TestAppContext) {
+    let (_handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.is_updating_app = true;
+            view.app_update_install_generation = 9;
+            view.alert = AlertState {
+                open: true,
+                progress: Some(100.0),
+                ..AlertState::default()
+            };
+            view.handle_app_update_installed(
+                Ok(Some(
+                    "/home/user/Downloads/OpenScrcpy_2.5.1_amd64.AppImage".into(),
+                )),
+                9,
+                cx,
+            );
+            assert_eq!(
+                view.pending_restart_program.as_deref(),
+                Some(std::path::Path::new(
+                    "/home/user/Downloads/OpenScrcpy_2.5.1_amd64.AppImage"
+                ))
+            );
+            assert!(view.pending_restart_at.is_some());
+            assert!(!view.is_updating_app);
+            cx.notify();
+        });
+    });
+}
+
+#[gpui_kit::test]
 fn installable_update_modal_offers_signed_install_action(cx: &mut TestAppContext) {
     let (handle, view) = test_view(cx);
     let release_url =

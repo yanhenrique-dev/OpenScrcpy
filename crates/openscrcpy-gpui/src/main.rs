@@ -14,7 +14,7 @@ mod widgets;
 #[cfg(test)]
 mod tests;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::component::TitleBar;
@@ -124,11 +124,16 @@ fn write_crash_report(app_data_dir: &std::path::Path, message: &str) {
 }
 
 /// Relaunches the current binary (or the backing AppImage) with the same
-/// arguments. Used by the error boundary and after in-app updates.
-pub(crate) fn restart_process() -> Result<(), String> {
-    let program = std::env::var_os("APPIMAGE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::current_exe().unwrap_or_else(|_| PathBuf::from("openscrcpy")));
+/// arguments. Used by the error boundary and after in-app updates; after an
+/// update `program` points at the freshly installed AppImage path.
+pub(crate) fn restart_process(program: Option<&Path>) -> Result<(), String> {
+    let program = match program {
+        Some(path) => path.to_path_buf(),
+        None => openscrcpy_platform::updater::current_update_target()
+            .ok()
+            .or_else(|| std::env::current_exe().ok())
+            .unwrap_or_else(|| PathBuf::from("openscrcpy")),
+    };
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     #[cfg(unix)]
     {
