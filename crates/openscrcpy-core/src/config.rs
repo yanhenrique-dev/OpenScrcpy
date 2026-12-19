@@ -367,7 +367,10 @@ pub fn normalize_config_value(value: &Value) -> ScrcpyConfig {
     };
     if let Some(driver) = config.render_driver.as_deref() {
         let trimmed = driver.trim();
-        if trimmed.is_empty() || trimmed == "auto" || !validate::RENDER_DRIVERS.contains(&trimmed) {
+        if trimmed.is_empty()
+            || trimmed == "auto"
+            || validate::render_driver(Some(trimmed)).is_err()
+        {
             config.render_driver = None;
         } else {
             config.render_driver = Some(trimmed.to_string());
@@ -416,8 +419,67 @@ pub fn normalize_config_value(value: &Value) -> ScrcpyConfig {
 
 /// Normalize an already typed config (used by callers that mutated fields).
 pub fn normalize_config(config: ScrcpyConfig) -> ScrcpyConfig {
+    let original = config.clone();
     let value = serde_json::to_value(&config).unwrap_or(Value::Null);
-    normalize_config_value(&value)
+    let mut normalized = normalize_config_value(&value);
+    // Serialization omits `None` fields, while `normalize_config_value`
+    // applies defaults to missing keys. Restore explicit `None` values so a
+    // caller clearing an optional flag does not get a default injected.
+    macro_rules! preserve_none {
+        ($($field:ident),* $(,)?) => {
+            $(if original.$field.is_none() { normalized.$field = None; })*
+        };
+    }
+    preserve_none!(
+        bitrate,
+        fps,
+        stay_awake,
+        turn_off,
+        audio_enabled,
+        audio_codec,
+        mirror_audio_source,
+        audio_dup,
+        require_audio,
+        always_on_top,
+        fullscreen,
+        borderless,
+        record,
+        record_path,
+        scrcpy_path,
+        otg_pure,
+        camera_facing,
+        camera_id,
+        codec,
+        camera_ar,
+        camera_high_speed,
+        vd_width,
+        vd_height,
+        vd_dpi,
+        vd_name,
+        rotation,
+        res,
+        aspect_ratio_lock,
+        hid_keyboard,
+        hid_mouse,
+        render_driver,
+        flex_display,
+        camera_torch,
+        camera_zoom,
+        camera_mic_sink,
+        background_color,
+        keep_active,
+        vsync,
+        remember_window_position,
+        ignore_video_encoder_constraints,
+        window_x,
+        window_y,
+        mic_source,
+        mic_codec,
+        mic_bitrate,
+        mic_denoise,
+        mic_set_default_source
+    );
+    normalized
 }
 
 impl Serialize for ScrcpyConfig {
@@ -776,5 +838,19 @@ mod tests {
             normalize_config_value(&json!({ "cameraId": "bad/id" })).camera_id,
             None
         );
+    }
+
+    #[test]
+    fn normalize_config_preserves_explicit_none_fields() {
+        let config = ScrcpyConfig {
+            bitrate: None,
+            audio_codec: None,
+            mic_codec: None,
+            ..ScrcpyConfig::default()
+        };
+        let normalized = normalize_config(config);
+        assert_eq!(normalized.bitrate, None);
+        assert_eq!(normalized.audio_codec, None);
+        assert_eq!(normalized.mic_codec, None);
     }
 }

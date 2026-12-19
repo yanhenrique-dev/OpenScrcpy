@@ -113,6 +113,9 @@ impl DeviceCapabilities {
     }
 
     pub fn supports_audio_codec(&self, codec: &str) -> bool {
+        if codec.eq_ignore_ascii_case("auto") {
+            return true;
+        }
         // Raw PCM has no MediaCodec encoder; it is always available once the
         // device supports audio capture at all.
         if codec.eq_ignore_ascii_case("raw") {

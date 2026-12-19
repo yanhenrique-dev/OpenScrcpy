@@ -9,11 +9,26 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const AUDIO_FALLBACK_CHAIN: &[&str] = &["aac", "flac", "raw"];
+/// Microphone mode only allows `opus` and `aac`; automatic fallback starts at
+/// `aac` and must never retry with mirror-only codecs.
+pub const MIC_FALLBACK_CHAIN: &[&str] = &["aac"];
+
+pub fn audio_fallback_chain(session_mode: &str) -> &'static [&'static str] {
+    if session_mode == "mic" {
+        MIC_FALLBACK_CHAIN
+    } else {
+        AUDIO_FALLBACK_CHAIN
+    }
+}
 
 /// True when a codec failure cannot be repaired by trying another codec:
 /// automatic fallback is disabled, or the chain is exhausted.
-pub fn codec_failure_is_terminal(should_auto_fallback: bool, chain_index: usize) -> bool {
-    !should_auto_fallback || chain_index >= AUDIO_FALLBACK_CHAIN.len()
+pub fn codec_failure_is_terminal(
+    should_auto_fallback: bool,
+    chain_index: usize,
+    chain: &[&str],
+) -> bool {
+    !should_auto_fallback || chain_index >= chain.len()
 }
 
 pub fn codec_failure_message(should_auto_fallback: bool) -> &'static str {
@@ -155,13 +170,22 @@ mod tests {
 
     #[test]
     fn codec_failure_is_terminal_only_without_a_next_codec() {
+        let mirror = audio_fallback_chain("mirror");
+        let mic = audio_fallback_chain("mic");
+        assert_eq!(mirror, &["aac", "flac", "raw"]);
+        assert_eq!(mic, &["aac"]);
+
         // A codec chosen by the user must never trigger the automatic chain.
-        assert!(codec_failure_is_terminal(false, 0));
+        assert!(codec_failure_is_terminal(false, 0, mirror));
 
         // Automatic fallback is repairable until the chain is exhausted.
-        assert!(!codec_failure_is_terminal(true, 0));
-        assert!(!codec_failure_is_terminal(true, 1));
-        assert!(!codec_failure_is_terminal(true, 2));
-        assert!(codec_failure_is_terminal(true, 3));
+        assert!(!codec_failure_is_terminal(true, 0, mirror));
+        assert!(!codec_failure_is_terminal(true, 1, mirror));
+        assert!(!codec_failure_is_terminal(true, 2, mirror));
+        assert!(codec_failure_is_terminal(true, 3, mirror));
+
+        // The microphone chain stops after the single allowed fallback codec.
+        assert!(!codec_failure_is_terminal(true, 0, mic));
+        assert!(codec_failure_is_terminal(true, 1, mic));
     }
 }
