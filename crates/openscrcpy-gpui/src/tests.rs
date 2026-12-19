@@ -1036,7 +1036,7 @@ fn modal_focus_traps_tab_and_restores_previous_focus(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn color_mode_switch_and_system_toggle_theme_and_persist(cx: &mut TestAppContext) {
+fn color_mode_switch_toggles_theme_and_persists(cx: &mut TestAppContext) {
     let (handle, view) = test_view(cx);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -1045,6 +1045,7 @@ fn color_mode_switch_and_system_toggle_theme_and_persist(cx: &mut TestAppContext
         window.click("settings-btn", cx);
         window.render_frame(cx);
         assert!(window.try_find("color-tabs").is_none());
+        assert!(window.try_find("color-mode-system").is_none());
         assert_eq!(
             window.find("theme-switch").role(),
             Some(gpui_kit::Role::Switch)
@@ -1070,17 +1071,6 @@ fn color_mode_switch_and_system_toggle_theme_and_persist(cx: &mut TestAppContext
                 .get(openscrcpy_core::storage::COLOR_MODE_KEY)
                 .as_deref(),
             Some("light")
-        );
-
-        window.click("color-mode-system", cx);
-        window.render_frame(cx);
-        assert_eq!(view.read(cx).color_mode, ColorMode::System);
-        assert_eq!(
-            view.read(cx)
-                .store
-                .get(openscrcpy_core::storage::COLOR_MODE_KEY)
-                .as_deref(),
-            Some("system")
         );
         assert!(window.try_find("theme-switch").is_some());
     })
