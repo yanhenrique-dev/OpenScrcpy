@@ -20,14 +20,6 @@ use crate::views::header::localized_status_message;
 use crate::views::sidebar::render_pairing_modal;
 use crate::widgets::{caption_text, label_text, modal_title};
 
-fn color_mode_icon(mode: ColorMode) -> IconName {
-    match mode {
-        ColorMode::Light => IconName::Sun,
-        ColorMode::Dark => IconName::Moon,
-        ColorMode::System => IconName::Monitor,
-    }
-}
-
 fn color_mode_key(mode: ColorMode) -> &'static str {
     match mode {
         ColorMode::Light => "header.colorModes.light",
@@ -130,15 +122,15 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
             .id("settings-menu")
             .test_support()
             .absolute()
-            .top(px(46.))
+            .top(px(54.))
             .inset_e(px(16.), cx)
             .w(px(340.))
-            .max_h(relative(0.9))
+            .max_h(relative(0.86))
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap_3()
-            .p_3()
+            .gap_4()
+            .p_4()
             .bg(t.bg_surface)
             .border_1()
             .border_color(t.border_base)
@@ -148,27 +140,10 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
             .role(Role::Dialog)
             .aria_label(view.tr("header.settings"));
 
-        // Theme / color mode: animated light/dark switch plus System mode.
+        // Theme / color mode: animated light/dark switch.
         let effective_dark = cx.theme().mode.is_dark();
         let mode_label = view.tr(color_mode_key(view.color_mode));
         let switch_label = format!("{}: {mode_label}", view.tr("header.colorModes.label"));
-        let system_label = view.tr(color_mode_key(ColorMode::System));
-        let system_active = view.color_mode == ColorMode::System;
-        let mut system_button = Button::new("color-mode-system")
-            .small()
-            .compact()
-            .icon(Icon::new(color_mode_icon(ColorMode::System)).size(px(13.)))
-            .label(system_label.clone())
-            .accessibility_label(system_label)
-            .toggled(system_active)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.set_color_mode(ColorMode::System, cx);
-            }));
-        system_button = if system_active {
-            system_button.primary().selected(true)
-        } else {
-            system_button.ghost()
-        };
         let theme_switch = {
             let view_handle = cx.entity().downgrade();
             ThemeSwitch::new("theme-switch", effective_dark, switch_label).on_toggle(
@@ -189,19 +164,12 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                 .flex_row_dir(cx)
                 .items_center()
                 .justify_between()
-                .gap_2()
+                .gap_3()
                 .child(settings_section_label(
                     view.tr("header.colorModes.label"),
                     t,
                 ))
-                .child(
-                    div()
-                        .flex_row_dir(cx)
-                        .items_center()
-                        .gap_2()
-                        .child(theme_switch)
-                        .child(system_button),
-                ),
+                .child(theme_switch),
         );
 
         // scrcpy engine status + actions.
@@ -336,9 +304,9 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
             .flex_col()
             .gap_2()
             .child(settings_section_label(view.tr("header.languageLabel"), t));
-        let mut rows = div().flex().flex_col().gap_1();
+        let mut rows = div().flex().flex_col().gap_2();
         for pair in locales.chunks(2) {
-            let mut row = div().flex_row_dir(cx).items_center().gap_1();
+            let mut row = div().flex_row_dir(cx).items_center().gap_2();
             for (locale, label) in pair {
                 let selected = view.i18n.locale() == *locale;
                 let locale = *locale;
