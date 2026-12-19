@@ -1,4 +1,4 @@
-# 📖 OpenScrcpy 2.0 - User Guide
+# 📖 OpenScrcpy 2.3 - User Guide
 
 This guide provides everything you need to know to get started with OpenScrcpy, from initial setup to advanced feature usage.
 
@@ -22,38 +22,36 @@ Before using OpenScrcpy, ensure you have the following:
 - **USB Cable**: A high-quality data cable (avoid charging-only cables).
 - **PC**: Windows, macOS, or Linux.
 - **Core Binaries**: The app can download these for you automatically, but you can also provide your own.
-- **Optional Linux tools**: `xdotool` (remember/recentre the mirror window on X11/XWayland) and `pactl`/`parec` (microphone bridge and level meter). On **KDE Plasma Wayland**, position memory and recentre use KWin directly — no extra tool is needed.
-- **Optional macOS permission**: allow OpenScrcpy in **System Settings > Privacy & Security > Accessibility** to capture the mirror window position and use the recentre shortcut. Audio routing is Linux-only.
+- **Optional Linux tools**: `xdotool` (remember/recentre the mirror window on X11/XWayland), `pactl`/`parec` (microphone bridge and level meter), and a StatusNotifierItem host for the system tray (see [Background Mode and Tray](#-background-mode-and-tray)). The global recentre shortcut (`Ctrl+Alt+Shift+C`) is Linux-only. On **KDE Plasma Wayland**, position memory and recentre use KWin directly — no extra tool is needed.
+- **Optional macOS permission**: allow OpenScrcpy in **System Settings > Privacy & Security > Accessibility** to capture and restore the mirror window position (optional). Audio routing is Linux-only.
 
 ---
 
 ## 🚀 Installation Guide
 
 ### 🪟 Windows
-1. Download the latest `.exe` or `.msi` from the [Releases](https://github.com/yanhenrique-dev/OpenScrcpy/releases) page.
-2. Run the installer. Windows SmartScreen may warn because the build is not code-signed; choose **More info > Run anyway** if you trust the source.
+1. Download the `OpenScrcpy_<version>_windows-x64-setup.exe` installer or the portable `OpenScrcpy_<version>_windows-x64.zip` from the [Releases](https://github.com/yanhenrique-dev/OpenScrcpy/releases) page.
+2. Run the installer (per-user install with Start Menu/Desktop shortcuts) or extract the `.zip` and run `openscrcpy.exe`. Windows SmartScreen may warn because the build is not code-signed; choose **More info > Run anyway** if you trust the source.
 3. **Smart Setup**: On the first launch, OpenScrcpy will detect if the core binary is installed. If not, it will offer a one-click download.
-4. **Automated Updates**: When launched, OpenScrcpy will automatically check your installed version against the latest official release and prompt you with a one-click update modal if a new version is available.
+4. **Updates**: OpenScrcpy checks for updates on launch and every 6 hours (and from **About > Check for Updates**). On Windows and macOS, the update prompt opens the direct release download for the matching package so you can install it manually; in-app download and installation is Linux AppImage-only.
 
 ### 🍎 macOS
-1. Download the universal `.dmg` (it runs on both **Intel** and **Apple Silicon**).
-2. Drag the **OpenScrcpy** icon into your **Applications** folder.
+1. Download the universal `.dmg` (or `.zip`), which runs on both **Intel** and **Apple Silicon**, from the [Releases](https://github.com/yanhenrique-dev/OpenScrcpy/releases) page.
+2. Open the `.dmg` and drag the **OpenScrcpy** icon into your **Applications** folder (or extract the `.zip` and move `OpenScrcpy.app`).
 3. **Security Note**: Since the app is not signed by Apple, you may need to:
    - Go to **System Settings > Privacy & Security**.
    - Scroll down to "Security" and click **Open Anyway**.
-4. **Window position**: allow OpenScrcpy under **Privacy & Security > Accessibility** if you want it to remember/recentre the mirror window (optional).
+4. **Window position**: allow OpenScrcpy under **Privacy & Security > Accessibility** if you want it to remember/recentre the mirror window with the in-app recentre action (optional; the global recentre shortcut is Linux-only).
+5. **Updates**: The update prompt opens the direct `.dmg`/`.zip` release download for manual installation; automatic in-app replacement is Linux AppImage-only.
 
 ### 🐧 Linux
-1. Download the `.AppImage`, `.deb` or `.rpm` package.
-2. **AppImage**: Right-click -> Properties -> Permissions -> **Allow executing file as program**. Double-click to run. On distributions that do not ship FUSE 2, run it with `./OpenScrcpy_*.AppImage --appimage-extract-and-run`.
-3. **Runtime dependencies** (Debian/Ubuntu) if the AppImage does not start:
-   ```bash
-   sudo apt install libgtk-3-0 libwebkit2gtk-4.1-0 libfuse2
-   ```
-4. **Optional features**: install `xdotool` for window-position memory/recentre and `pulseaudio-utils` (provides `pactl`/`parec`) for the microphone bridge:
+1. Download the `OpenScrcpy_<version>_amd64.AppImage` from the [Releases](https://github.com/yanhenrique-dev/OpenScrcpy/releases) page.
+2. **AppImage**: Right-click -> Properties -> Permissions -> **Allow executing file as program** (or run `chmod +x OpenScrcpy_<version>_amd64.AppImage`). Double-click to run. If your distribution does not provide FUSE 2 (on Debian/Ubuntu install `libfuse2`), run it with `./OpenScrcpy_*.AppImage --appimage-extract-and-run`.
+3. **Optional features**: install `xdotool` for X11/XWayland window-position memory/recentre and `pulseaudio-utils` (provides `pactl`/`parec`) for the microphone bridge and level meter:
    ```bash
    sudo apt install xdotool pulseaudio-utils
    ```
+4. **Updates**: The AppImage is Minisign-signed and supports in-app download, signature verification and automatic restart.
 
 ---
 
@@ -111,7 +109,7 @@ Turn your phone into a professional, hardware-controlled webcam.
    - **Camera Torch**: Toggle your device's physical flashlight on or off directly from the GUI.
    - **Camera Zoom**: Adjust the dynamic zoom level slider (1.0x to 5.0x) to frame your feed perfectly.
    - **Failsafe Resolution**: Standard high-megapixel phone lenses can crash the core engine if launched at their native 4:3 photo resolution (e.g., `4080x3060`) due to hardware video encoder limits. OpenScrcpy automatically maps your selected resolution and defaults to a safe 1080p standard size (`1920x1080`), ensuring a crash-free experience.
-   - **FPS**: Set to **Auto** (recommended) to let your device run at its native capture frame rate, or select **30 FPS**.
+   - **FPS**: Set to **Auto** (recommended) to let your device run at its native capture frame rate, or pick any frame rate reported by the selected lens (device-supported values such as 15, 24, or 30 FPS; the list comes from the camera probe).
 5. **OBS Integration**: Open **OBS Studio**, add a "Window Capture" source, and select the OpenScrcpy window. Use OBS's **Virtual Camera** to use your phone in Zoom, Teams, or Discord.
 
 ### 🖥️ Desktop Mode (Virtual Display)
@@ -169,6 +167,10 @@ Renderer choices are **capability-aware**:
 
 ### 🪟 Background Mode and Tray
 
+> **Linux only.** Background mode requires a system tray. On Windows and macOS,
+> enabling **Keep running in the background** reports that the system tray is
+> unavailable and leaves the setting off; closing the window quits the app.
+
 Enable **Keep running in the background** in the **Application** card. Closing the
 window then hides OpenScrcpy to the system tray and leaves mirror, camera,
 desktop and microphone sessions running. Use the tray menu to show the window
@@ -177,11 +179,11 @@ again or to quit.
 - **Quit always stops the sessions.** Hiding the window does not.
 - The tray icon is present while the setting is enabled; turning the setting off
   removes it and restores the normal "close exits" behavior.
-- On **Linux**, the tray uses the Ayatana AppIndicator library
-  (`libayatana-appindicator3` on Debian/Ubuntu, `libayatana-appindicator` on
-  Arch). If it is missing, OpenScrcpy turns the setting back off and explains
-  instead of hiding a window you cannot restore. GNOME may also need the
-  AppIndicator extension.
+- On **Linux**, the tray is a freedesktop StatusNotifierItem. KDE Plasma and
+  most panels with a StatusNotifierItem host work out of the box; GNOME may
+  need an AppIndicator/KStatusNotifierItem extension. If no host is available,
+  OpenScrcpy turns the setting back off and explains instead of hiding a window
+  you cannot restore.
 - If the tray icon is not visible for any reason, launch OpenScrcpy again: the
   second launch brings the hidden window back.
 - Background mode keeps the sessions alive only while the app is running.
@@ -199,7 +201,8 @@ uses the system notification center for:
 Device and update notices are suppressed while the OpenScrcpy window is
 focused, so they do not duplicate what is already on screen. Unexpected session
 ends are always reported. Notifications only arrive while the app is running;
-combine them with background mode if you want them after closing the window.
+on Linux, combine them with background mode if you want them after closing the
+window.
 
 - **Windows:** notifications work for installed builds. Development builds
   appear with the PowerShell name and icon.

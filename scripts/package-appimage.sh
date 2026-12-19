@@ -17,9 +17,13 @@ TOOL_VERSION="1.9.1"
 TOOL_SHA256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
 TOOL="${APPIMAGETOOL:-${XDG_CACHE_HOME:-$HOME/.cache}/openscrcpy-build/appimagetool-${TOOL_VERSION}-x86_64.AppImage}"
 TOOL_URL="https://github.com/AppImage/appimagetool/releases/download/${TOOL_VERSION}/appimagetool-x86_64.AppImage"
+# Pinned type2-runtime build; update the URL and checksum together.
+RUNTIME_SHA256="617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46"
+RUNTIME_URL="https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64"
+RUNTIME="${APPIMAGE_RUNTIME:-${XDG_CACHE_HOME:-$HOME/.cache}/openscrcpy-build/type2-runtime-x86_64-${RUNTIME_SHA256}}"
 
 if [ ! -x "$BIN" ]; then
-  echo "error: release binary not found at $BIN; run: cargo build --release -p openscrcpy-gpui" >&2
+  echo "error: release binary not found at $BIN; run: cargo build --release --locked -p openscrcpy-gpui" >&2
   exit 1
 fi
 
@@ -74,8 +78,20 @@ if ! echo "${TOOL_SHA256}  ${TOOL}" | sha256sum -c - >/dev/null 2>&1; then
   exit 1
 fi
 
+if [ ! -f "$RUNTIME" ]; then
+  mkdir -p "$(dirname "$RUNTIME")"
+  RUNTIME_TMP="${RUNTIME}.tmp"
+  rm -f "$RUNTIME_TMP"
+  curl -fsSL --retry 3 -o "$RUNTIME_TMP" "$RUNTIME_URL"
+  mv "$RUNTIME_TMP" "$RUNTIME"
+fi
+if ! echo "${RUNTIME_SHA256}  ${RUNTIME}" | sha256sum -c - >/dev/null 2>&1; then
+  echo "error: AppImage runtime checksum mismatch for $RUNTIME" >&2
+  exit 1
+fi
+
 rm -f "$OUT"
-APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$TOOL" "$APPDIR" "$OUT"
+APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$TOOL" --runtime-file "$RUNTIME" "$APPDIR" "$OUT"
 chmod +x "$OUT"
 echo "Built: $OUT"
 ls -lh "$OUT"

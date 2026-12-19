@@ -50,14 +50,26 @@ tag, otherwise the release job fails on the first platform.
    | `TAURI_SIGNING_PRIVATE_KEY` | the full contents of the private key file |
    | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | the password chosen when the key was generated |
 
-   If the old private key is not available, generate a new pair with
-   `minisign -G -p openscrcpy.pub -s openscrcpy.key`. Put the raw contents of
-   `openscrcpy.pub` in `packaging/updater.pub`, update the base64 constant
-   (`base64 -w0 packaging/updater.pub`) in `updater.rs`, and store the private
-   key in `TAURI_SIGNING_PRIVATE_KEY`. **Changing the key breaks in-app updates
-   for every existing installation**, because the old app verifies the new
-   signature with the old public key. Only rotate it when the key is lost or
-   intentionally retired.
+   If the old private key is not available, generate a new legacy Ed25519
+   key pair with:
+
+   ```bash
+   minisign -G -E -p openscrcpy.pub -s openscrcpy.key
+   ```
+
+   The release workflow pins Minisign 2.0.1 and the updater expects legacy
+   Ed25519 signatures (`.minisig`, published as base64 in the `.sig` asset),
+   so `-E` is required: the default `minisign -G` on 2.0.1 creates a minisign2
+   (SLH-DSA) key that is incompatible with the pinned signer and updater.
+   `scripts/sign-appimage.sh` rejects keys whose first line mentions
+   `minisign2` before signing.
+
+   Put the raw contents of `openscrcpy.pub` in `packaging/updater.pub`, update
+   the base64 constant (`base64 -w0 packaging/updater.pub`) in `updater.rs`, and
+   store the private key in `TAURI_SIGNING_PRIVATE_KEY`. **Changing the key
+   breaks in-app updates for every existing installation**, because the old app
+   verifies the new signature with the old public key. Only rotate it when the
+   key is lost or intentionally retired.
 
    `scripts/sign-appimage.sh` checks that the signature verifies against
    `packaging/updater.pub` and that the trusted comment contains
@@ -83,17 +95,19 @@ tag, otherwise the release job fails on the first platform.
 
 The `Bump Version` workflow and the `Tag on Version Bump Merge` workflow
 require a `RELEASE_TOKEN` secret. Create a fine-grained personal access token
-with:
+with repository permissions:
 
-- `contents: write` — push the bump branch, create the tag and edit releases;
-- `workflow` — only needed if tags created with the token must trigger other
-  workflows;
-- `pull requests: write` — open the bump PR.
+- `Contents: Read and write` (`contents:write`) — push the bump branch, create
+  the tag and edit releases;
+- `Pull requests: Read and write` (`pull-requests:write`) — open the bump PR.
 
-Save it as `RELEASE_TOKEN` under **Settings > Secrets and variables > Actions**.
-Without it, both workflows stop immediately with an explanatory error; use the
-manual path below. The bump workflow updates `Cargo.toml` and `Cargo.lock` and
-opens a `chore/version-bump-v<version>` PR; merging that PR creates the tag.
+The `workflow` scope is not needed for these workflows: it is only for editing
+files under `.github/workflows/*` and does not control whether a workflow is
+triggered. Save the token as `RELEASE_TOKEN` under **Settings > Secrets and
+variables > Actions**. Without it, both workflows stop immediately with an
+explanatory error; use the manual path below. The bump workflow updates
+`Cargo.toml` and `Cargo.lock` and opens a `chore/version-bump-v<version>` PR;
+merging that PR creates the tag.
 
 ## Manual release
 

@@ -61,7 +61,8 @@ jobs:
             libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
             libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xkb-dev \
             libx11-dev libvulkan-dev \
-            libayatana-appindicator3-dev libasound2-dev
+            libayatana-appindicator3-dev libasound2-dev \
+            curl file desktop-file-utils libfuse2
 
       - name: Check Rust formatting
         run: cargo fmt --all --check
@@ -74,6 +75,22 @@ jobs:
 
       - name: Build check GPUI shell
         run: cargo check -p openscrcpy-gpui
+
+      - name: Build release GPUI shell
+        run: cargo build --release --locked -p openscrcpy-gpui
+
+      - name: Package AppImage
+        run: bash scripts/package-appimage.sh
+
+      - name: Verify Linux artifacts
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          APP="dist/OpenScrcpy_${VERSION}_amd64.AppImage"
+          test -x "$APP"
+          test -s "$APP"
+          test "$(stat -c%s "$APP")" -gt 1048576
+          file "$APP" | grep -q ELF
+          ls -lh "$APP"
 
   windows:
     name: Windows workspace

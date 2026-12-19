@@ -142,7 +142,7 @@ before spawning.
 | Background mode / tray | platform tray availability checked; close minimizes vs exits | OK |
 | Notifications | permission requested; deduped notifications | OK |
 | Color mode | Light / Dark / System, persisted, projected to GPUI Kit theme | OK |
-| Language | 8 locales, parity test + extraction check; RTL layout direction | OK |
+| Language | 8 JSON locales, key/placeholder parity test; RTL layout direction | OK |
 | scrcpy path / download / reset | validated absolute custom path, canonicalized directory before binary resolution, verified download, re-probes capabilities | hardened |
 | App updates | signed/trusted asset selection and restart flow | OK |
 | File drop | APK install / file push to `/sdcard/Download/`; drop disabled without active device | OK |
