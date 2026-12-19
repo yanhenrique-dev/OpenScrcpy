@@ -224,8 +224,9 @@ exec sleep 30"#,
         "{}",
         launches[0]
     );
+    let canonical_base = base.canonicalize().unwrap();
     assert!(
-        launches[0].contains(&format!("|{}", base.join("adb").display())),
+        launches[0].contains(&format!("|{}", canonical_base.join("adb").display())),
         "ADB env points to the configured fake adb: {}",
         launches[0]
     );
