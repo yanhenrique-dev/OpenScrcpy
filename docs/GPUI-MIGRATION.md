@@ -129,7 +129,9 @@ Locale JSON files under `crates/openscrcpy-core/locales/` are embedded with
   and `status_ok` from the original palette, `border = border_base`). They are
   applied to GPUI's component theme (`Theme::change` + semantic overrides);
   `theme.colors.info` is wired to the original `status_info` token so GPUI Kit
-  tags/alerts stay inside the same palette.
+  tags/alerts stay inside the same palette. `theme.colors.input` is also
+  mapped to `border_base` so the built-in GPUI Kit input/default-button border
+  is visible, and `link`/`link_hover`/`link_active` follow the accent palette.
 - `capability_policy.rs` — device/scrcpy capability policy extracted from
   `app.rs`: mode/audio/codec/source availability, persisted-config
   reconciliation, effective config for spawning and capability-aware option
@@ -156,7 +158,12 @@ Locale JSON files under `crates/openscrcpy-core/locales/` are embedded with
   desktop/mic panels, performance grid, bitrate/zoom sliders, start/stop),
   `log_panel.rs` (console, copy/clear/report/expand, terminal input),
   `behavior.rs` (app behavior, session behavior, shortcuts), `overlays.rs`
-  (alert host, onboarding, pairing, settings popover, help/about).
+  (alert host, onboarding, pairing, settings popover, help/about). Buttons use
+  GPUI Kit `Button` variants consistently: default bordered buttons for neutral
+  actions, `primary`/`danger` for main actions, `outline` + `ButtonGroup` for
+  the USB/Wi-Fi transport switch, `link` for external links, `ghost` for
+  toolbar icon actions, `small`/`compact` sizes and `IconName` icons that
+  inherit the button size and color.
 - `main.rs` — app entry, single-instance guard, window geometry restore/save,
   global shortcuts, background-mode minimize-on-close, teardown on exit.
 - `tests.rs` — GPUI headless tests for tabs, searchable combobox selection,

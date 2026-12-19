@@ -110,7 +110,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                             .ghost()
                             .compact()
                             .text_color(t.log_muted)
-                            .icon(Icon::new(IconName::Download))
+                            .icon(IconName::Download)
                             .label(view.tr("logPanel.report"))
                             .tooltip(view.tr("logPanel.reportTitle"))
                             .accessibility_label(view.tr("logPanel.reportTitle"))
@@ -121,7 +121,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                             .ghost()
                             .compact()
                             .text_color(t.log_muted)
-                            .icon(Icon::new(IconName::Trash))
+                            .icon(IconName::Trash)
                             .label(view.tr("logPanel.clear"))
                             .tooltip(view.tr("logPanel.clear"))
                             .accessibility_label(view.tr("logPanel.clear"))
@@ -135,11 +135,11 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                             .ghost()
                             .compact()
                             .text_color(t.log_muted)
-                            .icon(Icon::new(if view.log_copied {
+                            .icon(if view.log_copied {
                                 IconName::Check
                             } else {
                                 IconName::Copy
-                            }))
+                            })
                             .tooltip(if view.log_copied {
                                 view.tr("logPanel.copied")
                             } else {
@@ -157,11 +157,11 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                             .ghost()
                             .compact()
                             .text_color(t.log_muted)
-                            .icon(Icon::new(if view.log_expanded {
+                            .icon(if view.log_expanded {
                                 IconName::Minimize2
                             } else {
                                 IconName::Maximize2
-                            }))
+                            })
                             .tooltip(if view.log_expanded {
                                 view.tr("logPanel.collapse")
                             } else {

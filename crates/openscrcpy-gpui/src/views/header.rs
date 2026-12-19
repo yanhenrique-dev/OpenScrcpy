@@ -5,7 +5,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tag::TagVariant;
-use gpui_kit::component::{Icon, Selectable as _, Sizable as _, TitleBar};
+use gpui_kit::component::{Selectable as _, Sizable as _, TitleBar};
 use gpui_kit::*;
 
 use crate::app::AppView;
@@ -70,7 +70,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> TitleBar
         Button::new("settings-btn")
             .ghost()
             .compact()
-            .icon(Icon::new(IconName::Settings).size(px(16.)))
+            .icon(IconName::Settings)
             .selected(view.show_settings_menu)
             .toggled(view.show_settings_menu)
             .tooltip(settings_label.clone())

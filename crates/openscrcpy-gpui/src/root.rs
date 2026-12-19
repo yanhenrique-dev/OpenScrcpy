@@ -204,9 +204,8 @@ impl AppView {
                     .child(
                         div().flex_1().child(
                             Button::new("error-reboot-btn")
-                                .secondary()
                                 .w_full()
-                                .icon(Icon::new(IconName::RefreshCw))
+                                .icon(IconName::RefreshCw)
                                 .label(self.tr("errorBoundary.reboot"))
                                 .on_click(cx.listener(|this, _, _, cx| this.restart_app(cx))),
                         ),
@@ -216,7 +215,7 @@ impl AppView {
                             Button::new("error-export-btn")
                                 .primary()
                                 .w_full()
-                                .icon(Icon::new(IconName::Download))
+                                .icon(IconName::Download)
                                 .label(self.tr("errorBoundary.exportLogs"))
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.export_error_diagnostics(cx)),
