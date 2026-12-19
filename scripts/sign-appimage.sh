@@ -53,6 +53,10 @@ if ! head -1 "$KEYFILE" | grep -q "untrusted comment:"; then
   echo "error: could not decode TAURI_SIGNING_PRIVATE_KEY as a Minisign secret key" >&2
   exit 1
 fi
+if head -1 "$KEYFILE" | grep -qi "minisign2"; then
+  echo "error: TAURI_SIGNING_PRIVATE_KEY is a minisign2 key, which the pinned minisign 2.0.1 signer and the updater's legacy Ed25519 verification cannot use; regenerate it with: minisign -G -E -p openscrcpy.pub -s openscrcpy.key" >&2
+  exit 1
+fi
 chmod 600 "$KEYFILE"
 
 # Public key embedded in the app (crates/openscrcpy-platform/src/updater.rs).

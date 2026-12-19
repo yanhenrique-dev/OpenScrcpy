@@ -113,12 +113,13 @@ pub fn apply_color_mode(mode: ColorMode, cx: &mut App) {
     let theme_mode = effective_mode(mode, cx);
     Theme::change(theme_mode, None, cx);
     let t = tokens(cx);
+    // Darken hover/active so white primary labels keep WCAG AA contrast.
     let primary_hover = Hsla {
-        l: (t.primary.l + 0.07).min(1.0),
+        l: (t.primary.l - 0.06).max(0.0),
         ..t.primary
     };
     let primary_active = Hsla {
-        l: (t.primary.l + 0.12).min(1.0),
+        l: (t.primary.l - 0.10).max(0.0),
         ..t.primary
     };
     let neutral_hover = if theme_mode.is_dark() {
@@ -142,7 +143,11 @@ pub fn apply_color_mode(mode: ColorMode, cx: &mut App) {
         theme.colors.border = t.border_base;
         theme.colors.info = t.status_info;
         theme.colors.input = t.bg_input;
-        theme.colors.ring = t.primary;
+        theme.colors.ring = if theme_mode.is_dark() {
+            t.accent_text
+        } else {
+            t.primary
+        };
         theme.colors.muted = t.bg_input;
         theme.colors.muted_foreground = t.text_muted;
         theme.colors.secondary = t.bg_input;

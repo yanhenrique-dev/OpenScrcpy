@@ -60,39 +60,29 @@ fn write_entries(path: &Path, entries: &BTreeMap<String, String>) -> std::io::Re
     let tmp = path.with_extension(format!("json.tmp-{}", std::process::id()));
     let body = serde_json::to_vec_pretty(entries)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-    {
-        use std::io::Write as _;
-        let mut file = std::fs::File::create(&tmp)?;
-        file.write_all(&body)?;
-        file.sync_all()?;
-    }
-    if let Err(error) = std::fs::rename(&tmp, path) {
-        #[cfg(target_os = "windows")]
+    let result = (|| -> std::io::Result<()> {
         {
-            // Windows refuses to rename over an existing file; replace it in
-            // two steps and still keep the temp file cleanup below.
-            if path.exists() {
-                if let Err(remove_error) = std::fs::remove_file(path) {
-                    let _ = std::fs::remove_file(&tmp);
-                    return Err(remove_error);
-                }
-                if let Err(retry_error) = std::fs::rename(&tmp, path) {
-                    let _ = std::fs::remove_file(&tmp);
-                    return Err(retry_error);
-                }
-                return Ok(());
-            }
+            use std::io::Write as _;
+            let mut file = std::fs::File::create(&tmp)?;
+            file.write_all(&body)?;
+            file.sync_all()?;
         }
+        // `std::fs::rename` maps to MoveFileExW(MOVEFILE_REPLACE_EXISTING) on
+        // Windows, so never delete the destination first: a failed second
+        // rename/crash between steps would lose the stored config.
+        std::fs::rename(&tmp, path)?;
+        #[cfg(unix)]
+        if let Some(parent) = path.parent()
+            && let Ok(dir) = std::fs::File::open(parent)
+        {
+            let _ = dir.sync_all();
+        }
+        Ok(())
+    })();
+    if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
-        return Err(error);
     }
-    #[cfg(unix)]
-    if let Some(parent) = path.parent()
-        && let Ok(dir) = std::fs::File::open(parent)
-    {
-        let _ = dir.sync_all();
-    }
-    Ok(())
+    result
 }
 
 impl KeyValueStore for FileStore {

@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use openscrcpy_core::audio::{
-    AUDIO_FALLBACK_CHAIN, AudioErrorState, codec_failure_is_terminal, codec_failure_message,
+    AudioErrorState, audio_fallback_chain, codec_failure_is_terminal, codec_failure_message,
     is_audio_capture_error, is_audio_codec_error,
 };
 use openscrcpy_core::capabilities::{self, Capabilities};
@@ -31,7 +31,7 @@ use tokio::sync::{Notify, oneshot};
 use tokio::time::timeout;
 
 use crate::binaries::get_binary_path;
-use crate::events::{AppEvent, EventBus};
+use crate::events::AppEvent;
 use crate::state::{ScrcpyState, SessionHandle};
 use crate::window;
 
@@ -119,6 +119,41 @@ fn start_is_cancelled(token: &AtomicBool) -> bool {
     token.load(Ordering::SeqCst)
 }
 
+fn emit_start_failure_payloads(state: &ScrcpyState, device: &str, error: &str) {
+    for (event_name, payload) in start_failure_payloads(device, error) {
+        match event_name {
+            "scrcpy-audio-status" => {
+                if let Some(status) = payload.get("status").and_then(|v| v.as_str()) {
+                    state.events.audio_status(device, status);
+                }
+            }
+            "scrcpy-status" => {
+                if let Some(status) = status_from_payload(payload) {
+                    state.events.status(status);
+                }
+            }
+            "scrcpy-log" => {
+                if let Some(line) = payload.as_str() {
+                    state.events.log(line.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn log_for_current_generation(
+    state: &ScrcpyState,
+    device: &str,
+    generation: u64,
+    message: impl Into<String>,
+) {
+    let message = message.into();
+    with_current_session_generation(state, device, generation, || {
+        state.events.log(message);
+    });
+}
+
 fn release_starting_device(state: &ScrcpyState, device: &str) {
     state
         .starting_devices
@@ -163,6 +198,7 @@ fn cancel_start_and_take_session(state: &ScrcpyState, device: &str) -> Option<Se
     sessions.remove(device)
 }
 
+#[cfg(test)]
 fn stop_request_for(
     track_position: bool,
     pid: u32,
@@ -174,6 +210,21 @@ fn stop_request_for(
         None
     };
     StopRequest { position }
+}
+
+async fn capture_window_pos_async(pid: u32) -> Option<(i32, i32)> {
+    if pid == 0 {
+        return None;
+    }
+    match tokio::time::timeout(
+        Duration::from_secs(2),
+        tokio::task::spawn_blocking(move || window::try_capture_window_pos(pid)),
+    )
+    .await
+    {
+        Ok(Ok(position)) => position,
+        _ => None,
+    }
 }
 
 fn retry_gate(
@@ -197,8 +248,11 @@ struct SpawnStreams {
     audio_state: AudioErrorState,
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn spawn_scrcpy_streams(
-    events: &EventBus,
+    state: &Arc<ScrcpyState>,
+    device: &str,
+    generation: u64,
     exe_path: &str,
     adb_exe_path: &str,
     server_path: Option<&str>,
@@ -206,7 +260,12 @@ async fn spawn_scrcpy_streams(
     vsync: bool,
     pulse_sink: Option<&str>,
 ) -> Result<SpawnStreams, String> {
-    events.log(format!("> scrcpy {}", args.join(" ")));
+    log_for_current_generation(
+        state,
+        device,
+        generation,
+        format!("> scrcpy {}", args.join(" ")),
+    );
     let mut command = create_command(exe_path);
     command.args(args);
     command.env("ADB", adb_exe_path);
@@ -233,15 +292,32 @@ async fn spawn_scrcpy_streams(
     let stdout = child.stdout.take().ok_or("Failed to capture stdout")?;
     let stderr = child.stderr.take().ok_or("Failed to capture stderr")?;
     let audio_state = AudioErrorState::default();
-    spawn_log_reader(stdout, events.clone(), None);
-    spawn_log_reader(stderr, events.clone(), Some(audio_state.clone()));
+    spawn_log_reader(
+        stdout,
+        Arc::clone(state),
+        device.to_string(),
+        generation,
+        None,
+    );
+    spawn_log_reader(
+        stderr,
+        Arc::clone(state),
+        device.to_string(),
+        generation,
+        Some(audio_state.clone()),
+    );
     Ok(SpawnStreams { child, audio_state })
 }
 
 /// Buffers scrcpy's output for 100 ms so a burst of lines reaches the GUI as
 /// one log event. The stderr reader also watches for audio failures.
-fn spawn_log_reader<R>(reader: R, events: EventBus, audio_state: Option<AudioErrorState>)
-where
+fn spawn_log_reader<R>(
+    reader: R,
+    state: Arc<ScrcpyState>,
+    device: String,
+    generation: u64,
+    audio_state: Option<AudioErrorState>,
+) where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
 {
     tokio::spawn(async move {
@@ -272,14 +348,20 @@ where
                 }
                 _ = interval.tick() => {
                     if !buffer.is_empty() {
-                        events.log(buffer.join("\n"));
+                        let text = buffer.join("\n");
+                        with_current_session_generation(&state, &device, generation, || {
+                            state.events.log(text);
+                        });
                         buffer.clear();
                     }
                 }
             }
         }
         if !buffer.is_empty() {
-            events.log(buffer.join("\n"));
+            let text = buffer.join("\n");
+            with_current_session_generation(&state, &device, generation, || {
+                state.events.log(text);
+            });
         }
     });
 }
@@ -288,6 +370,8 @@ struct SessionRuntime {
     child: tokio::process::Child,
     audio_state: AudioErrorState,
     pid: Arc<AtomicU32>,
+    #[cfg(target_os = "linux")]
+    tracked_pid: Option<u32>,
     first_window_pos: Option<(i32, i32)>,
     last_window_pos: Option<(i32, i32)>,
     chain_index: usize,
@@ -323,17 +407,19 @@ async fn retry_audio_codec(
         return outcome;
     }
 
-    ctx.state.events.log(format!(
-        "[SYSTEM] Default audio codec failed, retrying with {}...",
-        next_codec.to_uppercase()
-    ));
+    log_for_current_generation(
+        ctx.state,
+        ctx.device,
+        ctx.generation,
+        format!(
+            "[SYSTEM] Default audio codec failed, retrying with {}...",
+            next_codec.to_uppercase()
+        ),
+    );
     emit_audio_status(ctx.state, ctx.device, ctx.generation, "warning");
 
     #[cfg(target_os = "linux")]
-    let old_pid = match origin {
-        RetryOrigin::Running => runtime.child.id().unwrap_or(0),
-        RetryOrigin::Exited => runtime.pid.load(Ordering::Relaxed),
-    };
+    let old_pid = runtime.tracked_pid.unwrap_or(0);
     if matches!(origin, RetryOrigin::Running) {
         tokio::select! {
             biased;
@@ -365,7 +451,9 @@ async fn retry_audio_codec(
     }
 
     let spawned = spawn_scrcpy_streams(
-        &ctx.state.events,
+        ctx.state,
+        ctx.device,
+        ctx.generation,
         ctx.exe_path,
         ctx.adb_exe_path,
         ctx.server_path,
@@ -399,9 +487,16 @@ async fn retry_audio_codec(
     #[cfg(target_os = "linux")]
     if ctx.track_position {
         if old_pid != 0 {
-            kwin::stop_tracking(old_pid);
+            drop(tokio::task::spawn_blocking(move || {
+                kwin::stop_tracking(old_pid)
+            }));
         }
-        kwin::track_window(new_pid, ctx.config.window_x.zip(ctx.config.window_y));
+        if new_pid != 0 {
+            kwin::track_window(new_pid, ctx.config.window_x.zip(ctx.config.window_y));
+            runtime.tracked_pid = Some(new_pid);
+        } else {
+            runtime.tracked_pid = None;
+        }
     }
     runtime.child = new_child;
     runtime.pid.store(new_pid, Ordering::Relaxed);
@@ -588,6 +683,7 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(&config.device);
+    let replacement_pending = existing_to_replace.is_some();
     if let Some(existing) = existing_to_replace {
         state
             .events
@@ -604,8 +700,14 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
         }
         let notified = existing.done.notified();
         let pid = existing.pid.load(Ordering::Relaxed);
-        let stop_request =
-            stop_request_for(existing.track_position, pid, window::try_capture_window_pos);
+        let captured_position = if existing.track_position && pid != 0 {
+            capture_window_pos_async(pid).await
+        } else {
+            None
+        };
+        let stop_request = StopRequest {
+            position: captured_position,
+        };
         let _ = existing.stop.send(stop_request);
         if timeout(Duration::from_secs(5), notified).await.is_err() {
             let remaining_pid = existing.pid.load(Ordering::Relaxed);
@@ -616,16 +718,30 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
                 .await
                 .is_err()
             {
-                release_starting_device(state, &config.device);
-                return Err(
+                let error =
                     "The previous session did not stop in time; refusing to start a duplicate."
-                        .to_string(),
-                );
+                        .to_string();
+                emit_start_failure_payloads(state, &config.device, &error);
+                release_starting_device(state, &config.device);
+                return Err(error);
             }
+        }
+        // The old generation was superseded before the stop request, so its
+        // final status/window event is intentionally suppressed. Persist the
+        // fresh position captured just above instead of losing it.
+        if let Some((x, y)) = captured_position {
+            state.events.window_pos(&config.device, x, y);
         }
     }
 
     if start_is_cancelled(&start_token) {
+        if replacement_pending {
+            emit_start_failure_payloads(
+                state,
+                &config.device,
+                "The replacement session was cancelled.",
+            );
+        }
         release_starting_device(state, &config.device);
         return Ok(());
     }
@@ -642,6 +758,13 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
         window::wake_display_before_screen_off(&state.events, &adb_exe_path, &config.device).await;
     }
     if start_is_cancelled(&start_token) {
+        if replacement_pending {
+            emit_start_failure_payloads(
+                state,
+                &config.device,
+                "The replacement session was cancelled.",
+            );
+        }
         release_starting_device(state, &config.device);
         return Ok(());
     }
@@ -689,6 +812,13 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
         if uses_mic_sink {
             mic::release_mic_sink(state).await;
         }
+        if replacement_pending {
+            emit_start_failure_payloads(
+                state,
+                &config.device,
+                "The replacement session was cancelled.",
+            );
+        }
         release_starting_device(state, &config.device);
         return Ok(());
     }
@@ -702,7 +832,9 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
     }
 
     let spawned = spawn_scrcpy_streams(
-        &state.events,
+        state,
+        &config.device,
+        session_generation,
         &exe_path,
         &adb_exe_path,
         server_path.as_deref(),
@@ -726,30 +858,18 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
                 mic::release_mic_sink(state).await;
             }
             if start_is_cancelled(&start_token) {
+                if replacement_pending {
+                    emit_start_failure_payloads(
+                        state,
+                        &config.device,
+                        "The replacement session was cancelled.",
+                    );
+                }
                 release_starting_device(state, &config.device);
                 return Ok(());
             }
             with_current_session_generation(state, &config.device, session_generation, || {
-                for (event_name, payload) in start_failure_payloads(&config.device, &error) {
-                    match event_name {
-                        "scrcpy-audio-status" => {
-                            if let Some(status) = payload.get("status").and_then(|v| v.as_str()) {
-                                state.events.audio_status(&config.device, status);
-                            }
-                        }
-                        "scrcpy-status" => {
-                            if let Some(status) = status_from_payload(payload) {
-                                state.events.status(status);
-                            }
-                        }
-                        "scrcpy-log" => {
-                            if let Some(line) = payload.as_str() {
-                                state.events.log(line.to_string());
-                            }
-                        }
-                        _ => {}
-                    }
-                }
+                emit_start_failure_payloads(state, &config.device, &error);
             });
             release_starting_device(state, &config.device);
             return Err(error);
@@ -757,6 +877,7 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
     };
 
     let should_auto_fallback = should_auto_fallback(&config);
+    let fallback_chain: &'static [&'static str] = audio_fallback_chain(&config.session_mode);
     let initial_scrcpy_pid = child.id().unwrap_or(0);
     let track_position = tracks_window_position(&config);
     let session_pid = Arc::new(AtomicU32::new(initial_scrcpy_pid));
@@ -779,9 +900,19 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
         if uses_mic_sink {
             mic::release_mic_sink(state).await;
         }
-        state
-            .events
-            .log("[SYSTEM] Session start cancelled.".to_string());
+        if replacement_pending {
+            emit_start_failure_payloads(
+                state,
+                &config.device,
+                "The replacement session was cancelled.",
+            );
+        }
+        log_for_current_generation(
+            state,
+            &config.device,
+            session_generation,
+            "[SYSTEM] Session start cancelled.",
+        );
         return Ok(());
     }
     #[cfg(target_os = "linux")]
@@ -841,6 +972,8 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
             child,
             audio_state,
             pid: session_pid.clone(),
+            #[cfg(target_os = "linux")]
+            tracked_pid: (track_position && initial_scrcpy_pid != 0).then_some(initial_scrcpy_pid),
             first_window_pos: None,
             last_window_pos: None,
             chain_index: 0,
@@ -895,7 +1028,12 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
             if runtime.audio_state.capture_failed() {
                 if !runtime.capture_reported {
                     runtime.capture_reported = true;
-                    state_mon.events.log(capture_message().to_string());
+                    log_for_current_generation(
+                        &state_mon,
+                        &device_mon,
+                        session_generation,
+                        capture_message().to_string(),
+                    );
                     emit_audio_status(
                         &state_mon,
                         &device_mon,
@@ -908,8 +1046,12 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
                     );
                 }
             } else if runtime.audio_state.codec_failed() {
-                if !codec_failure_is_terminal(should_auto_fallback, runtime.chain_index) {
-                    let next_codec = AUDIO_FALLBACK_CHAIN[runtime.chain_index];
+                if !codec_failure_is_terminal(
+                    should_auto_fallback,
+                    runtime.chain_index,
+                    fallback_chain,
+                ) {
+                    let next_codec = fallback_chain[runtime.chain_index];
                     match retry_audio_codec(
                         &mut runtime,
                         &retry_ctx,
@@ -968,7 +1110,7 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
 
             if track_position
                 && let Some(pid) = runtime.child.id()
-                && let Some(pos) = window::try_capture_window_pos(pid)
+                && let Some(pos) = capture_window_pos_async(pid).await
             {
                 if runtime.first_window_pos.is_none() {
                     runtime.first_window_pos = Some(pos);
@@ -993,9 +1135,12 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
 
             match outcome {
                 AttemptOutcome::WaitError(error) => {
-                    state_mon
-                        .events
-                        .log(format!("[SYSTEM] Error waiting for scrcpy: {}", error));
+                    log_for_current_generation(
+                        &state_mon,
+                        &device_mon,
+                        session_generation,
+                        format!("[SYSTEM] Error waiting for scrcpy: {}", error),
+                    );
                     emit_audio_status(&state_mon, &device_mon, session_generation, "off");
                     emit_window_pos_and_stop(
                         &state_mon,
@@ -1014,10 +1159,15 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
                     description,
                     success,
                 } => {
-                    state_mon.events.log(format!(
-                        "[SYSTEM] Scrcpy process exited with status: {}",
-                        description
-                    ));
+                    log_for_current_generation(
+                        &state_mon,
+                        &device_mon,
+                        session_generation,
+                        format!(
+                            "[SYSTEM] Scrcpy process exited with status: {}",
+                            description
+                        ),
+                    );
                     tokio::time::sleep(Duration::from_millis(250)).await;
 
                     let capture_failed = runtime.audio_state.capture_failed();
@@ -1025,7 +1175,12 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
 
                     if capture_failed {
                         if !runtime.capture_reported {
-                            state_mon.events.log(capture_message().to_string());
+                            log_for_current_generation(
+                                &state_mon,
+                                &device_mon,
+                                session_generation,
+                                capture_message().to_string(),
+                            );
                         }
                         emit_audio_status(
                             &state_mon,
@@ -1052,8 +1207,12 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
                     }
 
                     if codec_failed {
-                        if !codec_failure_is_terminal(should_auto_fallback, runtime.chain_index) {
-                            let next_codec = AUDIO_FALLBACK_CHAIN[runtime.chain_index];
+                        if !codec_failure_is_terminal(
+                            should_auto_fallback,
+                            runtime.chain_index,
+                            fallback_chain,
+                        ) {
+                            let next_codec = fallback_chain[runtime.chain_index];
                             match retry_audio_codec(
                                 &mut runtime,
                                 &retry_ctx,
@@ -1085,10 +1244,12 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
                                     break;
                                 }
                                 RetryOutcome::Failed(error) => {
-                                    state_mon.events.log(format!(
-                                        "[SYSTEM] Failed to spawn audio retry: {}",
-                                        error
-                                    ));
+                                    log_for_current_generation(
+                                        &state_mon,
+                                        &device_mon,
+                                        session_generation,
+                                        format!("[SYSTEM] Failed to spawn audio retry: {}", error),
+                                    );
                                     emit_audio_status(
                                         &state_mon,
                                         &device_mon,
@@ -1112,9 +1273,12 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
                         }
 
                         if !runtime.codec_terminal_reported {
-                            state_mon
-                                .events
-                                .log(codec_failure_message(should_auto_fallback).to_string());
+                            log_for_current_generation(
+                                &state_mon,
+                                &device_mon,
+                                session_generation,
+                                codec_failure_message(should_auto_fallback).to_string(),
+                            );
                         }
                         emit_audio_status(&state_mon, &device_mon, session_generation, "error");
                     } else {
@@ -1147,6 +1311,14 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
                 sessions.remove(&device_mon);
             }
         }
+        let _final_pid = runtime.pid.swap(0, Ordering::Relaxed);
+        #[cfg(target_os = "linux")]
+        let final_tracked_pid = runtime.tracked_pid.take();
+        // The child is already reaped and the PID is cleared above. Publish
+        // completion before optional audio/compositor cleanup so stop_scrcpy
+        // cannot time out and force-kill a stale (possibly recycled) PID while
+        // pactl or KWin D-Bus calls are still finishing.
+        session_done.notify_one();
         #[cfg(target_os = "linux")]
         if uses_mic_default_source {
             mic::release_default_mic_source(&state_mon).await;
@@ -1155,19 +1327,12 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
         if uses_mic_sink {
             mic::release_mic_sink(&state_mon).await;
         }
-        let final_pid = runtime.pid.swap(0, Ordering::Relaxed);
-        // Publish completion before best-effort compositor cleanup. KWin
-        // D-Bus calls are synchronous and can stall for seconds; waiting for
-        // them here made `stop_scrcpy` report a false 3s timeout after the
-        // child had already exited gracefully.
-        session_done.notify_one();
         #[cfg(target_os = "linux")]
-        if track_position && final_pid != 0 {
+        if let Some(pid) = final_tracked_pid {
             drop(tokio::task::spawn_blocking(move || {
-                kwin::stop_tracking(final_pid);
+                kwin::stop_tracking(pid);
             }));
         }
-        let _ = final_pid;
     });
 
     Ok(())
@@ -1191,14 +1356,23 @@ pub async fn stop_scrcpy(state: &ScrcpyState, device: &str) -> Result<(), String
         ..
     } = handle;
     let pid_value = pid.load(Ordering::Relaxed);
-    let stop_request = stop_request_for(track_position, pid_value, window::try_capture_window_pos);
+    let position = if track_position && pid_value != 0 {
+        capture_window_pos_async(pid_value).await
+    } else {
+        None
+    };
+    let stop_request = StopRequest { position };
     let notified = done.notified();
     let _ = stop.send(stop_request);
     match timeout(Duration::from_secs(5), notified).await {
         Ok(_) => Ok(()),
         Err(_) => {
-            if pid_value != 0 {
-                window::force_kill_pid(pid_value);
+            // Re-read the atomic: the monitor zeroes it as soon as the child is
+            // reaped, before slow audio cleanup. Never kill the cached PID if
+            // the child is already gone (it may have been recycled).
+            let current_pid = pid.load(Ordering::Relaxed);
+            if current_pid != 0 {
+                window::force_kill_pid(current_pid);
             }
             Err("session did not stop within 5s".to_string())
         }
@@ -1226,12 +1400,15 @@ pub fn teardown_sessions(state: &ScrcpyState) {
         sessions.drain().map(|(_, handle)| handle).collect()
     };
     for handle in handles {
-        let pid = handle.pid.load(Ordering::Relaxed);
         #[cfg(target_os = "linux")]
-        if handle.track_position && pid != 0 {
-            kwin::stop_tracking(pid);
+        {
+            let pid = handle.pid.load(Ordering::Relaxed);
+            if handle.track_position && pid != 0 {
+                kwin::stop_tracking(pid);
+            }
         }
         let _ = handle.stop.send(StopRequest { position: None });
+        let pid = handle.pid.swap(0, Ordering::Relaxed);
         if pid != 0 {
             window::force_kill_pid(pid);
         }

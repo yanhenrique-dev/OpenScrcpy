@@ -7,8 +7,6 @@ logs/
 *.log
 
 # OS / IDE
-.vscode/*
-!.vscode/extensions.json
 .idea/
 .DS_Store
 *.suo
@@ -28,3 +26,9 @@ scrcpy_temp.tar.gz
 # Env
 .env
 .env.*
+
+# Secrets / signing keys
+*.key
+*.pem
+*.minisign
+openscrcpy.key

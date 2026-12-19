@@ -112,6 +112,8 @@ fn is_prototype_key(key: &str) -> bool {
     matches!(key, "__proto__" | "constructor" | "prototype")
 }
 
+const MAX_WINDOW_POSITION: f64 = 1_000_000.0;
+
 /// Rebuilds per-device window positions from untrusted storage, dropping
 /// malformed entries and prototype-pollution keys.
 pub fn sanitize_window_positions(value: &Value) -> WindowPositions {
@@ -129,11 +131,11 @@ pub fn sanitize_window_positions(value: &Value) -> WindowPositions {
         let x = pos
             .get("x")
             .and_then(Value::as_f64)
-            .filter(|v| v.is_finite());
+            .filter(|v| v.is_finite() && v.abs() <= MAX_WINDOW_POSITION);
         let y = pos
             .get("y")
             .and_then(Value::as_f64)
-            .filter(|v| v.is_finite());
+            .filter(|v| v.is_finite() && v.abs() <= MAX_WINDOW_POSITION);
         if let (Some(x), Some(y)) = (x, y) {
             out.insert(key.clone(), WindowPosition { x, y });
         }
@@ -261,6 +263,8 @@ pub struct MainWindowState {
 
 pub const MIN_WINDOW_WIDTH: f64 = 600.0;
 pub const MIN_WINDOW_HEIGHT: f64 = 400.0;
+pub const MAX_WINDOW_DIMENSION: f64 = 65_536.0;
+pub const MAX_WINDOW_OFFSET: f64 = 1_000_000.0;
 
 impl MainWindowState {
     fn from_value(value: &Value) -> Option<Self> {
@@ -277,7 +281,11 @@ impl MainWindowState {
             number("x")?,
             number("y")?,
         );
-        if width < MIN_WINDOW_WIDTH || height < MIN_WINDOW_HEIGHT {
+        if !(MIN_WINDOW_WIDTH..=MAX_WINDOW_DIMENSION).contains(&width)
+            || !(MIN_WINDOW_HEIGHT..=MAX_WINDOW_DIMENSION).contains(&height)
+            || x.abs() > MAX_WINDOW_OFFSET
+            || y.abs() > MAX_WINDOW_OFFSET
+        {
             return None;
         }
         Some(Self {
@@ -500,5 +508,22 @@ mod tests {
         assert!(!state.is_on_any_monitor(&[]));
         let off = MainWindowState { x: 3000.0, ..state };
         assert!(!off.is_on_any_monitor(&[monitor]));
+    }
+    #[test]
+    fn window_geometry_rejects_huge_untrusted_values() {
+        let positions = sanitize_window_positions(&json!({
+            "huge": { "x": 1e308, "y": 0.0 },
+            "ok": { "x": 10.0, "y": -20.0 }
+        }));
+        assert!(!positions.contains_key("huge"));
+        assert!(positions.contains_key("ok"));
+
+        let store = MemoryStore::new();
+        store.set(
+            WINDOW_STATE_KEY,
+            &json!({ "width": 1e308, "height": 900, "x": 0, "y": 0, "maximized": false })
+                .to_string(),
+        );
+        assert!(load_main_window_state(&store).is_none());
     }
 }

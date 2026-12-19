@@ -67,12 +67,19 @@ pub struct MdnsDevice {
 /// `adb devices` (either its plain address or one of its mDNS transport
 /// serial names, including the `(2)` conflict form).
 pub fn is_mdns_device_connected(dev: &MdnsDevice, devices: &[String]) -> bool {
-    let serials = [
-        format!("{}._adb-tls-connect._tcp", dev.name),
-        format!("{}._adb-tls-connect._tcp (2)", dev.name),
-        format!("{}._adb-tls-connect._udp", dev.name),
-        format!("{}._adb-tls-connect._udp (2)", dev.name),
-    ];
+    let mut serials = Vec::new();
+    let service = dev.service.trim_matches('.');
+    if !service.is_empty() {
+        let suffix = format!(".{service}");
+        serials.push(format!("{}{}", dev.name, suffix));
+        serials.push(format!("{} (2){}", dev.name, suffix));
+        serials.push(format!("{}{} (2)", dev.name, suffix));
+    }
+    for suffix in ["._adb-tls-connect._tcp", "._adb-tls-connect._udp"] {
+        serials.push(format!("{}{}", dev.name, suffix));
+        serials.push(format!("{} (2){}", dev.name, suffix));
+        serials.push(format!("{}{} (2)", dev.name, suffix));
+    }
     devices.contains(&dev.address) || devices.iter().any(|d| serials.contains(d))
 }
 
@@ -237,6 +244,10 @@ mod tests {
         assert!(is_mdns_device_connected(
             &device,
             &["adb-Phone._adb-tls-connect._tcp (2)".to_string()]
+        ));
+        assert!(is_mdns_device_connected(
+            &device,
+            &["adb-Phone (2)._adb-tls-connect._tcp".to_string()]
         ));
         assert!(!is_mdns_device_connected(
             &device,

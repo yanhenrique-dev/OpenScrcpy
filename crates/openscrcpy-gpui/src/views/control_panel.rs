@@ -20,9 +20,7 @@ use crate::widgets::{
 };
 
 fn pure_hid_active(view: &AppView) -> bool {
-    (view.config.hid_keyboard.unwrap_or(false) || view.config.hid_mouse.unwrap_or(false))
-        && view.config.otg_pure.unwrap_or(false)
-        && view.pure_hid_supported()
+    view.pure_hid_active()
 }
 
 pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
@@ -173,7 +171,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 .primary()
                 .label(start_label)
                 .loading(view.is_starting)
-                .disabled(view.is_starting)
+                .disabled(view.is_starting || view.background_color_invalid())
                 .on_click(cx.listener(|this, _, _, cx| this.start_session(cx))),
         );
     } else {
@@ -935,6 +933,11 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             }),
         ));
     }
+    let mic_destination_note = if cfg!(target_os = "linux") {
+        view.tr("controlPanel.micDestLinux")
+    } else {
+        view.tr("controlPanel.micDestOther")
+    };
     bridge = bridge.child(
         div()
             .flex()
@@ -942,8 +945,7 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             .gap(px(2.))
             .child(caption_text(view.tr("controlPanel.micBridgeDesc"), t))
             .child(caption_text(view.tr("controlPanel.micAndroidReq"), t))
-            .child(caption_text(view.tr("controlPanel.micDestLinux"), t))
-            .child(caption_text(view.tr("controlPanel.micDestOther"), t)),
+            .child(caption_text(mic_destination_note, t)),
     );
     section = section.child(bridge);
 

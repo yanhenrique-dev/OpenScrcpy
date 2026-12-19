@@ -116,7 +116,16 @@ pub fn render_driver(value: Option<&str>) -> Result<(), String> {
     let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
         return Ok(());
     };
-    allowlisted("render driver", Some(value), RENDER_DRIVERS)
+    allowlisted("render driver", Some(value), RENDER_DRIVERS)?;
+    if value != "auto"
+        && !crate::render::is_driver_allowed_on_os(value, crate::render::detect_host_os())
+    {
+        return Err(format!(
+            "Render driver {:?} is not supported on this OS",
+            value
+        ));
+    }
+    Ok(())
 }
 
 /// Camera ids are numeric on most devices but some OEMs use short names.
@@ -377,11 +386,38 @@ pub fn tray_label(value: &str) -> Result<String, String> {
 /// Device serials become the argument after `-s`. A leading `-` would let a
 /// value be parsed as another adb/scrcpy flag.
 pub fn device(value: &str) -> Result<(), String> {
-    if value.starts_with('-') {
+    if value.is_empty()
+        || value.trim().is_empty()
+        || value.trim() != value
+        || value.len() > 256
+        || value.chars().any(char::is_control)
+        || value.starts_with('-')
+    {
         Err("Invalid device serial".to_string())
     } else {
         Ok(())
     }
+}
+
+pub const WINDOW_COORDINATE_LIMIT: i32 = 1_000_000;
+
+pub fn window_coordinate(value: Option<i32>) -> Result<(), String> {
+    if let Some(value) = value
+        && (value as i64).abs() > WINDOW_COORDINATE_LIMIT as i64
+    {
+        return Err(format!("Invalid window position: {value}"));
+    }
+    Ok(())
+}
+
+pub fn record_path(value: Option<&str>) -> Result<(), String> {
+    let Some(value) = value else {
+        return Ok(());
+    };
+    if value.len() > 4096 || value.chars().any(char::is_control) {
+        return Err("Invalid record path".to_string());
+    }
+    Ok(())
 }
 
 /// `adb connect`/`adb pair` accept an IPv4 address, optionally with a port,
@@ -515,6 +551,10 @@ mod tests {
         assert!(device("adb-ZY22MGW35T (2)._adb-tls-connect._tcp").is_ok());
         assert!(device("-s").is_err());
         assert!(device("--serial").is_err());
+        assert!(device("").is_err());
+        assert!(device("   ").is_err());
+        assert!(device("bad\nserial").is_err());
+        assert!(device(&"x".repeat(257)).is_err());
     }
 
     #[test]

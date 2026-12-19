@@ -111,7 +111,7 @@ jobs:
           file "$APP" | grep -q ELF
 
       - name: Upload Linux artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-dist
           path: dist/OpenScrcpy_*_amd64.AppImage*
@@ -163,7 +163,7 @@ jobs:
           file "dist/macos-stage/OpenScrcpy.app/Contents/MacOS/openscrcpy" | grep -q "Mach-O universal binary"
 
       - name: Upload macOS artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-dist
           path: dist/OpenScrcpy_*_macos-universal.*
@@ -227,7 +227,7 @@ jobs:
           test -s "dist/OpenScrcpy_${VERSION}_windows-x64-setup.exe"
 
       - name: Upload Windows artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-dist
           path: dist/OpenScrcpy_*_windows-x64*
@@ -249,7 +249,7 @@ jobs:
           persist-credentials: false
 
       - name: Download all release artifacts
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true

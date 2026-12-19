@@ -254,8 +254,8 @@
     "backgroundColorInvalid": "Utilisez #RGB ou #RRGGBB.",
     "badgeNew": "NOUVEAU",
     "cameraControls": "Réglages caméra",
-    "ignoreEncoderConstraints": "Ignore Encoder Constraints",
-    "ignoreEncoderConstraintsTooltip": "Skip video encoder size constraints entirely. Use this if scrcpy fails to start or has resolution issues due to the device reporting incorrect encoder limits (scrcpy v4.1+)."
+    "ignoreEncoderConstraints": "Ignorer les contraintes de l'encodeur",
+    "ignoreEncoderConstraintsTooltip": "Ignorer entièrement les contraintes de taille de l'encodeur vidéo. Utilisez cette option si scrcpy ne démarre pas ou rencontre des problèmes de résolution parce que l'appareil signale des limites d'encodeur incorrectes (scrcpy v4.1+)."
   },
   "appBehavior": {
     "title": "Application",

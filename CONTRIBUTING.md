@@ -25,7 +25,8 @@ sudo apt-get install -y \
   libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
   libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xkb-dev \
   libx11-dev libvulkan-dev \
-  libayatana-appindicator3-dev libasound2-dev
+  libayatana-appindicator3-dev libasound2-dev \
+  curl file desktop-file-utils libfuse2
 ```
 
 ### Run it
@@ -36,11 +37,21 @@ cargo run -p openscrcpy-gpui
 
 ### Package it
 
+Build the release binary first (needed by the AppImage and Windows scripts; the macOS script builds its own universal slices):
+
 ```bash
-bash scripts/package-appimage.sh   # Linux AppImage
-bash scripts/package-macos.sh      # macOS universal .app/.zip/.dmg
-bash scripts/package-windows.sh    # Windows .zip + NSIS installer
+cargo build --release --locked -p openscrcpy-gpui
 ```
+
+Packaging scripts (they write into `dist/`):
+
+```bash
+bash scripts/package-appimage.sh   # Linux AppImage (curl, file, desktop-file-utils, libfuse2)
+bash scripts/package-macos.sh      # macOS universal .app/.zip/.dmg (macOS + Xcode CLT)
+bash scripts/package-windows.sh    # Windows .zip + NSIS installer (Git Bash + NSIS)
+```
+
+The AppImage script downloads checksum-pinned `appimagetool` and runtime binaries into `~/.cache/openscrcpy-build`. The Windows script requires NSIS (`makensis`) and fails if it is missing.
 
 ## Before opening a pull request
 

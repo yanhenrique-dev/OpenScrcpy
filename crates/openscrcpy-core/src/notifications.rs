@@ -116,7 +116,7 @@ impl NotificationService {
                     "notifications.sessionFailedBody",
                     &[("device", device_label)],
                 ),
-                false,
+                true,
             ),
             Notification::SessionEnded => (
                 format!("session-end:{device_key}"),
@@ -169,6 +169,13 @@ impl NotificationService {
         }
         if !force && !ctx.in_background {
             return false;
+        }
+        if notification == Notification::SessionEnded {
+            // Remember when a session ended even if this notification was
+            // deduplicated, so the following DeviceRemoved is still suppressed
+            // by the grace period.
+            self.session_ended_at
+                .insert(device_key.to_string(), ctx.now_ms);
         }
         if let Some(previous) = self.last_sent.get(&key)
             && ctx.now_ms.saturating_sub(*previous) < DEDUP_MS
@@ -258,8 +265,9 @@ mod tests {
 
         assert!(!service.notify(Notification::DeviceAdded, "phone", "", &i18n, focused));
         assert!(service.notify(Notification::SessionEnded, "phone", "", &i18n, focused));
+        assert!(service.notify(Notification::SessionFailed, "phone", "", &i18n, focused));
         let sent = backend.sent.lock().unwrap();
-        assert_eq!(sent.len(), 1);
+        assert_eq!(sent.len(), 2);
         assert_eq!(sent[0].0, "Session ended");
         assert_eq!(sent[0].1, "The session on phone ended unexpectedly.");
     }

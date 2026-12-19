@@ -254,8 +254,8 @@
     "backgroundColorInvalid": "Gunakan #RGB atau #RRGGBB.",
     "badgeNew": "BARU",
     "cameraControls": "Kontrol kamera",
-    "ignoreEncoderConstraints": "Ignore Encoder Constraints",
-    "ignoreEncoderConstraintsTooltip": "Skip video encoder size constraints entirely. Use this if scrcpy fails to start or has resolution issues due to the device reporting incorrect encoder limits (scrcpy v4.1+)."
+    "ignoreEncoderConstraints": "Abaikan batasan encoder",
+    "ignoreEncoderConstraintsTooltip": "Lewati sepenuhnya batasan ukuran encoder video. Gunakan ini jika scrcpy gagal dimulai atau mengalami masalah resolusi karena perangkat melaporkan batas encoder yang salah (scrcpy v4.1+)."
   },
   "appBehavior": {
     "title": "Aplikasi",

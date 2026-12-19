@@ -217,7 +217,7 @@ pub fn get_scrcpy_bin_dir() -> Result<String, String> {
 }
 
 pub fn save_report(state: &ScrcpyState, content: String, name: String) -> Result<String, String> {
-    use std::io::Write;
+    use std::io::Write as _;
     let safe_name = safe_file_name(&name).ok_or_else(|| "Invalid report name".to_string())?;
     std::fs::create_dir_all(&state.paths.download_dir).map_err(|e| {
         format!(
@@ -373,9 +373,9 @@ pub fn open_external_url(url: &str) -> Result<(), String> {
     open::that_detached(url.trim()).map_err(|e| e.to_string())
 }
 
-pub async fn download_scrcpy(state: &ScrcpyState) -> Result<(), String> {
-    use std::io::Write;
+const MAX_SCRCPY_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
 
+pub async fn download_scrcpy(state: &ScrcpyState) -> Result<(), String> {
     let _download_guard = state
         .download_lock
         .try_lock()
@@ -518,7 +518,9 @@ pub async fn download_scrcpy(state: &ScrcpyState) -> Result<(), String> {
     ]);
 
     {
-        let mut file = std::fs::File::create(&temp_archive_path)
+        use tokio::io::AsyncWriteExt as _;
+        let mut file = tokio::fs::File::create(&temp_archive_path)
+            .await
             .map_err(|e| format!("Failed to create archive file: {}", e))?;
         let mut download_resp =
             tokio::time::timeout(Duration::from_secs(30), client.get(&download_url).send())
@@ -532,6 +534,9 @@ pub async fn download_scrcpy(state: &ScrcpyState) -> Result<(), String> {
             ));
         }
         let total_size = download_resp.content_length().unwrap_or(0);
+        if total_size > MAX_SCRCPY_ARCHIVE_BYTES {
+            return Err("Downloaded scrcpy archive exceeds the maximum allowed size".to_string());
+        }
         state.events.log(format!(
             "[SYSTEM] Downloading: {} MB",
             total_size / 1024 / 1024
@@ -545,8 +550,14 @@ pub async fn download_scrcpy(state: &ScrcpyState) -> Result<(), String> {
                 .map_err(|e| e.to_string())?;
             let Some(chunk) = chunk else { break };
             file.write_all(&chunk)
+                .await
                 .map_err(|e| format!("Failed to write chunk: {}", e))?;
             downloaded += chunk.len() as u64;
+            if downloaded > MAX_SCRCPY_ARCHIVE_BYTES {
+                return Err(
+                    "Downloaded scrcpy archive exceeds the maximum allowed size".to_string()
+                );
+            }
             if let Some(percent) = (downloaded * 100).checked_div(total_size)
                 && last_percent != Some(percent)
             {
@@ -556,15 +567,11 @@ pub async fn download_scrcpy(state: &ScrcpyState) -> Result<(), String> {
                     .status(SessionStatusEvent::download_progress(percent));
             }
         }
+        file.sync_all()
+            .await
+            .map_err(|e| format!("Failed to flush archive file: {}", e))?;
     }
 
-    let actual_hash = download::sha256_file(&temp_archive_path)?;
-    if actual_hash != expected_hash {
-        return Err(format!(
-            "Checksum mismatch for {}: expected {}, got {}",
-            filename, expected_hash, actual_hash
-        ));
-    }
     state
         .events
         .log("[SYSTEM] Download finished. Starting extraction...");
@@ -575,14 +582,32 @@ pub async fn download_scrcpy(state: &ScrcpyState) -> Result<(), String> {
         "[SYSTEM] Decompressing {} archive...",
         if extension == ".zip" { "ZIP" } else { "TAR.GZ" }
     ));
-    download::extract_archive(&temp_archive_path, &temp_extract_dir, extension)?;
-    let source_root = download::single_root(&temp_extract_dir)?;
-    let needs_adb = source_root.join(download::exe_name("adb")).is_file();
-    if std::fs::rename(&source_root, &new_dir).is_err() {
-        download::copy_dir_all(&source_root, &new_dir)
-            .map_err(|e| format!("Failed to stage extracted files: {}", e))?;
-    }
-    download::validate_extracted(&new_dir, needs_adb)?;
+    let archive_path = temp_archive_path.clone();
+    let extract_dir = temp_extract_dir.clone();
+    let staged_dir = new_dir.clone();
+    let expected_hash_for_task = expected_hash.clone();
+    let filename_for_task = filename.clone();
+    let extension_for_task = extension.to_string();
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let actual_hash = download::sha256_file(&archive_path)?;
+        if actual_hash != expected_hash_for_task {
+            return Err(format!(
+                "Checksum mismatch for {}: expected {}, got {}",
+                filename_for_task, expected_hash_for_task, actual_hash
+            ));
+        }
+        download::extract_archive(&archive_path, &extract_dir, &extension_for_task)?;
+        let source_root = download::single_root(&extract_dir)?;
+        let needs_adb = source_root.join(download::exe_name("adb")).is_file();
+        if std::fs::rename(&source_root, &staged_dir).is_err() {
+            download::copy_dir_all(&source_root, &staged_dir)
+                .map_err(|e| format!("Failed to stage extracted files: {}", e))?;
+        }
+        download::validate_extracted(&staged_dir, needs_adb)?;
+        Ok(())
+    })
+    .await
+    .map_err(|error| format!("Binary extraction task failed: {error}"))??;
 
     let _swap_guard = state.binary_swap.lock().await;
     let sessions_active = !state

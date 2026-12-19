@@ -16,15 +16,17 @@ jobs:
 
     steps:
       - name: Require RELEASE_TOKEN
+        env:
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
-          if [ -z "${{ secrets.RELEASE_TOKEN }}" ]; then
-            echo "::error::RELEASE_TOKEN is not configured. Create a fine-grained PAT with contents:write (and workflow if tags must trigger workflows), save it as RELEASE_TOKEN, or use the documented manual release process."
+          if [ -z "${RELEASE_TOKEN:-}" ]; then
+            echo "::error::RELEASE_TOKEN is not configured. Create a fine-grained PAT with contents:write and pull-requests:write, save it as RELEASE_TOKEN, or use the documented manual release process."
             exit 1
           fi
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
           fetch-depth: 0
           token: ${{ secrets.RELEASE_TOKEN }}
 
