@@ -60,8 +60,8 @@ pub fn label_text(text: impl Into<SharedString>, t: &Tokens) -> Div {
 }
 
 /// Small help affordance carrying a tooltip and accessible description for a
-/// setting label (mirrors the legacy `Tooltip.svelte` "(?)" button). The hit
-/// target is kept at 24x24 px per the interface guidelines.
+/// setting label. The hit target is kept at 24x24 px per the interface
+/// guidelines.
 pub fn help_button(id: impl Into<ElementId>, tooltip: impl Into<SharedString>) -> Button {
     let tooltip: SharedString = tooltip.into();
     Button::new(id)
@@ -124,9 +124,7 @@ pub fn modal_title(text: impl Into<SharedString>, t: &Tokens) -> Div {
         .child(text.into())
 }
 
-/// Section header with a leading muted icon (matches the card headers in
-/// `AppBehavior.svelte`, `SessionBehavior.svelte`, `ShortcutsPanel.svelte` and
-/// `DesktopPanel.svelte`).
+/// Section header with a leading muted icon for card headers.
 pub fn section_header_with_icon(icon: IconName, title: impl Into<SharedString>, t: &Tokens) -> Div {
     div()
         .flex()
@@ -155,8 +153,8 @@ pub fn status_tag(text: impl Into<SharedString>, variant: TagVariant) -> Tag {
         .child(text.into())
 }
 
-/// Compact switch row matching `SwitchRow.svelte` (compact variant): label,
-/// optional short hint, tooltip on the switch, and the control on the right.
+/// Compact switch row: label, optional short hint, tooltip on the switch, and
+/// the control on the right.
 /// Clicking the label also toggles the switch.
 pub fn switch_row(
     id: &'static str,
@@ -336,9 +334,7 @@ pub fn combo_row(
         .child(combo_select(id, label, state, view, t, disabled))
 }
 
-/// Small caption-labeled config select used for nested session settings
-/// (matches the compact `ds-caption` + `sb-select` rows in
-/// `SessionBehavior.svelte`).
+/// Small caption-labeled config select used for nested session settings.
 pub fn combo_caption_row(
     id: &'static str,
     label: impl Into<SharedString>,

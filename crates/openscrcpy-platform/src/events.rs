@@ -1,9 +1,7 @@
-//! Internal event bus replacing Tauri's `emit`/`listen` bridge.
+//! Internal typed event bus for backend-to-UI notifications.
 //!
-//! The Tauri frontend listened for four events (`scrcpy-status`,
-//! `scrcpy-window-pos`, `scrcpy-audio-status`, `scrcpy-log`) plus the
-//! microphone sidecars (`mic-route`, `mic-level`). The GPUI shell subscribes
-//! to this typed bus once and fans out to the stores.
+//! The GPUI shell subscribes once and fans out status/download, audio status,
+//! window-position, microphone route/level and log events.
 
 use openscrcpy_core::SessionStatusEvent;
 use tokio::sync::broadcast;

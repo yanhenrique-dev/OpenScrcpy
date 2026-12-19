@@ -1,6 +1,5 @@
 //! Control panel: capture mode tabs, mode-specific settings, performance grid,
-//! bitrate/zoom sliders and the start/stop action (ports `ControlPanel.svelte`
-//! and its child panels).
+//! bitrate/zoom sliders and the start/stop action.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::LogicalStyledExt as _;
@@ -600,8 +599,7 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
         .child(header_actions);
     engine = engine.child(header);
 
-    // Width / height on the first row, UI scaling + quick presets on the
-    // second (mirrors the 2-column grid in `DesktopPanel.svelte`).
+    // Width / height on the first row, UI scaling + quick presets on the second.
     let width_row = vd_slider_row(
         "vd-width",
         view.tr("controlPanel.width"),

@@ -102,7 +102,6 @@ The updater checks GitHub releases on launch and every 6 hours (and from **About
 Prerequisites:
 
 - Rust (stable toolchain with `rustfmt` and `clippy`)
-- Node.js 24 (for locale generation and parity tests)
 - Linux build dependencies:
 
 ```bash
@@ -133,42 +132,35 @@ bash scripts/package-macos.sh
 bash scripts/package-windows.sh
 ```
 
-> The repository also keeps the legacy Tauri 2 + Svelte shell (`src/`, `src-tauri/`, and the `flake.nix`) as the behavioural reference during the migration. The active application, tests and releases target the native GPUI shell in `crates/openscrcpy-gpui`.
-
 ---
 
 ## Development
 
 ### Workspace layout
 
+The repository is a Rust-only workspace: the native GPUI app and its shared crates do not use a webview, Node.js or TypeScript.
+
 ```text
-Cargo.toml                     Rust workspace (excludes legacy src-tauri)
+Cargo.toml                     Rust workspace root
 crates/
-  openscrcpy-core/             UI-independent config, validation, capability and session logic
+  openscrcpy-core/             UI-independent config, validation, capability, i18n (JSON locales) and session logic
   openscrcpy-platform/         adb/scrcpy processes, devices, audio/mic, tray, window, updater
   openscrcpy-gpui/             native GPUI shell (views, app state, theme, tests)
-src/i18n/locales/              TypeScript locale sources (8 languages)
-scripts/                       locale extraction, AppImage packaging/signing, release helpers
-docs/                          migration, option audit, component audit, release docs
+packaging/                     AppImage, macOS and Windows packaging assets + updater public key
+scripts/                       AppImage/macOS/Windows packaging and signing scripts
+docs/                          architecture, option audit, component audit, release docs
 ```
 
 ### Tests and checks
 
 ```bash
-npm ci
-npm run lint              # TypeScript + Svelte reference checks
-npm test                  # frontend + locale/version/updater parity guards
-npm run check:locales     # generated Rust locale JSON matches src/i18n/locales
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace    # core + platform (mock adb/scrcpy) + GPUI headless tests
+cargo build --release --locked -p openscrcpy-gpui
 ```
 
-For the legacy Tauri reference shell only:
-
-```bash
-(cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test)
-```
+Locales live in `crates/openscrcpy-core/locales/*.json`; adding or changing a user-facing string requires updating all 8 JSON bundles (a core test verifies key and placeholder parity).
 
 ### UI refinement guidelines
 
@@ -186,7 +178,7 @@ Keep the classic compact layout and palette: prefer one-line rows, remove redund
 
 Pushing a `vX.Y.Z` tag triggers `.github/workflows/gpui-release.yml`, which checks formatting/lints/tests and version consistency, then builds the native GPUI app on Linux, macOS and Windows in parallel. The Linux AppImage is signed with the project Minisign key (version-bound trusted comment); macOS and Windows builds are packaged as universal `.dmg`/`.zip` and x64 installer/`.zip`. A final publish job collects every artifact, generates a unified `SHA256SUMS.txt` and creates the GitHub release. `GPUI CI` runs the workspace test/lint/build matrix on all three platforms. The updater reads the GitHub releases API (with transient-failure retry and strict asset URL/filename matching), selects the Linux, macOS or Windows package for the host, verifies the version-bound Minisign signature on Linux and atomically replaces the AppImage.
 
-The app version must stay aligned across `package.json`, `package-lock.json`, `Cargo.toml`, `Cargo.lock`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock`; `scripts/__tests__/version-consistency.test.ts` enforces it. See [docs/RELEASING.md](docs/RELEASING.md) for the full process.
+The app version is defined once in `Cargo.toml` (`[workspace.package]`) and kept in sync in `Cargo.lock`; `scripts` and the release workflow read it from there. See [docs/RELEASING.md](docs/RELEASING.md) for the full process.
 
 ---
 

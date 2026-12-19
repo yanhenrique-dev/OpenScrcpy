@@ -1,6 +1,5 @@
 //! Application header and custom title bar: branding, update badge and the
-//! settings popover trigger (ports `Header.svelte` and `WindowButtons.svelte`
-//! into a single client-side decorated bar).
+//! settings popover trigger in a single client-side decorated bar.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::LogicalStyledExt as _;

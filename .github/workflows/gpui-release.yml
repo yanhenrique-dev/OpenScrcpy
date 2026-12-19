@@ -41,11 +41,6 @@ jobs:
         with:
           components: clippy, rustfmt
 
-      - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
-
       - name: Verify tag matches workspace version
         run: |
           VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -54,15 +49,6 @@ jobs:
             echo "::error::release tag ${RELEASE_TAG} does not match Cargo.toml version ${VERSION}"
             exit 1
           }
-
-      - name: Check generated locale files
-        run: node scripts/extract-locales.mjs --check
-
-      - name: Install Node dependencies
-        run: npm ci
-
-      - name: Frontend and version-parity tests
-        run: npm test
 
       - name: Cache Rust
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

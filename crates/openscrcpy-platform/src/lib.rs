@@ -1,5 +1,5 @@
-//! Host services shared by the GPUI shell and (during the migration) the
-//! Tauri backend: binaries, adb, sessions, downloads and system integrations.
+//! Host services used by the GPUI shell: binaries, adb, sessions, downloads
+//! and system integrations.
 
 pub mod binaries;
 pub mod devices;

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Signs an AppImage for the OpenScrcpy in-app updater.
 #
-# The updater embeds the Minisign public key from src-tauri/tauri.conf.json,
+# The updater embeds the Minisign public key from packaging/updater.pub,
 # expects a `<artifact>.sig` asset containing base64 of the Minisign signature
 # file, and requires the signature's trusted comment to contain
 # `version:<version>`.
@@ -43,7 +43,7 @@ else
   fi
 fi
 
-# Some Tauri keys are base64-encoded twice (key file content is itself base64).
+# Some signing keys are base64-encoded twice (key file content is itself base64).
 if ! head -1 "$KEYFILE" | grep -q "untrusted comment:"; then
   if base64 -d "$KEYFILE" > "$TMP/key.decoded" 2>/dev/null && head -1 "$TMP/key.decoded" | grep -q "untrusted comment:"; then
     mv "$TMP/key.decoded" "$KEYFILE"
@@ -55,18 +55,16 @@ if ! head -1 "$KEYFILE" | grep -q "untrusted comment:"; then
 fi
 chmod 600 "$KEYFILE"
 
-# Public key embedded in the app (same key as src-tauri/tauri.conf.json).
+# Public key embedded in the app (crates/openscrcpy-platform/src/updater.rs).
 # `PUBKEY_FILE` can override it for local signing-key verification tests.
 if [ -n "${PUBKEY_FILE:-}" ]; then
   PUB="${PUBKEY_FILE}"
 else
-  PUB="$TMP/openscrcpy.pub"
-  python3 - "$ROOT/src-tauri/tauri.conf.json" "$PUB" <<'PY'
-import base64, json, sys
-config = json.load(open(sys.argv[1], encoding="utf-8"))
-pubkey = config["plugins"]["updater"]["pubkey"]
-open(sys.argv[2], "wb").write(base64.b64decode(pubkey))
-PY
+  PUB="$ROOT/packaging/updater.pub"
+fi
+if [ ! -f "$PUB" ]; then
+  echo "error: updater public key not found: $PUB" >&2
+  exit 1
 fi
 
 SIGFILE="${APPIMAGE}.minisig"
@@ -88,7 +86,7 @@ if ! minisign -Vm "$APPIMAGE" -p "$PUB" -x "$SIGFILE" >/dev/null; then
   exit 1
 fi
 
-# Tauri-compatible sidecar: base64 of the complete Minisign signature file.
+# Sidecar expected by the updater: base64 of the complete Minisign signature file.
 base64 -w0 "$SIGFILE" > "${APPIMAGE}.sig"
 rm -f "$SIGFILE"
 echo "Signed: ${APPIMAGE}.sig"

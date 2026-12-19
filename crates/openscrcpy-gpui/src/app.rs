@@ -1,8 +1,7 @@
 //! Application state and backend orchestration for the GPUI shell.
 //!
-//! This replaces the Svelte stores (`scrcpy.svelte.ts`, `settings`,
-//! `devices`, `session`, `engine`, `logs`) with one GPUI entity. Backend work
-//! runs on a tokio runtime and reports back through a channel drained by a
+//! One GPUI entity owns UI state and backend orchestration. Backend work runs
+//! on a tokio runtime and reports back through a channel drained by a
 //! foreground polling task.
 
 use std::collections::{HashMap, HashSet};
@@ -1098,9 +1097,8 @@ impl AppView {
         }
 
         // Paused discovery only while the window is hidden/minimized and there
-        // is no background mode, notifications or running session (mirrors
-        // `document.visibilityState !== 'hidden'` in Svelte; an unfocused but
-        // visible window keeps polling).
+        // is no background mode, notifications or running session; an
+        // unfocused but visible window keeps polling.
         let should_poll = self.window_visible
             || self.background_mode
             || self.notifications_enabled
@@ -1506,7 +1504,7 @@ impl AppView {
         self.store.set(LOCALE_KEY, locale.code());
         gpui_kit::base::LayoutDirection::from_locale(locale.code()).set_global(cx);
         // Input placeholders are owned by the GPUI input state, so refresh
-        // them explicitly to match the reactive `t(...)` bindings in Svelte.
+        // them explicitly when the locale changes.
         let terminal_placeholder = self.tr("logPanel.terminalPlaceholder");
         let ip_placeholder = self.tr("sidebar.ipPlaceholder");
         let port_placeholder = self.tr("sidebar.ipPortPlaceholder");
@@ -1711,10 +1709,10 @@ impl AppView {
     }
 
     pub fn refresh_devices(&mut self, cx: &mut Context<Self>, manual: bool, silent: bool) {
-        // Mirrors the Svelte refresh lease: a manual/auto-settled refresh owns
-        // discovery while it is running, and a manual refresh is skipped while
-        // busy instead of orphaning the busy state. Non-manual polls also
-        // coalesce so a slow adb spawn cannot overlap another automatic poll.
+        // A manual/auto-settled refresh owns discovery while it is running, and
+        // a manual refresh is skipped while busy instead of orphaning the busy
+        // state. Non-manual polls also coalesce so a slow adb spawn cannot
+        // overlap another automatic poll.
         if self.is_refreshing {
             return;
         }
@@ -4043,8 +4041,7 @@ impl AppView {
 }
 
 /// Promotes a waiting pairing modal from an `_adb-tls-connect` mDNS target to
-/// the matching `_adb-tls-pairing` service once discovery sees it. Mirrors the
-/// Svelte `$effect` in `WirelessPanel.svelte`.
+/// the matching `_adb-tls-pairing` service once discovery sees it.
 pub fn upgrade_pairing_target(
     target: Option<MdnsDevice>,
     mdns: &[MdnsDevice],

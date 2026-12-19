@@ -1,4 +1,4 @@
-//! Process helpers shared by the Tauri backend and the GPUI application.
+//! Process helpers shared by the platform services and the GPUI application.
 //!
 //! Every subprocess the app spawns goes through [`create_command`] so Windows
 //! builds never flash a console window, and through the timeout helpers so a

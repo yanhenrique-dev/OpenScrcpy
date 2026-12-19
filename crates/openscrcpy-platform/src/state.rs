@@ -1,4 +1,4 @@
-//! Shared backend state, mirroring `ScrcpyState` in `src-tauri/src/lib.rs`.
+//! Shared backend state for platform services and the GPUI shell.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};

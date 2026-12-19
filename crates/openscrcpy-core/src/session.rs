@@ -1,8 +1,8 @@
 //! Pure scrcpy session policy: argument construction, audio gates,
 //! capability checks, window-position math and generation bookkeeping.
 //!
-//! Everything here is free of Tauri/GPUI so the Tauri backend and the GPUI
-//! shell produce byte-for-byte identical scrcpy command lines.
+//! Everything here is free of GPUI so the platform services and the UI shell
+//! use the same validated scrcpy command lines.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -459,7 +459,7 @@ pub fn validate_scrcpy_config(config: &ScrcpyConfig) -> Result<(), String> {
 }
 
 /// Builds the scrcpy argument vector from the config. Mirrors
-/// `build_scrcpy_args` in the Tauri backend byte for byte.
+/// the scrcpy argument format consumed by the platform session runner.
 pub fn build_scrcpy_args(
     config: &ScrcpyConfig,
     video_dir_fallback: Option<String>,

@@ -1,8 +1,9 @@
 # GPUI component-by-component audit — 2026-12-18
 
 Audit of the active native GPUI shell and shared crates at `a7422c9` (v2.2.2),
-with improvements applied on branch `feat/gpui-native`. Legacy `src/` Svelte and
-`src-tauri/` were out of scope except for mirrored validation helpers.
+with improvements applied on branch `feat/gpui-native`. The legacy `src/` Svelte
+and `src-tauri/` reference shell were removed after the GPUI cutover; this
+document is kept as the audit record.
 
 ## Method
 
@@ -24,7 +25,8 @@ result:
 
 Findings were verified against callers and tests; every fix below is covered by
 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D
-warnings`, `npm run lint`, `npm test` and `npm run check:locales`.
+warnings`, `cargo fmt --all -- --check` and `cargo build --release --locked -p
+openscrcpy-gpui`.
 
 ## UI refinement standard
 
@@ -45,8 +47,8 @@ warnings`, `npm run lint`, `npm test` and `npm run check:locales`.
 | Overlays (`views/overlays.rs`) | Alert simplification retained (no category badge/extra close X); removed redundant separators in settings/help/about/alerts; onboarding hides download copy once ready; help steps grouped; about footer compact; settings actions grouped; modal padding compacted; settings popover focus-trapped. |
 | Widgets / theme (`widgets.rs`, `theme.rs`, `combos.rs`) | Switch rows are one line with inline hint support, label ellipsis and label tooltip; combos have wrapper names for accessibility and ellipsis safety; accent-text token improves dark-mode text contrast; hover/active color variants added without changing the base palette; keyboard/select behavior preserved. Added `theme_switch.rs`, a native GPUI port of the Uiverse theme switch by mamyapro123 (MIT) with the exact CSS timing, palette, hover behavior and sketchy outline, scaled to the compact toolbar size next to the System button. |
 | Controller (`app.rs`, `capability_policy.rs`) | Persisted preferences are preserved across startup and device/scrcpy changes (unsupported values only stripped from `effective_config`; combo sync shows fallback without dirtying config). Fixed device-list error leaving stale selection and the 40 ms probe storm. Added request generations for scrcpy checks, camera option listing and scrcpy update checks; coalesced overlapping automatic polls; handled camera refresh failures and retry backoff; merged capability retries; fixed notification key/grace/friendly-name handling and background update notification; normalized virtual-display names; guarded concurrent starts/cleanup; fixed macOS/native close quit; extended modal/settings focus. |
-| Core (`openscrcpy-core`) | Fixed scrcpy `--help` parsing for optional-argument options (`--new-display[=...]`, `--tcpip[=...]`) that previously registered as `new-display[` and falsely disabled Desktop mode. Hardened `external_url` authority parsing (rejects userinfo/`\`/bad ports, parity copy in `src-tauri`). Fixed scrcpy 5.1 camera FPS `fps={…}` parsing, ignored `(access denied)` and bracketed logs, skip blank Android prop lines. Added backend Android 13 gate for `playback`/`--audio-dup`. Range-normalized bitrate/FPS; validated custom absolute scrcpy paths; pairing code validation; IPv6 ADB addresses; empty quoted args; WLAN IPv4 validation; atomic mic-sink release; pure-HID wake screen-off exclusion; exact-cap process truncation; renderer detection requires successful help and stops at the next option; C1 control sanitization; notification key/label split; storage redaction/skip fixes; symlink hardening in downloads; host audio-codec value gating; optional field serialization fix. |
-| Platform (`openscrcpy-platform`) | Capability probes only mark encoders/cameras probed on successful, recognized output. Session replacement supersedes the old generation first and refuses duplicate spawn if the old session never stops; clears shared PIDs when children are reaped/terminated; teardown cancels pending start tokens; Linux-only mic cfg fixed; tray disable is a no-op on non-Linux; custom paths canonicalized; storage writes fsync on Unix; updater only trusts `APPIMAGE` from an AppImage mount; pairing validates codes/addresses; mock-session test made hermetic; GPUI CI/release run npm tests (updater/locale/version parity). |
+| Core (`openscrcpy-core`) | Fixed scrcpy `--help` parsing for optional-argument options (`--new-display[=...]`, `--tcpip[=...]`) that previously registered as `new-display[` and falsely disabled Desktop mode. Hardened `external_url` authority parsing (rejects userinfo/`\`/bad ports). Fixed scrcpy 5.1 camera FPS `fps={…}` parsing, ignored `(access denied)` and bracketed logs, skip blank Android prop lines. Added backend Android 13 gate for `playback`/`--audio-dup`. Range-normalized bitrate/FPS; validated custom absolute scrcpy paths; pairing code validation; IPv6 ADB addresses; empty quoted args; WLAN IPv4 validation; atomic mic-sink release; pure-HID wake screen-off exclusion; exact-cap process truncation; renderer detection requires successful help and stops at the next option; C1 control sanitization; notification key/label split; storage redaction/skip fixes; symlink hardening in downloads; host audio-codec value gating; optional field serialization fix. |
+| Platform (`openscrcpy-platform`) | Capability probes only mark encoders/cameras probed on successful, recognized output. Session replacement supersedes the old generation first and refuses duplicate spawn if the old session never stops; clears shared PIDs when children are reaped/terminated; teardown cancels pending start tokens; Linux-only mic cfg fixed; tray disable is a no-op on non-Linux; custom paths canonicalized; storage writes fsync on Unix; updater only trusts `APPIMAGE` from an AppImage mount; pairing validates codes/addresses; mock-session test made hermetic. |
 | i18n / docs / gates | Added `controlPanel.backgroundColorInvalid` in all 8 locales and regenerated JSON; updated migration counts (202 Rust tests) and option-audit claims. |
 
 ## Visual validation (Xvfb, fake adb/scrcpy)
@@ -70,4 +72,4 @@ truncation uses ellipsis.
   reader to all probes is a bounded follow-up.
 - Windows update replacement and full cross-platform compile checks could not
   be exercised in this Linux environment.
-- Legacy Svelte/Tauri UI and its tests were not refactored in this pass.
+- Legacy Svelte/Tauri UI and its tests were removed when the GPUI cutover completed; this document remains the audit record.

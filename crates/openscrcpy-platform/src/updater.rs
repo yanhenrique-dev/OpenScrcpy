@@ -1,10 +1,9 @@
 //! Application update checks, signed downloads and in-place installation from
 //! the OpenScrcpy GitHub releases.
 //!
-//! Release artifacts (and their Tauri-compatible `.sig` sidecars) are verified
-//! with Minisign before the current AppImage/executable is replaced. The same
-//! public key as the Tauri build is embedded so a single release feed can
-//! serve both shells during the migration.
+//! Release artifacts (and their `.sig` sidecars) are verified with Minisign
+//! before the current AppImage/executable is replaced. The public key is
+//! embedded here and checked against `packaging/updater.pub`.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -29,8 +28,8 @@ const RELEASE_ASSET_PREFIX: &str =
 const GITHUB_API_ACCEPT: &str = "application/vnd.github+json";
 const GITHUB_API_VERSION: &str = "2022-11-28";
 const MAX_SIGNATURE_BYTES: usize = 16 * 1024;
-/// Same Tauri-compatible Minisign public key configured in
-/// `src-tauri/tauri.conf.json` (base64 of the `minisign.pub` text).
+/// Same Minisign public key published in `packaging/updater.pub` (base64 of
+/// the `minisign.pub` text).
 const APP_UPDATE_PUBKEY_B64: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk1RTJBQjgzQjIyMDBCMUMKUldRY0N5Q3lnNnZpbFo5SjIvM3BZKytLanVSTmdLcjhES3RMb3NNWGZoZjBpQ0FnaUhwTUh4aHYK";
 const MAX_UPDATE_BYTES: usize = 512 * 1024 * 1024;
 
@@ -563,8 +562,7 @@ fn strip_markdown_links(line: &str) -> String {
     out
 }
 
-/// Cleans GitHub release notes for display, matching the Svelte
-/// `openAppUpdateModal` pipeline:
+/// Cleans GitHub release notes for display in the update modal:
 /// - strips 1–4 leading `#` headings and one leading `>` quote per line,
 /// - removes Markdown links (keeping their label) and horizontal rules,
 /// - removes `*` and backticks,
@@ -753,6 +751,14 @@ mod tests {
     fn embedded_public_key_decodes() {
         let public_key = decode_public_key().expect("embedded public key");
         assert!(public_key.untrusted_comment().is_some());
+    }
+
+    #[test]
+    fn packaging_public_key_matches_the_embedded_key() {
+        let expected = base64_to_string(APP_UPDATE_PUBKEY_B64).expect("embedded key text");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/updater.pub");
+        let packaged = std::fs::read_to_string(&path).expect("packaging/updater.pub exists");
+        assert_eq!(packaged.replace("\r\n", "\n"), expected);
     }
 
     #[test]

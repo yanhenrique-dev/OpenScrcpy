@@ -4,8 +4,8 @@
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 2.0.x   | :white_check_mark: |
-| < 2.0   | :x:                |
+| 2.3.x   | :white_check_mark: |
+| < 2.3   | :x:                |
 
 ## Reporting a Vulnerability
 
@@ -20,6 +20,6 @@ to stay anonymous.
 
 ## Scope
 
-In scope: the Tauri backend (`src-tauri/`), the frontend (`src/`), the release
-workflow and published artifacts. Out of scope: the upstream core binary and
-third-party dependencies (report those to their own maintainers).
+In scope: the native GPUI application and shared crates (`crates/`), the release
+workflows, packaging scripts and published artifacts. Out of scope: the upstream
+core binary and third-party dependencies (report those to their own maintainers).

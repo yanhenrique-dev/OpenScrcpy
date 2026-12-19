@@ -19,7 +19,7 @@ rm -rf "$ROOT/dist/windows-stage"
 mkdir -p "$STAGE" "$ROOT/dist"
 cp "$BIN" "$STAGE/openscrcpy.exe"
 cp README.md LICENSE "$STAGE/"
-cp src-tauri/icons/icon.ico "$STAGE/OpenScrcpy.ico"
+cp packaging/windows/OpenScrcpy.ico "$STAGE/OpenScrcpy.ico"
 
 ZIP="$ROOT/dist/OpenScrcpy_${VERSION}_windows-x64.zip"
 rm -f "$ZIP"

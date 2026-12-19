@@ -4,7 +4,6 @@ members = [
     "crates/openscrcpy-platform",
     "crates/openscrcpy-gpui",
 ]
-exclude = ["src-tauri"]
 resolver = "2"
 
 [workspace.package]

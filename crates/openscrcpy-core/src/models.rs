@@ -1,7 +1,7 @@
-//! Shared data shapes exchanged between the backend and the UI.
+//! Shared data shapes exchanged between the platform services and the UI.
 //!
-//! Field names mirror `src/lib/types.ts` so the JSON payloads stay wire
-//! compatible during the migration.
+//! Field names stay camelCase so JSON payloads remain wire compatible with
+//! existing storage and event consumers.
 
 use std::collections::BTreeMap;
 

@@ -1,9 +1,8 @@
 //! UI-independent core for OpenScrcpy.
 //!
-//! Everything in this crate is free of Tauri, GPUI and platform windowing so the
-//! existing Tauri backend and the new GPUI application can share one source of
-//! truth during the migration. Each module mirrors the frontend/backend logic
-//! that used to be duplicated across TypeScript and Rust.
+//! Everything in this crate is free of GPUI and platform windowing so the
+//! native shell and platform services share one source of truth for config,
+//! validation, session policy and localization.
 
 pub mod adb;
 pub mod audio;

@@ -3,7 +3,7 @@
 //! They plant fake `adb`/`scrcpy` executables in a temporary folder and drive
 //! the real session/device plumbing end to end (spawn, event bus, audio codec
 //! fallback, start failure and stop), mirroring the automated mock
-//! environment used to verify the Tauri backend without a physical phone.
+//! environment used to verify the platform services without a physical phone.
 
 #![cfg(unix)]
 
