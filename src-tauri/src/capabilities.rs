@@ -284,7 +284,6 @@ mod tests {
             version: Some("5.1".to_string()),
             options,
             audio_sources: HashSet::new(),
-            audio_codecs: HashSet::new(),
             reliable: true,
         };
         assert!(caps.supports("new-display"));
