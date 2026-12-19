@@ -5,6 +5,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Icon;
+use gpui_kit::component::Selectable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::slider::{Slider, SliderState};
 use gpui_kit::component::tab::{Tab, TabBar};
@@ -328,7 +329,6 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                         .child(
                             Button::new("get-obs-btn")
                                 .link()
-                                .text_color(t.accent_text)
                                 .label(view.tr("controlPanel.getObs"))
                                 .on_click(cx.listener(|this, _, _, _| {
                                     let _ = openscrcpy_platform::binaries::open_external_url(
@@ -375,10 +375,8 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             let refresh_label = view.tr("controlPanel.refreshLenses");
             row = row.child(
                 Button::new("refresh-lenses-btn")
-                    .ghost()
-                    .compact()
                     .flex_none()
-                    .icon(Icon::new(IconName::RefreshCw))
+                    .icon(IconName::RefreshCw)
                     .tooltip(view.tr("controlPanel.refreshLensesTooltip"))
                     .accessibility_label(refresh_label)
                     .disabled(view.active_device.is_empty())
@@ -542,13 +540,13 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
 
     let lock_on = view.config.aspect_ratio_lock.unwrap_or(true);
     let ratio_lock = Button::new("ratio-lock-btn")
-        .ghost()
         .compact()
         .toggled(lock_on)
+        .selected(lock_on)
         .icon(if lock_on {
-            Icon::new(IconName::Lock)
+            IconName::Lock
         } else {
-            Icon::new(IconName::LockOpen)
+            IconName::LockOpen
         })
         .label(view.tr("controlPanel.ratioLock"))
         .tooltip(view.tr("controlPanel.ratioLockTitle"))
@@ -562,12 +560,12 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
     if view.host_supports("flex-display") {
         let flex_on = view.config.flex_display.unwrap_or(false);
         let flex_toggle = Button::new("flex-display-btn")
-            .ghost()
             .compact()
             .label(view.tr("controlPanel.flexDisplay"))
             .accessibility_label(view.tr("controlPanel.flexDisplay"))
             .tooltip(view.tr("controlPanel.flexDisplayTooltip"))
             .toggled(flex_on)
+            .selected(flex_on)
             .when(flex_on, |button| button.primary())
             .on_click(cx.listener(|this, _, _, cx| {
                 let next = !this.config.flex_display.unwrap_or(false);
@@ -741,7 +739,7 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
                         )
                         .child(
                             Button::new("bg-color-clear")
-                                .ghost()
+                                .compact()
                                 .label(view.tr("controlPanel.backgroundColorNone"))
                                 .disabled(color.is_empty())
                                 .on_click(cx.listener(|this, _, window, cx| {

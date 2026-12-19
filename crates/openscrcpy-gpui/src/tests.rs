@@ -4,9 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{
-    AppContext, Bounds, Entity, Point, TestAppContext, WindowBounds, WindowOptions, px, size,
-};
+use gpui_kit::{AppContext, Entity, TestAppContext, WindowOptions};
 use openscrcpy_core::ColorMode;
 use openscrcpy_core::capabilities::Capabilities;
 use openscrcpy_core::device_caps::{CameraCapability, DeviceCapabilities, parse_camera_list};
@@ -46,21 +44,15 @@ fn test_view(cx: &mut TestAppContext) -> (gpui_kit::AnyWindowHandle, Entity<AppV
     let store = Arc::new(FileStore::open(&paths.state_file));
     let state = Arc::new(ScrcpyState::new(paths));
     let (tx, rx) = unbounded_channel();
-    let (handle, view) = cx.update(|cx| {
-        gpui_kit::init(cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds {
-                origin: Point::default(),
-                size: size(px(1280.), px(860.)),
-            })),
-            ..Default::default()
-        };
-        gpui_kit::open_window(options, cx, move |window, cx| {
-            cx.new(|cx| AppView::new(state, store, rt, tx, rx, window, cx))
-        })
-        .expect("window")
+    cx.update(gpui_kit::init);
+    let mut content = None;
+    let window = cx.add_window(|window, cx| {
+        let view = cx.new(|cx| AppView::new(state, store, rt, tx, rx, window, cx));
+        content = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
     });
-    (handle, view)
+    let view = content.expect("the test window ran its builder");
+    (window.into(), view)
 }
 
 const HOST_FLAGS: &[&str] = &[
@@ -386,6 +378,38 @@ fn sidebar_lists_devices_and_markup_switches_mode(cx: &mut TestAppContext) {
             window.find(("device-battery", 0usize)).label(),
             Some("Battery: 85% (Charging)")
         );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn transport_button_group_switches_between_usb_and_wireless(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    let usb = "R5CT1234ABCD".to_string();
+    let wireless = "adb-PhoneXYZ._adb-tls-connect._tcp".to_string();
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.devices = vec![usb.clone(), wireless.clone()];
+            view.device_models.insert(usb.clone(), "Pixel 7".into());
+            view.device_models
+                .insert(wireless.clone(), "Pixel 7".into());
+            view.active_device = usb.clone();
+            view.config.device = usb.clone();
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let wireless_id = gpui_kit::ElementId::Name(format!("transport-{wireless}").into());
+        window.click(wireless_id, cx);
+        assert_eq!(view.read(cx).active_device, wireless);
+        assert_eq!(view.read(cx).config.device, wireless);
+        window.render_frame(cx);
+        window.click(
+            gpui_kit::ElementId::Name(format!("transport-{usb}").into()),
+            cx,
+        );
+        assert_eq!(view.read(cx).active_device, usb);
     })
     .unwrap();
 }
@@ -1044,7 +1068,7 @@ fn modal_focus_traps_tab_and_restores_previous_focus(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn color_mode_switch_and_system_toggle_theme_and_persist(cx: &mut TestAppContext) {
+fn color_mode_switch_toggles_theme_and_persists(cx: &mut TestAppContext) {
     let (handle, view) = test_view(cx);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -1053,6 +1077,7 @@ fn color_mode_switch_and_system_toggle_theme_and_persist(cx: &mut TestAppContext
         window.click("settings-btn", cx);
         window.render_frame(cx);
         assert!(window.try_find("color-tabs").is_none());
+        assert!(window.try_find("color-mode-system").is_none());
         assert_eq!(
             window.find("theme-switch").role(),
             Some(gpui_kit::Role::Switch)
@@ -1078,17 +1103,6 @@ fn color_mode_switch_and_system_toggle_theme_and_persist(cx: &mut TestAppContext
                 .get(openscrcpy_core::storage::COLOR_MODE_KEY)
                 .as_deref(),
             Some("light")
-        );
-
-        window.click("color-mode-system", cx);
-        window.render_frame(cx);
-        assert_eq!(view.read(cx).color_mode, ColorMode::System);
-        assert_eq!(
-            view.read(cx)
-                .store
-                .get(openscrcpy_core::storage::COLOR_MODE_KEY)
-                .as_deref(),
-            Some("system")
         );
         assert!(window.try_find("theme-switch").is_some());
     })
@@ -1178,6 +1192,8 @@ fn original_theme_palette_is_preserved(cx: &mut TestAppContext) {
             gpui_kit::Hsla::from(gpui_kit::rgb(0x1E7F3C))
         );
         assert_eq!(cx.theme().colors.border, light.border_base);
+        assert_eq!(cx.theme().colors.input, light.border_base);
+        assert_eq!(cx.theme().colors.link, light.accent_text);
         assert_eq!(cx.theme().colors.primary, light.primary);
 
         crate::theme::apply_color_mode(ColorMode::Dark, cx);
@@ -1189,6 +1205,8 @@ fn original_theme_palette_is_preserved(cx: &mut TestAppContext) {
             gpui_kit::Hsla::from(gpui_kit::rgb(0x8FA6FF))
         );
         assert_eq!(cx.theme().colors.border, dark.border_base);
+        assert_eq!(cx.theme().colors.input, dark.border_base);
+        assert_eq!(cx.theme().colors.link, dark.accent_text);
         assert_eq!(cx.theme().colors.info, dark.status_info);
     });
 }
@@ -1854,4 +1872,56 @@ fn event_bus_lag_resyncs_running_devices_from_state(cx: &mut TestAppContext) {
             assert!(view.running_devices.is_empty());
         });
     });
+}
+
+fn ready_task<T: 'static>(task: gpui_kit::Task<T>) -> T {
+    use std::future::Future as _;
+    let mut task = std::pin::pin!(task);
+    match task
+        .as_mut()
+        .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+    {
+        std::task::Poll::Ready(output) => output,
+        std::task::Poll::Pending => panic!("task has not finished after run_until_parked"),
+    }
+}
+
+#[gpui_kit::test]
+fn production_open_window_wraps_the_app_view_in_root(cx: &mut TestAppContext) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let rt = Box::leak(Box::new(runtime)).handle().clone();
+    let base = std::env::temp_dir().join(format!(
+        "openscrcpy-gpui-open-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::create_dir_all(&base).unwrap();
+    let paths = HostPaths {
+        app_data_dir: base.clone(),
+        video_dir: base.join("Videos"),
+        download_dir: base.join("Downloads"),
+        state_file: base.join("storage.json"),
+    };
+    let store = Arc::new(FileStore::open(&paths.state_file));
+    let state = Arc::new(ScrcpyState::new(paths));
+    let (tx, rx) = unbounded_channel();
+    cx.update(gpui_kit::init);
+    let opening = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+            cx.new(|cx| AppView::new(state, store, rt, tx, rx, window, cx))
+        })
+    });
+    cx.run_until_parked();
+    let (handle, view) = ready_task(opening).expect("open_window");
+    let root = handle
+        .downcast::<gpui_kit::base::Root>()
+        .expect("the production helper wraps the app view in Root");
+    let root_view = root.read_with(cx, |root, _| root.view().clone()).unwrap();
+    assert_eq!(root_view.entity_id(), view.entity_id());
 }

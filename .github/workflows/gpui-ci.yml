@@ -178,11 +178,14 @@ jobs:
         run: cargo test --workspace
 
       - name: Package macOS universal app
+        env:
+          # DMG creation needs extra temp disk and is verified by the tag
+          # release workflow; PR CI verifies the universal app and zip.
+          SKIP_DMG: "1"
         run: bash scripts/package-macos.sh
 
       - name: Verify macOS artifacts
         run: |
           VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          test -s "dist/OpenScrcpy_${VERSION}_macos-universal.dmg"
           test -s "dist/OpenScrcpy_${VERSION}_macos-universal.zip"
           file "dist/macos-stage/OpenScrcpy.app/Contents/MacOS/openscrcpy" | grep -q "Mach-O universal binary"

@@ -103,7 +103,7 @@ The updater checks GitHub releases on launch and every 6 hours (and from **About
 
 Prerequisites:
 
-- Rust (stable toolchain with `rustfmt` and `clippy`)
+- Rust 1.100+ (stable toolchain with `rustfmt` and `clippy`)
 - Linux build dependencies:
 
 ```bash

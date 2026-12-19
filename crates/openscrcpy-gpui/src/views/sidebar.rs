@@ -4,13 +4,13 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Icon;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::empty::{Empty, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::TagVariant;
-use gpui_kit::component::{Sizable as _, Size as ComponentSize};
+use gpui_kit::component::{Selectable as _, Sizable as _, Size as ComponentSize};
 use gpui_kit::*;
 use openscrcpy_core::models::is_wireless_serial;
 
@@ -59,7 +59,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             Button::new("sidebar-kill-adb")
                 .ghost()
                 .compact()
-                .icon(Icon::new(IconName::Zap))
+                .icon(IconName::Zap)
                 .tooltip(view.tr("sidebar.killAdbTitle"))
                 .accessibility_label(view.tr("sidebar.killAdb"))
                 .on_click(cx.listener(|this, _, _, cx| this.kill_adb(cx))),
@@ -68,7 +68,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             Button::new("sidebar-refresh")
                 .ghost()
                 .compact()
-                .icon(Icon::new(IconName::RefreshCw))
+                .icon(IconName::RefreshCw)
                 .tooltip(refresh_label.clone())
                 .accessibility_label(refresh_label)
                 .disabled(view.is_refreshing)
@@ -151,11 +151,22 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                     this.set_active_device(primary_for_click.clone(), cx);
                 }));
 
-            let mut chips = div()
-                .id(ElementId::Name(format!("transports-{index}").into()))
-                .flex_row_dir(cx)
-                .items_center()
-                .gap_2();
+            let ids_for_click = ids.clone();
+            let mut chip_group =
+                ButtonGroup::new(ElementId::Name(format!("transports-{index}").into()))
+                    .small()
+                    .compact()
+                    .outline()
+                    .on_click(cx.listener(move |this, selected: &Vec<usize>, _, cx| {
+                        cx.stop_propagation();
+                        if let Some(id) = selected
+                            .first()
+                            .and_then(|&ix| ids_for_click.get(ix))
+                            .cloned()
+                        {
+                            this.set_active_device(id, cx);
+                        }
+                    }));
             for id in &ids {
                 let selected_transport = view.active_device == *id;
                 let wireless = is_wireless_serial(id);
@@ -165,55 +176,30 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                     view.tr("sidebar.usb")
                 };
                 let aria = format!("{label}: {id}");
-                let id_owned = id.clone();
-                chips = chips.child(
-                    Button::new(ElementId::Name(format!("transport-{}", id).into()))
-                        .ghost()
-                        .compact()
-                        .label(label)
-                        .accessibility_label(aria)
-                        .toggled(selected_transport)
-                        .icon(
-                            Icon::new(if wireless {
-                                IconName::Wifi
-                            } else {
-                                IconName::Usb
-                            })
-                            .size(px(10.))
-                            .text_color(if selected_transport {
-                                t.accent_text
-                            } else {
-                                t.text_muted
-                            }),
-                        )
-                        .px_2()
-                        .py(px(2.))
-                        .min_h(px(24.))
-                        .rounded(px(4.))
-                        .border_1()
-                        .border_color(if selected_transport {
-                            t.primary
-                        } else {
-                            t.border_base
-                        })
-                        .text_size(px(10.))
-                        .line_height(px(13.))
-                        .text_color(if selected_transport {
-                            t.accent_text
-                        } else {
-                            t.text_secondary
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.set_active_device(id_owned.clone(), cx);
-                        })),
-                );
+                let mut chip = Button::new(ElementId::Name(format!("transport-{}", id).into()))
+                    .label(label)
+                    .accessibility_label(aria)
+                    .icon(if wireless {
+                        IconName::Wifi
+                    } else {
+                        IconName::Usb
+                    })
+                    .selected(selected_transport);
+                if selected_transport {
+                    chip = chip.primary();
+                }
+                chip_group = chip_group.child(chip);
             }
+            let mut chips = div()
+                .id(ElementId::Name(format!("transports-group-{index}").into()))
+                .flex_row_dir(cx)
+                .items_center();
             if ids.len() > 1 {
                 chips = chips
                     .role(Role::Group)
                     .aria_label(view.tr("sidebar.transport"));
             }
+            chips = chips.child(chip_group);
             let mut meta_info = div()
                 .flex_row_dir(cx)
                 .items_center()
@@ -244,18 +230,11 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 };
                 meta = meta.child(
                     Button::new(ElementId::Name(format!("goto-wireless-{}", usb).into()))
-                        .ghost()
-                        .compact()
+                        .small()
                         .flex_none()
-                        .icon(Icon::new(IconName::Wifi).size(px(11.)))
+                        .icon(IconName::Wifi)
                         .tooltip(label.clone())
                         .accessibility_label(label)
-                        .px_2()
-                        .py(px(2.))
-                        .min_h(px(24.))
-                        .rounded(px(4.))
-                        .border_1()
-                        .border_color(t.border_base)
                         .disabled(view.wireless_switching.is_some())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
@@ -491,7 +470,6 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         )
         .child(
             Button::new("sidebar-browse-files")
-                .secondary()
                 .compact()
                 .label(view.tr("sidebar.selectFiles"))
                 .disabled(view.active_device.is_empty())
@@ -553,7 +531,6 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
             .child({
                 let can_connect = !view.connect_ip_input.read(cx).value().trim().is_empty();
                 Button::new("sidebar-connect-btn")
-                    .secondary()
                     .label(view.tr("sidebar.connect"))
                     .loading(view.connecting)
                     .disabled(view.connecting || !can_connect)
@@ -588,7 +565,6 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
             let device_owned = dev.clone();
             discovered = discovered.child(
                 Button::new(("mdns-pair", index))
-                    .secondary()
                     .label(label)
                     .disabled(view.connecting || view.is_refreshing)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -611,6 +587,8 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
                 .child(
                     Button::new("sidebar-clear-history")
                         .ghost()
+                        .small()
+                        .compact()
                         .label(view.tr("sidebar.clear"))
                         .on_click(cx.listener(|this, _, _, cx| this.clear_history(cx))),
                 ),
@@ -619,8 +597,7 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
             let ip_owned = ip.clone();
             history = history.child(
                 Button::new(("history-device", index))
-                    .secondary()
-                    .icon(Icon::new(IconName::Wifi))
+                    .icon(IconName::Wifi)
                     .label(ip.clone())
                     .accessibility_label(format!("{} {}", ip, view.tr("sidebar.connect")))
                     .disabled(view.connecting || view.is_refreshing)
@@ -731,7 +708,6 @@ pub fn render_pairing_modal(view: &AppView, t: &Tokens, cx: &mut Context<AppView
                 .border_color(t.border_base)
                 .child(
                     Button::new("pair-modal-cancel")
-                        .secondary()
                         .label(view.tr("common.cancel"))
                         .on_click(close),
                 )
@@ -775,7 +751,6 @@ pub fn render_pairing_modal(view: &AppView, t: &Tokens, cx: &mut Context<AppView
         body = body.child(
             div().flex_row_dir(cx).justify_flex_end().child(
                 Button::new("pair-modal-cancel")
-                    .secondary()
                     .label(view.tr("common.cancel"))
                     .on_click(cx.listener(|this, _, _, cx| this.close_pairing_modal(cx))),
             ),
