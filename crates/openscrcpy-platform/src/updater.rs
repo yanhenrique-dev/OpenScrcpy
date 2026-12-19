@@ -350,31 +350,209 @@ pub fn verify_app_update_signature(
     verify_minisign_with_key(data, &signature_text, &public_key, Some(announced_version))
 }
 
+const APPIMAGE_PATH_ERROR: &str =
+    "Could not determine the AppImage path; download the update from the releases page.";
+
+/// True when the current executable is running from an AppImage runtime
+/// mount (`/.mount_*`), an `--appimage-extract-and-run` temporary directory
+/// (`/appimage_extracted_*`) or the runtime's `APPDIR`.
+#[cfg(target_os = "linux")]
+fn exe_inside_appimage(exe: &Path, appdir: Option<&Path>) -> bool {
+    let text = exe.to_string_lossy();
+    text.contains("/.mount_")
+        || text.contains("/appimage_extracted_")
+        || appdir.is_some_and(|dir| dir.is_absolute() && exe.starts_with(dir))
+}
+
+#[cfg(target_os = "linux")]
+fn resolve_appimage_candidate(raw: &Path, base: Option<&Path>) -> Option<PathBuf> {
+    let candidate = if raw.is_absolute() {
+        raw.to_path_buf()
+    } else {
+        base?.join(raw)
+    };
+    let resolved = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+    if resolved.is_absolute()
+        && resolved.file_name().is_some()
+        && resolved.parent().is_some_and(|parent| parent.is_dir())
+        && resolved.is_file()
+    {
+        Some(resolved)
+    } else {
+        None
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn unescape_mountinfo(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 3 < bytes.len() {
+            let digits = &bytes[i + 1..i + 4];
+            if digits.iter().all(|digit| (b'0'..=b'7').contains(digit)) {
+                let code = u16::from(digits[0] - b'0') * 64
+                    + u16::from(digits[1] - b'0') * 8
+                    + u16::from(digits[2] - b'0');
+                if let Ok(byte) = u8::try_from(code) {
+                    out.push(byte);
+                    i += 4;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(target_os = "linux")]
+fn appimage_from_mountinfo(exe: &Path, mountinfo: &str, base: Option<&Path>) -> Option<PathBuf> {
+    for line in mountinfo.lines() {
+        let Some((left, right)) = line.split_once(" - ") else {
+            continue;
+        };
+        let left_fields: Vec<&str> = left.split_whitespace().collect();
+        let Some(mount_point) = left_fields.get(4) else {
+            continue;
+        };
+        let mount_point = unescape_mountinfo(mount_point);
+        if !mount_point.contains("/.mount_") || !exe.starts_with(Path::new(&mount_point)) {
+            continue;
+        }
+        let right_fields: Vec<&str> = right.split_whitespace().collect();
+        let Some(source) = right_fields.get(1) else {
+            continue;
+        };
+        let source = unescape_mountinfo(source);
+        if let Some(path) = resolve_appimage_candidate(Path::new(&source), base) {
+            return Some(path);
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn appimage_path_from_candidates(
+    exe: &Path,
+    appimage: Option<&Path>,
+    argv0: Option<&Path>,
+    base: Option<&Path>,
+    mountinfo: Option<&str>,
+) -> Option<PathBuf> {
+    if let Some(raw) = appimage
+        && let Some(path) = resolve_appimage_candidate(raw, base)
+    {
+        return Some(path);
+    }
+    if let Some(raw) = argv0
+        && let Some(path) = resolve_appimage_candidate(raw, base)
+    {
+        return Some(path);
+    }
+    mountinfo.and_then(|info| appimage_from_mountinfo(exe, info, base))
+}
+
+#[cfg(target_os = "linux")]
+fn current_appimage_path(exe: &Path) -> Option<PathBuf> {
+    let owd = std::env::var_os("OWD")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute());
+    let cwd = std::env::current_dir().ok();
+    let base = owd.as_deref().or(cwd.as_deref());
+    let appimage = std::env::var_os("APPIMAGE").map(PathBuf::from);
+    let argv0 = std::env::var_os("ARGV0").map(PathBuf::from);
+    let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").ok();
+    appimage_path_from_candidates(
+        exe,
+        appimage.as_deref(),
+        argv0.as_deref(),
+        base,
+        mountinfo.as_deref(),
+    )
+}
+
 /// The file that should be replaced by an in-place update: the backing
 /// AppImage when present, otherwise the current executable.
 pub fn current_update_target() -> Result<PathBuf, String> {
     let exe = std::env::current_exe()
         .map_err(|error| format!("Could not locate the current executable: {error}"))?;
     #[cfg(target_os = "linux")]
-    if exe.to_string_lossy().contains("/.mount_") {
-        if let Some(path) = std::env::var_os("APPIMAGE") {
-            let path = PathBuf::from(path);
-            if path.is_absolute() && path.is_file() {
+    {
+        let appdir = std::env::var_os("APPDIR").map(PathBuf::from);
+        if exe_inside_appimage(&exe, appdir.as_deref()) {
+            if let Some(path) = current_appimage_path(&exe) {
                 return Ok(path);
             }
+            return Err(APPIMAGE_PATH_ERROR.to_string());
         }
-        return Err(
-            "Could not determine the AppImage path; download the update from the releases page."
-                .to_string(),
-        );
     }
     if exe.to_string_lossy().contains("/.mount_") {
-        return Err(
-            "Could not determine the AppImage path; download the update from the releases page."
-                .to_string(),
-        );
+        return Err(APPIMAGE_PATH_ERROR.to_string());
     }
     Ok(exe)
+}
+
+#[cfg(target_os = "linux")]
+fn fallback_update_file_name(update: &AppUpdate) -> String {
+    update
+        .asset_name
+        .as_deref()
+        .and_then(openscrcpy_core::terminal::safe_file_name)
+        .filter(|name| name.ends_with(".AppImage"))
+        .unwrap_or_else(|| {
+            let version = openscrcpy_core::terminal::sanitize_filename_component(
+                update.latest.trim_start_matches('v'),
+            );
+            format!("OpenScrcpy_{version}_amd64.AppImage")
+        })
+}
+
+/// When the running AppImage path cannot be resolved (for example the file was
+/// moved/removed after launch), save the verified update under the release
+/// asset name in Downloads, the home folder, app data or the temp directory.
+#[cfg(target_os = "linux")]
+fn fallback_app_update_target(update: &AppUpdate) -> Result<PathBuf, String> {
+    let file_name = fallback_update_file_name(update);
+    let paths = crate::paths::HostPaths::resolve();
+    let mut dirs = Vec::new();
+    if paths.download_dir.is_dir() {
+        dirs.push(paths.download_dir.clone());
+    }
+    if let Some(home) = paths.download_dir.parent().filter(|parent| parent.is_dir()) {
+        dirs.push(home.to_path_buf());
+    }
+    dirs.push(paths.app_data_dir);
+    dirs.push(std::env::temp_dir());
+    for dir in dirs {
+        if std::fs::create_dir_all(&dir).is_err() {
+            continue;
+        }
+        let target = dir.join(&file_name);
+        if !target.is_dir() {
+            return Ok(target);
+        }
+    }
+    Err("Could not choose a writable folder for the update".to_string())
+}
+
+fn resolve_update_target(update: &AppUpdate) -> Result<PathBuf, String> {
+    match current_update_target() {
+        Ok(target) => Ok(target),
+        Err(error) => {
+            #[cfg(target_os = "linux")]
+            {
+                let _ = error;
+                fallback_app_update_target(update)
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                Err(error)
+            }
+        }
+    }
 }
 
 fn replace_file_atomically(
@@ -511,7 +689,7 @@ pub async fn download_and_install_app_update(
     if !trusted_release_asset_url(download_url) {
         return Err("Update download URL is not on the official release feed".to_string());
     }
-    let target = current_update_target()?;
+    let target = resolve_update_target(update)?;
     let client = http_client("OpenScrcpy-Updater")?;
     let mut response =
         tokio::time::timeout(Duration::from_secs(30), client.get(download_url).send())
@@ -861,6 +1039,119 @@ mod tests {
                 .is_err()
         );
         assert!(verify_signed_version("timestamp:1\tfile:app.AppImage", "2.0.0").is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    fn updater_temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "openscrcpy-updater-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn detects_appimage_runtime_executables() {
+        assert!(exe_inside_appimage(
+            Path::new("/tmp/.mount_OpenAbc/usr/bin/openscrcpy"),
+            None
+        ));
+        assert!(exe_inside_appimage(
+            Path::new("/tmp/appimage_extracted_abc/usr/bin/openscrcpy"),
+            None
+        ));
+        assert!(exe_inside_appimage(
+            Path::new("/tmp/custom/usr/bin/openscrcpy"),
+            Some(Path::new("/tmp/custom"))
+        ));
+        assert!(!exe_inside_appimage(Path::new("/usr/bin/openscrcpy"), None));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn resolves_appimage_candidates_from_runtime_environment_and_mountinfo() {
+        let dir = updater_temp_dir("appimage-path");
+        let file = dir.join("OpenScrcpy_2.5.0_amd64.AppImage");
+        std::fs::write(&file, b"\x7fELFtest").unwrap();
+        let canonical = std::fs::canonicalize(&file).unwrap();
+        let exe = Path::new("/tmp/.mount_OpenTest/usr/bin/openscrcpy");
+
+        let resolved = appimage_path_from_candidates(
+            exe,
+            Some(Path::new("./OpenScrcpy_2.5.0_amd64.AppImage")),
+            None,
+            Some(&dir),
+            None,
+        );
+        assert_eq!(resolved.as_deref(), Some(canonical.as_path()));
+
+        let resolved = appimage_path_from_candidates(
+            exe,
+            None,
+            Some(Path::new("./OpenScrcpy_2.5.0_amd64.AppImage")),
+            Some(&dir),
+            None,
+        );
+        assert_eq!(resolved.as_deref(), Some(canonical.as_path()));
+
+        let mountinfo = "525 38 0:78 / /tmp/.mount_OpenTest ro,nosuid,nodev shared:1 - fuse.OpenScrcpy_2.5.0_amd64.AppImage OpenScrcpy_2.5.0_amd64.AppImage ro,user_id=0\n";
+        let resolved = appimage_path_from_candidates(exe, None, None, Some(&dir), Some(mountinfo));
+        assert_eq!(resolved.as_deref(), Some(canonical.as_path()));
+
+        let unrelated = "525 38 0:78 / /tmp/.mount_Other ro - fuse.OpenScrcpy_2.5.0_amd64.AppImage OpenScrcpy_2.5.0_amd64.AppImage ro\n";
+        assert!(
+            appimage_path_from_candidates(exe, None, None, Some(&dir), Some(unrelated)).is_none()
+        );
+
+        let spaced = dir.join("OpenScrcpy test_amd64.AppImage");
+        std::fs::write(&spaced, b"\x7fELFtest").unwrap();
+        let spaced_canonical = std::fs::canonicalize(&spaced).unwrap();
+        let escaped = "525 38 0:78 / /tmp/.mount_OpenTest ro - fuse.OpenScrcpy\\040test_amd64.AppImage OpenScrcpy\\040test_amd64.AppImage ro\n";
+        let resolved = appimage_path_from_candidates(exe, None, None, Some(&dir), Some(escaped));
+        assert_eq!(resolved.as_deref(), Some(spaced_canonical.as_path()));
+
+        assert!(resolve_appimage_candidate(Path::new("Missing.AppImage"), Some(&dir)).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn fallback_update_target_uses_safe_release_asset_name() {
+        let update = AppUpdate {
+            latest: "v2.5.1".into(),
+            notes: String::new(),
+            url: RELEASES_LATEST_URL.into(),
+            download_url: None,
+            signature: None,
+            asset_name: Some("nested/OpenScrcpy_2.5.1_amd64.AppImage".into()),
+        };
+        assert_eq!(
+            fallback_update_file_name(&update),
+            "OpenScrcpy_2.5.1_amd64.AppImage"
+        );
+        let update = AppUpdate {
+            asset_name: Some("../not-an-appimage".into()),
+            ..update
+        };
+        assert_eq!(
+            fallback_update_file_name(&update),
+            "OpenScrcpy_2.5.1_amd64.AppImage"
+        );
+        let update = AppUpdate {
+            latest: "2.5.1".into(),
+            asset_name: None,
+            ..update
+        };
+        assert_eq!(
+            fallback_update_file_name(&update),
+            "OpenScrcpy_2.5.1_amd64.AppImage"
+        );
     }
 
     #[test]

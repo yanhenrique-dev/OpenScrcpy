@@ -5,6 +5,7 @@
 //! foreground polling task.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -310,6 +311,7 @@ pub struct AppView {
     pub app_update_cancel: Option<Arc<AtomicBool>>,
     pub is_updating_app: bool,
     pub pending_restart_at: Option<Instant>,
+    pub pending_restart_program: Option<PathBuf>,
     pub scrcpy_update_checked: Option<String>,
     pub pending_update_restore_path: Option<String>,
     pub manual_refresh_generation: Option<u64>,
@@ -636,6 +638,7 @@ impl AppView {
             app_update_cancel: None,
             is_updating_app: false,
             pending_restart_at: None,
+            pending_restart_program: None,
             scrcpy_update_checked: None,
             pending_update_restore_path: None,
             manual_refresh_generation: None,
@@ -1112,7 +1115,8 @@ impl AppView {
             self.pending_restart_at = None;
             self.persist_config();
             self.persist_window_geometry(cx);
-            match crate::restart_process() {
+            let program = self.pending_restart_program.take();
+            match crate::restart_process(program.as_deref()) {
                 Ok(()) => cx.quit(),
                 Err(error) => {
                     self.show_alert(
@@ -3293,6 +3297,7 @@ impl AppView {
             return;
         }
         self.is_updating_app = true;
+        self.pending_restart_program = None;
         self.app_update_install_generation = self.app_update_install_generation.wrapping_add(1);
         let generation = self.app_update_install_generation;
         let cancel = Arc::new(AtomicBool::new(false));
@@ -3394,7 +3399,8 @@ impl AppView {
         self.is_updating_app = false;
         self.app_update_cancel = None;
         match result {
-            Ok(Some(_path)) => {
+            Ok(Some(path)) => {
+                self.pending_restart_program = Some(PathBuf::from(path));
                 self.alert = AlertState {
                     open: true,
                     title: self.tr("header.autoInstalled"),
@@ -3405,11 +3411,13 @@ impl AppView {
                 self.pending_restart_at = Some(Instant::now() + Duration::from_millis(1200));
             }
             Ok(None) => {
+                self.pending_restart_program = None;
                 if self.alert.progress.is_some() {
                     self.alert = AlertState::default();
                 }
             }
             Err(error) => {
+                self.pending_restart_program = None;
                 self.show_alert(
                     self.tr("alerts.updateInstallFailedTitle"),
                     self.trf("alerts.updateInstallFailedMsg", &[("error", &error)]),
@@ -3569,7 +3577,7 @@ impl AppView {
     pub fn restart_app(&mut self, cx: &mut Context<Self>) {
         self.persist_config();
         self.persist_window_geometry(cx);
-        match crate::restart_process() {
+        match crate::restart_process(None) {
             Ok(()) => cx.quit(),
             Err(error) => {
                 self.error_diagnostic_status = Some(error);
