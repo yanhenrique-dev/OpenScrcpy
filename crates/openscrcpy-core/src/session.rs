@@ -153,9 +153,11 @@ pub fn resolve_window_pos_to_persist(
     last: (i32, i32),
 ) -> (i32, i32) {
     if let (Some((rx, ry)), Some((fx, fy))) = (requested, first) {
-        let (dx, dy) = (fx - rx, fy - ry);
+        let dx = fx as i64 - rx as i64;
+        let dy = fy as i64 - ry as i64;
         if dx.abs() <= 80 && dy.abs() <= 120 {
-            return (last.0 - dx, last.1 - dy);
+            let clamp = |value: i64| value.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+            return (clamp(last.0 as i64 - dx), clamp(last.1 as i64 - dy));
         }
     }
     last
@@ -217,13 +219,16 @@ pub fn resolve_audio_codec_flag<'a>(
 ) -> Option<&'a str> {
     if let Some(c) = audio_codec_override {
         let trimmed = c.trim();
-        if !trimmed.is_empty() {
+        if validate::AUDIO_CODECS.contains(&trimmed) && !trimmed.eq_ignore_ascii_case("auto") {
             return Some(trimmed);
         }
     }
     config.audio_codec.as_deref().and_then(|c| {
         let trimmed = c.trim();
-        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("auto") {
+        if trimmed.is_empty()
+            || trimmed.eq_ignore_ascii_case("auto")
+            || !validate::AUDIO_CODECS.contains(&trimmed)
+        {
             None
         } else {
             Some(trimmed)
@@ -435,7 +440,13 @@ pub fn wants_virtual_mic(config: &ScrcpyConfig) -> bool {
 }
 
 pub fn validate_scrcpy_config(config: &ScrcpyConfig) -> Result<(), String> {
+    if !crate::config::SESSION_MODES.contains(&config.session_mode.as_str()) {
+        return Err(format!("Invalid session mode: {:?}", config.session_mode));
+    }
     validate::device(&config.device)?;
+    validate::record_path(config.record_path.as_deref())?;
+    validate::window_coordinate(config.window_x)?;
+    validate::window_coordinate(config.window_y)?;
     validate::scrcpy_path(config.scrcpy_path.as_deref())?;
     validate::video_codec(config.codec.as_deref())?;
     validate::audio_codec(config.audio_codec.as_deref())?;
@@ -516,17 +527,15 @@ pub fn build_scrcpy_args(
             args.push(format!("--audio-source={}", source));
             let codec = audio_codec_override
                 .map(str::trim)
-                .filter(|c| !c.is_empty())
-                .map(str::to_string)
+                .filter(|c| validate::MIC_CODECS.contains(c))
                 .or_else(|| {
                     config
                         .mic_codec
                         .as_deref()
                         .map(str::trim)
-                        .filter(|c| !c.is_empty())
-                        .map(str::to_string)
+                        .filter(|c| validate::MIC_CODECS.contains(c))
                 })
-                .unwrap_or_else(|| "opus".to_string());
+                .unwrap_or("opus");
             args.push(format!("--audio-codec={}", codec));
             if codec == "opus" || codec == "aac" {
                 let kbps = config.mic_bitrate.unwrap_or(128).clamp(32, 256);
@@ -1066,6 +1075,18 @@ mod tests {
         let mut config = base_config("mirror");
         config.mirror_audio_source = Some("speaker".to_string());
         assert!(validate_scrcpy_config(&config).is_err());
+
+        let mut config = base_config("mirror");
+        config.session_mode = "bogus".to_string();
+        assert!(validate_scrcpy_config(&config).is_err());
+
+        let mut config = base_config("mirror");
+        config.record_path = Some("bad\npath".to_string());
+        assert!(validate_scrcpy_config(&config).is_err());
+
+        let mut config = base_config("mirror");
+        config.window_x = Some(i32::MAX);
+        assert!(validate_scrcpy_config(&config).is_err());
     }
 
     #[test]
@@ -1225,6 +1246,19 @@ mod tests {
         config.audio_codec = Some("auto".to_string());
         let args = build_scrcpy_args(&config, None, Some("flac"));
         assert!(args.contains(&"--audio-codec=flac".to_string()));
+
+        let mut config = base_config("mirror");
+        config.audio_codec = Some("auto".to_string());
+        let args = build_scrcpy_args(&config, None, Some("bogus"));
+        assert!(!args.iter().any(|a| a.starts_with("--audio-codec")));
+
+        let mut mic = base_config("mic");
+        let args = build_scrcpy_args(&mic, None, Some("flac"));
+        assert!(args.contains(&"--audio-codec=opus".to_string()));
+        assert!(!args.contains(&"--audio-codec=flac".to_string()));
+        mic.mic_codec = Some("aac".to_string());
+        let args = build_scrcpy_args(&mic, None, Some("raw"));
+        assert!(args.contains(&"--audio-codec=aac".to_string()));
 
         let mut config = base_config("mirror");
         config.audio_enabled = Some(false);
@@ -1702,5 +1736,20 @@ mod tests {
         assert_eq!(payloads[1].1["reason"], "error");
         assert_eq!(payloads[2].0, "scrcpy-log");
         assert_eq!(payloads[2].1, "[SYSTEM] Failed to start scrcpy: boom");
+    }
+    #[test]
+    fn window_position_math_saturates_instead_of_overflowing() {
+        assert_eq!(
+            resolve_window_pos_to_persist(Some((i32::MIN, i32::MIN)), Some((0, 0)), (10, 20)),
+            (10, 20)
+        );
+        assert_eq!(
+            resolve_window_pos_to_persist(
+                Some((i32::MAX - 10, i32::MAX - 10)),
+                Some((i32::MAX, i32::MAX)),
+                (i32::MAX, i32::MAX)
+            ),
+            (i32::MAX - 10, i32::MAX - 10)
+        );
     }
 }

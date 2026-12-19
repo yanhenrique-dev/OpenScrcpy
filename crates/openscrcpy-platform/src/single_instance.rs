@@ -1,13 +1,44 @@
 //! Single-instance guard. A second launch asks the running instance to
-//! surface its main window and exits, matching `tauri-plugin-single-instance`.
+//! surface its main window and exits.
+//!
+//! Uniqueness is enforced with an exclusive OS file lock (`File::try_lock`),
+//! which avoids the connect/remove/bind TOCTOU race of checking the Unix
+//! socket path directly. Unix additionally uses a local socket to signal the
+//! primary instance to surface its window.
 
+use std::fs::{File, OpenOptions, TryLockError};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub struct SingleInstance {
     activated: Arc<AtomicBool>,
+    _lock_file: Option<File>,
     #[cfg(unix)]
-    socket_path: Option<std::path::PathBuf>,
+    socket_path: Option<PathBuf>,
+}
+
+fn hash_path(path: &Path) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in path.to_string_lossy().as_bytes() {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn runtime_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|value| !value.is_empty()) {
+        return PathBuf::from(dir);
+    }
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .unwrap_or_default();
+    std::env::temp_dir().join(format!("openscrcpy-{:016x}", hash_path(Path::new(&home))))
+}
+
+fn lock_path() -> PathBuf {
+    runtime_dir().join("openscrcpy.lock")
 }
 
 impl SingleInstance {
@@ -15,14 +46,38 @@ impl SingleInstance {
     /// the already running instance. Failures to create the socket are
     /// non-fatal and return a guard that never reports activation.
     pub fn acquire() -> Result<Self, AlreadyRunning> {
+        let path = lock_path();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let lock_file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .ok();
+        if let Some(file) = &lock_file {
+            match file.try_lock() {
+                Ok(()) => {}
+                Err(TryLockError::WouldBlock) => {
+                    #[cfg(unix)]
+                    unix::signal_primary();
+                    return Err(AlreadyRunning);
+                }
+                Err(TryLockError::Error(_)) => {}
+            }
+        }
+
         #[cfg(unix)]
         {
-            unix::acquire()
+            unix::acquire_with_lock(lock_file)
         }
         #[cfg(not(unix))]
         {
             Ok(Self {
                 activated: Arc::new(AtomicBool::new(false)),
+                _lock_file: lock_file,
             })
         }
     }
@@ -50,27 +105,9 @@ mod unix {
     use super::*;
     use std::io::{Read, Write};
     use std::os::unix::net::{UnixListener, UnixStream};
-    use std::path::PathBuf;
-
-    fn hash_path(path: &std::path::Path) -> u64 {
-        let mut hash: u64 = 0xcbf29ce484222325;
-        for byte in path.to_string_lossy().as_bytes() {
-            hash ^= *byte as u64;
-            hash = hash.wrapping_mul(0x100000001b3);
-        }
-        hash
-    }
 
     fn socket_path() -> PathBuf {
-        let candidate = if let Some(dir) =
-            std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty())
-        {
-            PathBuf::from(dir).join("openscrcpy.sock")
-        } else {
-            // Fall back to a per-user name in the temp dir derived from HOME.
-            let home = std::env::var("HOME").unwrap_or_default();
-            std::env::temp_dir().join(format!("openscrcpy-{:016x}.sock", hash_path(home.as_ref())))
-        };
+        let candidate = runtime_dir().join("openscrcpy.sock");
         // Unix domain socket paths are limited to ~104 bytes on macOS; keep
         // long XDG/temp directories from silently failing to bind.
         if candidate.as_os_str().len() > 90 {
@@ -80,19 +117,24 @@ mod unix {
         }
     }
 
-    pub(super) fn acquire() -> Result<SingleInstance, AlreadyRunning> {
+    pub(super) fn signal_primary() {
         let path = socket_path();
         if let Ok(mut stream) = UnixStream::connect(&path) {
             let _ = stream.write_all(b"show\n");
-            return Err(AlreadyRunning);
         }
-        // Stale socket from a crashed instance: replace it.
+    }
+
+    pub(super) fn acquire_with_lock(
+        lock_file: Option<File>,
+    ) -> Result<SingleInstance, AlreadyRunning> {
+        let path = socket_path();
         let _ = std::fs::remove_file(&path);
         let listener = match UnixListener::bind(&path) {
             Ok(listener) => listener,
             Err(_) => {
                 return Ok(SingleInstance {
                     activated: Arc::new(AtomicBool::new(false)),
+                    _lock_file: lock_file,
                     socket_path: None,
                 });
             }
@@ -111,6 +153,7 @@ mod unix {
         });
         Ok(SingleInstance {
             activated,
+            _lock_file: lock_file,
             socket_path: Some(path),
         })
     }

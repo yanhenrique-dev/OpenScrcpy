@@ -47,8 +47,8 @@ docs/GPUI-COMPONENT-AUDIT.md component-by-component audit and refinements
 
 Validated in the Rust 1.98.0 toolchain on Linux:
 
-- `cargo test --workspace`: **218 tests passing**
-  (127 core + 45 platform [41 unit + 4 mock-binary integration] + 46 GPUI
+- `cargo test --workspace`: **231 tests passing**
+  (132 core + 46 platform [42 unit + 4 mock-binary integration] + 53 GPUI
   UI/unit tests).
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 - `cargo check -p openscrcpy-gpui` (without test-support) and
@@ -120,7 +120,7 @@ Locale JSON files under `crates/openscrcpy-core/locales/` are embedded with
 | Sessions | `session.rs`: `run_scrcpy` (validation, capability/SDK gates, replacement, cancellation, wake-before-screen-off, mic sink reservation, stream readers), monitor loop with audio codec fallback chain, stop with fresh window capture, app-exit teardown |
 | Microphone (Linux) | `mic.rs`: `pactl` sink create/unload (RNNoise fallback), default input save/restore, route watcher, `parec` RMS level meter |
 | Window/process | `window.rs`: position capture (xdotool/KWin/Windows/macOS), recentre, display wake, graceful/forced termination, force kill; `kwin.rs`: KWin D-Bus position service and scripts |
-| Desktop | `tray.rs` (freedesktop StatusNotifierItem via `ksni`, availability error), `shortcuts.rs` (global Ctrl+Alt+Shift+C via `global-hotkey`), `notifications.rs` (`notify-rust` backend), `single_instance.rs` (Unix socket activation), `updater.rs` (GitHub app release check + notes cleanup) |
+| Desktop | `tray.rs` (freedesktop StatusNotifierItem via `ksni`, Linux-only; availability error), `shortcuts.rs` (Linux-only global Ctrl+Alt+Shift+C via `global-hotkey`), `notifications.rs` (`notify-rust` backend), `single_instance.rs` (Unix socket activation), `updater.rs` (GitHub app release check + notes cleanup) |
 
 ### GPUI shell (`crates/openscrcpy-gpui`)
 
@@ -188,7 +188,7 @@ gaps listed in the notes, **Todo** = not started.
 | LogPanel | `src/components/LogPanel.svelte` | `views/log_panel.rs` | Done | Console, report export (redacted), copy, clear, expand, terminal input, sticky auto-scroll (stops jumping when scrolled up >48 px), focusable/keyboard-scrollable log region |
 | AppBehavior + SessionBehavior | `src/components/AppBehavior.svelte`, `SessionBehavior.svelte` | `views/behavior.rs` | Done | Background mode (tray error reverts + alert), notifications, session/audio/window/record switches, folder picker |
 | ShortcutsPanel | `src/components/ShortcutsPanel.svelte` | `views/behavior.rs` | Done | 8 shortcut tiles with accessible labels |
-| WindowResizeEdges / WindowButtons | `src/components/*` | GPUI Kit `TitleBar` (CSD) | Partial | Custom title bar renders window controls on client-side decorated Wayland sessions; edge resize relies on GPUI/compositor rather than explicit resize grips |
+| Window chrome | `src/components/WindowButtons.svelte` | GPUI Kit `TitleBar` (CSD) | Partial | Custom title bar renders window controls on client-side decorated Wayland sessions; edge resize relies on GPUI/compositor rather than explicit resize grips |
 | OnboardingModal | `src/components/OnboardingModal.svelte` | `views/overlays.rs` | Done | Download/progress/error, manual fallback link, continue when ready |
 | AlertHost | `src/components/AlertHost.svelte` | `views/overlays.rs` | Done | Title/eyebrow/message/kind colors, progress, primary/secondary/cancel actions |
 
@@ -218,7 +218,7 @@ gaps listed in the notes, **Todo** = not started.
 | Settings store | `settings.svelte.ts` | `core::storage` + `AppView` | Done |
 | Devices store | `devices.svelte.ts` | `AppView` + `platform::devices` | Done |
 | Session store | `session.svelte.ts` | `AppView` + `platform::session`/`mic` | Done |
-| Engine store | `engine.svelte.ts` | `AppView` + `platform::binaries`/`updater` | Done — app update checks GitHub releases with generation guards, transient retry and periodic background refresh, selects the host package (Linux AppImage or macOS/Windows download), downloads the Linux AppImage with throttled/cancellable progress, verifies the embedded-key Minisign signature/version, atomically replaces the AppImage/executable and restarts; `GPUI Release CI` packages and signs the GPUI releases on `v*` tags |
+| Engine store | `engine.svelte.ts` | `AppView` + `platform::binaries`/`updater` | Done — app update checks GitHub releases with generation guards, transient retry and periodic background refresh, selects the host package (Linux AppImage or macOS/Windows download), downloads the Linux AppImage with throttled/cancellable progress, verifies the embedded-key Minisign signature/version, atomically replaces the AppImage and restarts; macOS/Windows open the direct release package download for manual installation; `GPUI Release CI` packages and signs the GPUI releases on `v*` tags |
 | Logs store | `logs.svelte.ts` | `core::logs::LogStore` | Done |
 | Notifications | `notifications.ts` | `core::notifications` + `platform::notifications` | Done |
 | Storage/redaction | `storage.ts` | `core::storage` + `platform::storage` | Done |
@@ -273,8 +273,8 @@ A component may move from **Partial** to **Done** in manual sign-off only when:
 - **Window chrome**: client-side title bar with custom header + window
   controls is implemented via GPUI Kit `TitleBar`; GPUI falls back to server
   decorations (and hides the custom controls) on X11 sessions without a
-  compositor. Explicit frameless resize grips (`WindowResizeEdges.svelte`) are
-  not drawn; resizing relies on GPUI/compositor edges.
+  compositor. Explicit frameless resize grips are not drawn; resizing relies
+  on GPUI/compositor edges.
 - **Modal accessibility**: focus trap, initial action focus and focus restore
   are in place for every modal, config selects use GPUI Kit `Combobox` (role,
   searchable popup and keyboard focus) and the console exposes `Role::Log` with

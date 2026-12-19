@@ -96,3 +96,8 @@ jobs:
 
       - name: Build Check
         run: cargo build --locked -p openscrcpy-gpui
+
+      - name: Audit Rust dependencies
+        run: |
+          cargo install cargo-audit --locked --version 0.23.0
+          cargo audit --file Cargo.lock

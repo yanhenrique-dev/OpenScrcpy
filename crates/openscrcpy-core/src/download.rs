@@ -111,6 +111,104 @@ fn is_writable(dir: &Path) -> bool {
     }
 }
 
+const MAX_ARCHIVE_ENTRIES: usize = 10_000;
+const MAX_ARCHIVE_UNCOMPRESSED_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_INSTALLED_BYTES: u64 = 1024 * 1024 * 1024;
+
+fn validate_entry_path(path: &Path) -> Result<(), String> {
+    use std::path::Component;
+    if path.as_os_str().is_empty() || path.is_absolute() {
+        return Err("Archive contains an invalid path".to_string());
+    }
+    let mut has_normal = false;
+    for component in path.components() {
+        match component {
+            Component::Normal(_) => has_normal = true,
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err("Archive contains a path traversal component".to_string());
+            }
+        }
+    }
+    if !has_normal {
+        return Err("Archive contains an empty entry path".to_string());
+    }
+    Ok(())
+}
+
+fn validate_zip_archive(archive: &mut zip::ZipArchive<std::fs::File>) -> Result<(), String> {
+    if archive.len() > MAX_ARCHIVE_ENTRIES {
+        return Err("Downloaded archive contains too many entries".to_string());
+    }
+    let mut total: u64 = 0;
+    for index in 0..archive.len() {
+        let entry = archive
+            .by_index(index)
+            .map_err(|e| format!("Failed to inspect zip entry: {}", e))?;
+        let name = entry
+            .name()
+            .map_err(|e| format!("Invalid zip entry name: {}", e))?;
+        if name.contains('\0') || name.contains('\\') {
+            return Err("Archive contains an unsafe entry name".to_string());
+        }
+        validate_entry_path(Path::new(name.as_ref()))?;
+        if let Some(mode) = entry.unix_mode() {
+            let kind = mode & 0o170000;
+            if kind != 0 && kind != 0o040000 && kind != 0o100000 {
+                return Err("Archive contains a symlink or special file".to_string());
+            }
+        }
+        if !entry.is_dir() {
+            total = total
+                .checked_add(entry.size())
+                .ok_or_else(|| "Downloaded archive is too large".to_string())?;
+            if total > MAX_ARCHIVE_UNCOMPRESSED_BYTES {
+                return Err("Downloaded archive is too large".to_string());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_tar_archive(archive: &Path) -> Result<(), String> {
+    let file = std::fs::File::open(archive).map_err(|e| format!("Failed to open tar.gz: {}", e))?;
+    let mut archive = Archive::new(GzDecoder::new(file));
+    let entries = archive
+        .entries()
+        .map_err(|e| format!("Failed to read tar archive: {}", e))?;
+    let mut count = 0usize;
+    let mut total: u64 = 0;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("Failed to inspect tar entry: {}", e))?;
+        let entry_type = entry.header().entry_type();
+        if entry_type.is_file() || entry_type.is_dir() || entry_type.is_contiguous() {
+            let path = entry
+                .path()
+                .map_err(|e| format!("Invalid tar entry path: {}", e))?;
+            validate_entry_path(&path)?;
+            if !entry_type.is_dir() {
+                total = total
+                    .checked_add(entry.size())
+                    .ok_or_else(|| "Downloaded archive is too large".to_string())?;
+                if total > MAX_ARCHIVE_UNCOMPRESSED_BYTES {
+                    return Err("Downloaded archive is too large".to_string());
+                }
+            }
+        } else if !(entry_type.is_gnu_longname()
+            || entry_type.is_gnu_longlink()
+            || entry_type.is_pax_global_extensions()
+            || entry_type.is_pax_local_extensions())
+        {
+            return Err("Archive contains a symlink or special file".to_string());
+        }
+        count += 1;
+        if count > MAX_ARCHIVE_ENTRIES {
+            return Err("Downloaded archive contains too many entries".to_string());
+        }
+    }
+    Ok(())
+}
+
 pub fn extract_archive(archive: &Path, dest: &Path, extension: &str) -> Result<(), String> {
     std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
     if extension == ".zip" {
@@ -118,9 +216,11 @@ pub fn extract_archive(archive: &Path, dest: &Path, extension: &str) -> Result<(
             std::fs::File::open(archive).map_err(|e| format!("Failed to open zip: {}", e))?;
         let mut zip =
             zip::ZipArchive::new(file).map_err(|e| format!("Failed to read zip archive: {}", e))?;
+        validate_zip_archive(&mut zip)?;
         zip.extract(dest)
             .map_err(|e| format!("Failed to extract: {}", e))?;
     } else {
+        validate_tar_archive(archive)?;
         let file =
             std::fs::File::open(archive).map_err(|e| format!("Failed to open tar.gz: {}", e))?;
         let tar = GzDecoder::new(file);
@@ -141,7 +241,10 @@ pub fn single_root(extract_dir: &Path) -> Result<PathBuf, String> {
     match first {
         Some(entry) => {
             let path = entry.map_err(|e| e.to_string())?.path();
-            if path.is_dir() && !has_second {
+            let is_real_dir = std::fs::symlink_metadata(&path)
+                .map(|metadata| metadata.file_type().is_dir())
+                .unwrap_or(false);
+            if is_real_dir && !has_second {
                 Ok(path)
             } else {
                 Ok(extract_dir.to_path_buf())
@@ -157,12 +260,53 @@ fn is_regular_file(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+fn validate_tree(root: &Path) -> Result<(), String> {
+    let mut stack = vec![root.to_path_buf()];
+    let mut entries = 0usize;
+    let mut total: u64 = 0;
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let file_type = entry.file_type().map_err(|e| e.to_string())?;
+            entries += 1;
+            if entries > MAX_ARCHIVE_ENTRIES {
+                return Err("Downloaded archive contains too many files".to_string());
+            }
+            if file_type.is_symlink() {
+                return Err("Downloaded archive contains a symbolic link".to_string());
+            }
+            if file_type.is_dir() {
+                stack.push(entry.path());
+            } else if file_type.is_file() {
+                let metadata = entry.metadata().map_err(|e| e.to_string())?;
+                total = total
+                    .checked_add(metadata.len())
+                    .ok_or_else(|| "Downloaded archive is too large".to_string())?;
+                if total > MAX_INSTALLED_BYTES {
+                    return Err("Downloaded archive is too large".to_string());
+                }
+            } else {
+                return Err("Downloaded archive contains a non-regular file".to_string());
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn validate_extracted(dir: &Path, adb_expected: bool) -> Result<(), String> {
+    let metadata = std::fs::symlink_metadata(dir).map_err(|e| e.to_string())?;
+    if !metadata.file_type().is_dir() {
+        return Err("Downloaded archive root is not a directory".to_string());
+    }
+    validate_tree(dir)?;
     if !is_regular_file(&dir.join(exe_name("scrcpy"))) {
         return Err("Downloaded archive did not contain the expected scrcpy binary".to_string());
     }
     if adb_expected && !is_regular_file(&dir.join(exe_name("adb"))) {
         return Err("Downloaded archive did not contain the expected adb binary".to_string());
+    }
+    if !is_regular_file(&dir.join("scrcpy-server")) {
+        return Err("Downloaded archive did not contain the expected scrcpy server".to_string());
     }
     Ok(())
 }
@@ -171,6 +315,14 @@ pub fn copy_dir_all(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> std::io::Re
     let src_ref = src.as_ref();
     let dst_ref = dst.as_ref();
 
+    if let Ok(metadata) = std::fs::symlink_metadata(dst_ref)
+        && metadata.file_type().is_symlink()
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "Refusing to copy into a symbolic link",
+        ));
+    }
     let canonical_dst = if dst_ref.exists() {
         dst_ref.canonicalize()?
     } else {
@@ -195,6 +347,14 @@ pub fn copy_dir_all(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> std::io::Re
         }
 
         let target_path = dst_ref.join(&file_name);
+        if let Ok(metadata) = std::fs::symlink_metadata(&target_path)
+            && metadata.file_type().is_symlink()
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "Refusing to overwrite a symbolic link",
+            ));
+        }
 
         if let Some(parent_dir) = target_path.parent()
             && parent_dir.exists()
@@ -262,10 +422,14 @@ impl Drop for TempCleanup {
 }
 
 fn remove_path(path: &Path) {
-    if path.is_dir() {
-        let _ = std::fs::remove_dir_all(path);
-    } else if path.exists() {
-        let _ = std::fs::remove_file(path);
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_dir() => {
+            let _ = std::fs::remove_dir_all(path);
+        }
+        Ok(_) => {
+            let _ = std::fs::remove_file(path);
+        }
+        Err(_) => {}
     }
 }
 
@@ -344,6 +508,70 @@ aaaabbbbccccddddeeeeffff0000111122223333444455556666777788889999  scrcpy-linux-x
         // Armed cleanup removes outputs created during the operation.
         assert!(!disarmed_output.exists());
         assert!(!armed_output.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+    #[test]
+    fn extract_archive_rejects_tar_symlinks() {
+        use flate2::write::GzEncoder;
+        let base = std::env::temp_dir().join(format!(
+            "openscrcpy-archive-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let archive_path = base.join("payload.tar.gz");
+        let encoder = GzEncoder::new(
+            std::fs::File::create(&archive_path).unwrap(),
+            flate2::Compression::default(),
+        );
+        let mut builder = tar::Builder::new(encoder);
+        let mut header = tar::Header::new_gnu();
+        header.set_size(0);
+        header.set_mode(0o644);
+        header.set_entry_type(tar::EntryType::Symlink);
+        header.set_link_name("/etc/passwd").unwrap();
+        header.set_cksum();
+        builder
+            .append_data(&mut header, "scrcpy-bin/scrcpy-server", std::io::empty())
+            .unwrap();
+        builder.into_inner().unwrap().finish().unwrap();
+
+        let dest = base.join("out");
+        let error = extract_archive(&archive_path, &dest, ".tar.gz").unwrap_err();
+        assert!(error.contains("symlink"), "unexpected error: {error}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn validate_extracted_checks_tree_and_server() {
+        let base = std::env::temp_dir().join(format!(
+            "openscrcpy-validate-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(base.join(exe_name("scrcpy")), b"bin").unwrap();
+        std::fs::write(base.join("scrcpy-server"), b"server").unwrap();
+        assert!(validate_extracted(&base, false).is_ok());
+
+        std::fs::remove_file(base.join("scrcpy-server")).unwrap();
+        assert!(validate_extracted(&base, false).is_err());
+        std::fs::write(base.join("scrcpy-server"), b"server").unwrap();
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("/etc/passwd", base.join("link")).unwrap();
+            let error = validate_extracted(&base, false).unwrap_err();
+            assert!(error.contains("symbolic link"), "unexpected error: {error}");
+        }
         let _ = std::fs::remove_dir_all(&base);
     }
 }

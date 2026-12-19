@@ -115,6 +115,7 @@ impl ModalFocus {
 #[derive(Debug)]
 pub enum UiMessage {
     Event(AppEvent),
+    EventBusLagged,
     Tray(TrayEvent),
     Devices {
         list: DeviceListResult,
@@ -284,6 +285,7 @@ pub struct AppView {
     pub device_capabilities: HashMap<String, DeviceCapabilities>,
     pub capabilities_in_flight: HashSet<String>,
     pub capabilities_next_at: HashMap<String, Instant>,
+    pub capabilities_attempts: HashMap<String, u32>,
     pub capability_generation: u64,
     pub scrcpy_checked_once: bool,
     pub started_mode_by_device: HashMap<String, String>,
@@ -321,6 +323,7 @@ pub struct AppView {
     pub show_about: bool,
     pub show_settings_menu: bool,
     pub pairing_target: Option<MdnsDevice>,
+    pub modal_pair_request: Option<String>,
     pub modal_code_error: bool,
     pub modal_submitting: bool,
     pub connecting: bool,
@@ -490,9 +493,9 @@ impl AppView {
         let zoom_slider = cx.new(|_| {
             SliderState::new()
                 .min(1.)
-                .max(5.)
+                .max(10.)
                 .step(0.1)
-                .default_value(config.camera_zoom.unwrap_or(1.0).clamp(1.0, 5.0))
+                .default_value(config.camera_zoom.unwrap_or(1.0).clamp(1.0, 10.0))
         });
         let vd_width_slider = cx.new(|_| {
             SliderState::new()
@@ -539,7 +542,11 @@ impl AppView {
                                 break;
                             }
                         }
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            if ui_tx.send(UiMessage::EventBusLagged).is_err() {
+                                break;
+                            }
+                        }
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     }
                 }
@@ -597,6 +604,7 @@ impl AppView {
             device_capabilities: HashMap::new(),
             capabilities_in_flight: HashSet::new(),
             capabilities_next_at: HashMap::new(),
+            capabilities_attempts: HashMap::new(),
             capability_generation: 0,
             scrcpy_checked_once: false,
             started_mode_by_device: HashMap::new(),
@@ -641,6 +649,7 @@ impl AppView {
             show_about: false,
             show_settings_menu: false,
             pairing_target: None,
+            modal_pair_request: None,
             modal_code_error: false,
             modal_submitting: false,
             connecting: false,
@@ -736,7 +745,11 @@ impl AppView {
             |this, _, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::Change) {
                     let value = this.vd_name_input.read(cx).value().to_string();
-                    let normalized = validate::normalize_virtual_display_name(Some(value.as_str()));
+                    let normalized: String = value
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .take(validate::VIRTUAL_DISPLAY_NAME_MAX_CHARS)
+                        .collect();
                     if normalized != value {
                         this.vd_name_input.update(cx, |input, cx| {
                             input.set_value(normalized.clone(), window, cx)
@@ -778,7 +791,11 @@ impl AppView {
                 InputEvent::Change => {
                     this.modal_code_error = false;
                     let value = this.modal_code_input.read(cx).value().to_string();
-                    let truncated: String = value.chars().take(6).collect();
+                    let truncated: String = value
+                        .chars()
+                        .filter(|c| c.is_ascii_digit())
+                        .take(6)
+                        .collect();
                     if truncated != value {
                         this.modal_code_input
                             .update(cx, |input, cx| input.set_value(truncated, window, cx));
@@ -819,7 +836,7 @@ impl AppView {
                 InputEvent::PressEnter { .. } => {
                     let ip = this.pair_ip_input.read(cx).value().trim().to_string();
                     let code = this.pair_code_input.read(cx).value().trim().to_string();
-                    if !ip.is_empty() && !code.is_empty() {
+                    if !ip.is_empty() && validate::pairing_code(&code).is_ok() {
                         this.pair_device(ip, code, cx);
                     }
                 }
@@ -833,7 +850,11 @@ impl AppView {
                 InputEvent::Change => {
                     this.pair_error.take();
                     let value = this.pair_code_input.read(cx).value().to_string();
-                    let truncated: String = value.chars().take(6).collect();
+                    let truncated: String = value
+                        .chars()
+                        .filter(|c| c.is_ascii_digit())
+                        .take(6)
+                        .collect();
                     if truncated != value {
                         this.pair_code_input
                             .update(cx, |input, cx| input.set_value(truncated, window, cx));
@@ -843,7 +864,7 @@ impl AppView {
                 InputEvent::PressEnter { .. } => {
                     let ip = this.pair_ip_input.read(cx).value().trim().to_string();
                     let code = this.pair_code_input.read(cx).value().trim().to_string();
-                    if !ip.is_empty() && !code.is_empty() {
+                    if !ip.is_empty() && validate::pairing_code(&code).is_ok() {
                         this.pair_device(ip, code, cx);
                     }
                 }
@@ -863,20 +884,29 @@ impl AppView {
                 }
             }),
         );
-        subs.push(
-            cx.subscribe(&view.zoom_slider, |this, _, event: &SliderEvent, cx| {
+        subs.push(cx.subscribe_in(
+            &view.zoom_slider,
+            window,
+            |this, _, event: &SliderEvent, window, cx| {
                 let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
                 if let SliderValue::Single(v) = value {
-                    let max_zoom = this.active_camera_zoom_max().unwrap_or(5.0).clamp(1.0, 5.0);
+                    let max_zoom = this
+                        .active_camera_zoom_max()
+                        .unwrap_or(10.0)
+                        .clamp(1.0, 10.0);
                     let zoom = (v.clamp(1.0, max_zoom) * 10.0).round() / 10.0;
+                    if (v - zoom).abs() > 0.01 {
+                        this.zoom_slider
+                            .update(cx, |slider, cx| slider.set_value(zoom, window, cx));
+                    }
                     if this.config.camera_zoom != Some(zoom) {
                         this.config.camera_zoom = Some(zoom);
                         this.mark_config_dirty();
                         cx.notify();
                     }
                 }
-            }),
-        );
+            },
+        ));
         subs.push(
             cx.subscribe(&view.vd_width_slider, |this, _, event: &SliderEvent, cx| {
                 let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
@@ -1167,10 +1197,16 @@ impl AppView {
         let width = self.config.vd_width.unwrap_or(1920).clamp(480, 3840) as f32;
         let height = self.config.vd_height.unwrap_or(1080).clamp(360, 2160) as f32;
         let dpi = self.config.vd_dpi.unwrap_or(420).clamp(120, 640) as f32;
+        let max_zoom = self
+            .active_camera_zoom_max()
+            .unwrap_or(10.0)
+            .clamp(1.0, 10.0);
+        let zoom = self.config.camera_zoom.unwrap_or(1.0).clamp(1.0, max_zoom);
         for (slider, target) in [
             (&self.vd_width_slider, width),
             (&self.vd_height_slider, height),
             (&self.vd_dpi_slider, dpi),
+            (&self.zoom_slider, zoom),
         ] {
             let current = match slider.read(cx).value() {
                 SliderValue::Single(value) => value,
@@ -1198,7 +1234,9 @@ impl AppView {
                             && validate::render_driver(Some(stored.as_str())).is_ok()
                     }
                     SelectField::Fps => {
-                        !stored.is_empty()
+                        !(self.config.session_mode == "camera"
+                            && self.active_camera_fps().is_some())
+                            && !stored.is_empty()
                             && stored
                                 .parse::<u32>()
                                 .ok()
@@ -1316,18 +1354,18 @@ impl AppView {
     }
 
     pub fn active_modal(&self) -> Option<ModalKind> {
-        // Matches the legacy stacking order: alert (z 300, rendered last) >
-        // pairing modal (z 300) > onboarding (z 200) > help/about (z 100).
+        // Matches overlay render order in views/overlays.rs:
+        // settings, onboarding, pairing, help, about, alert.
         if self.alert.open {
             Some(ModalKind::Alert)
+        } else if self.show_about {
+            Some(ModalKind::About)
+        } else if self.show_help {
+            Some(ModalKind::Help)
         } else if self.pairing_target.is_some() {
             Some(ModalKind::Pairing)
         } else if self.onboarding_open {
             Some(ModalKind::Onboarding)
-        } else if self.show_help {
-            Some(ModalKind::Help)
-        } else if self.show_about {
-            Some(ModalKind::About)
         } else {
             None
         }
@@ -1412,7 +1450,14 @@ impl AppView {
     pub fn persist_config(&mut self) {
         self.config_dirty = false;
         self.config_change_at = None;
-        if let Ok(value) = serde_json::to_string(&self.config) {
+        let mut persisted = self.config.clone();
+        persisted.background_color = Some(validate::normalize_background_color(
+            persisted.background_color.as_deref(),
+        ));
+        persisted.vd_name = Some(validate::normalize_virtual_display_name(
+            persisted.vd_name.as_deref(),
+        ));
+        if let Ok(value) = serde_json::to_string(&persisted) {
             self.store.set(CONFIG_KEY, &value);
         }
         self.state.set_active_device(
@@ -1580,6 +1625,10 @@ impl AppView {
 
     // ── Alerts ───────────────────────────────────────────────────────────
     pub fn show_alert(&mut self, title: String, message: String, kind: &str) {
+        // Update-install progress owns the single alert surface until it ends.
+        if self.is_updating_app {
+            return;
+        }
         self.alert = AlertState {
             open: true,
             title,
@@ -1591,6 +1640,22 @@ impl AppView {
 
     pub fn close_alert(&mut self) {
         self.alert = AlertState::default();
+    }
+
+    pub fn close_settings_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.show_settings_menu {
+            self.show_settings_menu = false;
+            self.focus_handle.focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    pub fn close_pairing_modal(&mut self, cx: &mut Context<Self>) {
+        self.pairing_target = None;
+        self.modal_submitting = false;
+        self.modal_code_error = false;
+        self.clear_modal_code = true;
+        cx.notify();
     }
 
     pub fn run_alert_action(&mut self, action: AlertAction, cx: &mut Context<Self>) {
@@ -1821,6 +1886,9 @@ impl AppView {
         if !device.is_empty() {
             self.config.device = device.clone();
             self.mark_config_dirty();
+        } else if !self.config.device.is_empty() {
+            self.config.device.clear();
+            self.mark_config_dirty();
         }
         self.state.set_active_device(
             if !device.is_empty() && self.running_devices.contains(&device) {
@@ -1889,6 +1957,7 @@ impl AppView {
                 .map(|(device, ip, _)| (device.clone(), ip.clone()));
             let mut handoff_removed: Option<String> = None;
             for device in &removed {
+                let switching = self.wireless_switching.as_deref() == Some(device.as_str());
                 if let Some((old_serial, ip)) = &handoff
                     && old_serial == device
                 {
@@ -1899,6 +1968,11 @@ impl AppView {
                         .add(line, Some(openscrcpy_core::logs::LogLevel::System));
                     handoff_removed = Some(device.clone());
                     self.wireless_handoff = None;
+                } else if switching {
+                    // The USB serial disappears during `adb tcpip` before the
+                    // async wireless handoff result reaches the UI; suppress
+                    // the false disconnect and its notification.
+                    handoff_removed = Some(device.clone());
                 } else {
                     let line = self.trf("logs.deviceDisconnected", &[("device", device)]);
                     self.logs
@@ -1932,6 +2006,17 @@ impl AppView {
                 .retain(|serial| current.contains(serial));
             self.capabilities_next_at
                 .retain(|serial, _| current.contains(serial));
+            self.capabilities_attempts
+                .retain(|serial, _| current.contains(serial));
+            if !removed.is_empty() {
+                // Invalidate any in-flight probe for a removed/reconnected
+                // serial (otherwise a stale result could apply to the new
+                // device instance with the same serial).
+                self.capability_generation = self.capability_generation.wrapping_add(1);
+                self.capabilities_in_flight.clear();
+                self.capabilities_next_at.clear();
+                self.capabilities_attempts.clear();
+            }
             for device in &new_devices {
                 self.reconnect_backoff.remove(device);
             }
@@ -1957,6 +2042,8 @@ impl AppView {
             self.device_capabilities.clear();
             self.capabilities_in_flight.clear();
             self.capabilities_next_at.clear();
+            self.capabilities_attempts.clear();
+            self.capability_generation = self.capability_generation.wrapping_add(1);
             if !self.active_device.is_empty() || !self.config.device.is_empty() {
                 self.active_device.clear();
                 self.config.device.clear();
@@ -2267,6 +2354,7 @@ impl AppView {
     }
 
     pub fn pair_device(&mut self, ip: String, code: String, cx: &mut Context<Self>) {
+        self.modal_pair_request = None;
         if ip.is_empty() || code.is_empty() || self.pairing || self.is_refreshing {
             return;
         }
@@ -2293,10 +2381,15 @@ impl AppView {
         result: Result<CommandResult, String>,
         cx: &mut Context<Self>,
     ) {
-        let is_modal = self
-            .pairing_target
-            .as_ref()
-            .is_some_and(|target| target.address == ip);
+        let modal_request_matches = self.modal_pair_request.as_deref() == Some(ip.as_str());
+        if modal_request_matches {
+            self.modal_pair_request = None;
+        }
+        let is_modal = modal_request_matches
+            || self
+                .pairing_target
+                .as_ref()
+                .is_some_and(|target| target.address == ip);
         if is_modal {
             self.modal_submitting = false;
         } else {
@@ -2358,11 +2451,12 @@ impl AppView {
         let Some(target) = self.pairing_target.clone() else {
             return;
         };
-        if !target.service.contains("_adb-tls-pairing") || code.is_empty() {
+        if !target.service.contains("_adb-tls-pairing") || validate::pairing_code(&code).is_err() {
             return;
         }
         self.modal_submitting = true;
         self.modal_code_error = false;
+        self.modal_pair_request = Some(target.address.clone());
         self.pair_error = None;
         let tx = self.ui_tx.clone();
         let rt = self.rt.clone();
@@ -2377,6 +2471,7 @@ impl AppView {
 
     pub fn open_pairing(&mut self, device: MdnsDevice, cx: &mut Context<Self>) {
         self.pairing_target = Some(device);
+        self.modal_pair_request = None;
         self.modal_code_error = false;
         self.modal_submitting = false;
         self.clear_modal_code = true;
@@ -2764,15 +2859,18 @@ impl AppView {
             return;
         }
         let device = self.active_device.clone();
-        self.started_mode_by_device
-            .insert(device.clone(), self.config.session_mode.clone());
         let line = self.trf("logs.initializingScrcpy", &[("device", &device)]);
         self.logs
             .add(line, Some(openscrcpy_core::logs::LogLevel::System));
 
         let mut config = self.effective_config();
         config.device = device.clone();
-        if config.remember_window_position.unwrap_or(true)
+        self.started_mode_by_device
+            .insert(device.clone(), config.session_mode.clone());
+        let tracks_window_position =
+            config.session_mode == "mirror" && !config.fullscreen.unwrap_or(false);
+        if tracks_window_position
+            && config.remember_window_position.unwrap_or(true)
             && let Some(pos) = self.window_positions.get(&device)
         {
             config.window_x = Some(pos.x as i32);
@@ -2903,6 +3001,7 @@ impl AppView {
         self.device_capabilities.clear();
         self.capabilities_in_flight.clear();
         self.capabilities_next_at.clear();
+        self.capabilities_attempts.clear();
         if !found && !self.onboarding_done {
             self.onboarding_open = true;
         }
@@ -3135,6 +3234,9 @@ impl AppView {
     }
 
     pub fn open_app_update_modal(&mut self, info: AppUpdate) {
+        if self.is_updating_app {
+            return;
+        }
         let notes = updater::clean_release_notes(&info.notes);
         let message = if notes.is_empty() {
             self.tr("alerts.newAppVersionMsg")
@@ -3248,13 +3350,16 @@ impl AppView {
         {
             return;
         }
+        self.alert.kind = "info".into();
+        self.alert.show_cancel = true;
+        self.alert.cancel_action = Some(AlertAction::CancelAppUpdate);
         self.alert.title = self.tr("header.autoDownloading");
         match total.filter(|total| *total > 0) {
             Some(total) => {
                 let percent = ((downloaded as f64 / total as f64) * 100.0).clamp(0.0, 100.0) as u32;
                 self.alert.message =
                     self.trf("header.autoProgress", &[("p", &percent.to_string())]);
-                self.alert.progress = Some(percent as f32 / 100.0);
+                self.alert.progress = Some(percent as f32);
                 self.alert.progress_detail = Some(self.trf(
                     "header.autoProgressDetail",
                     &[
@@ -3351,7 +3456,7 @@ impl AppView {
         generation: u64,
         cx: &mut Context<Self>,
     ) {
-        if generation != self.scrcpy_update_generation {
+        if generation != self.scrcpy_update_generation || self.is_updating_app {
             return;
         }
         if value["update_available"].as_bool().unwrap_or(false) {
@@ -3529,26 +3634,23 @@ impl AppView {
     pub fn handle_overlay_key(
         &mut self,
         key: &str,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         if self.alert.open && key == "escape" {
-            // Progress alerts own the modal until the install finishes, like
-            // the legacy ThemedModal (closeOnEscape disabled while progress).
-            if self.alert.progress.is_none() {
+            // Progress/update-install alerts own the modal until they finish.
+            if !self.is_updating_app && self.alert.progress.is_none() {
                 self.close_alert();
                 cx.notify();
             }
             return true;
         }
         if self.pairing_target.is_some() && key == "escape" {
-            self.pairing_target = None;
-            cx.notify();
+            self.close_pairing_modal(cx);
             return true;
         }
         if self.onboarding_open && key == "escape" {
-            self.onboarding_open = false;
-            cx.notify();
+            self.complete_onboarding(cx);
             return true;
         }
         if self.show_help && key == "escape" {
@@ -3562,8 +3664,7 @@ impl AppView {
             return true;
         }
         if self.show_settings_menu && key == "escape" {
-            self.show_settings_menu = false;
-            cx.notify();
+            self.close_settings_menu(window, cx);
             return true;
         }
         false
@@ -3808,10 +3909,11 @@ impl AppView {
                     else {
                         continue;
                     };
+                    let level = openscrcpy_core::logs::LogLevel::from_text(&filtered);
                     match self.localize_platform_log(&filtered) {
                         LogLocalization::Drop => {}
-                        LogLocalization::Text(localized) => self.logs.add_auto(localized),
-                        LogLocalization::Keep => self.logs.add_auto(filtered),
+                        LogLocalization::Text(localized) => self.logs.add(localized, level),
+                        LogLocalization::Keep => self.logs.add(filtered, level),
                     }
                 }
             }
@@ -3848,6 +3950,29 @@ impl AppView {
                 self.mic_levels.insert(device, db.round() as i32);
             }
         }
+        cx.notify();
+    }
+
+    fn resync_sessions_from_state(&mut self, cx: &mut Context<Self>) {
+        let active: Vec<String> = self
+            .state
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .cloned()
+            .collect();
+        for device in &active {
+            if !self.running_devices.contains(device) {
+                self.running_devices.push(device.clone());
+            }
+        }
+        self.running_devices
+            .retain(|device| active.contains(device));
+        self.audio_status
+            .retain(|device, _| active.contains(device));
+        self.mic_routes.retain(|device, _| active.contains(device));
+        self.mic_levels.retain(|device, _| active.contains(device));
         cx.notify();
     }
 
@@ -3898,6 +4023,7 @@ impl AppView {
         for message in messages {
             match message {
                 UiMessage::Event(event) => self.handle_event(event, cx),
+                UiMessage::EventBusLagged => self.resync_sessions_from_state(cx),
                 UiMessage::Tray(event) => self.handle_tray_event(event, cx),
                 UiMessage::Devices {
                     list,

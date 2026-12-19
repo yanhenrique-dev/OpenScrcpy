@@ -254,8 +254,8 @@
     "backgroundColorInvalid": "استخدم #RGB أو #RRGGBB.",
     "badgeNew": "جديد",
     "cameraControls": "أدوات الكاميرا",
-    "ignoreEncoderConstraints": "Ignore Encoder Constraints",
-    "ignoreEncoderConstraintsTooltip": "Skip video encoder size constraints entirely. Use this if scrcpy fails to start or has resolution issues due to the device reporting incorrect encoder limits (scrcpy v4.1+)."
+    "ignoreEncoderConstraints": "تجاهل قيود المُرمِّز",
+    "ignoreEncoderConstraintsTooltip": "تخطَّ قيود حجم مُرمِّز الفيديو بالكامل. استخدم هذا الخيار إذا فشل بدء scrcpy أو واجهت مشكلات في الدقة لأن الجهاز يُبلّغ عن حدود مُرمِّز غير صحيحة (scrcpy v4.1+)."
   },
   "appBehavior": {
     "title": "التطبيق",

@@ -254,8 +254,8 @@
     "backgroundColorInvalid": "Use #RGB ou #RRGGBB.",
     "badgeNew": "NOVO",
     "cameraControls": "Controles da câmera",
-    "ignoreEncoderConstraints": "Ignore Encoder Constraints",
-    "ignoreEncoderConstraintsTooltip": "Skip video encoder size constraints entirely. Use this if scrcpy fails to start or has resolution issues due to the device reporting incorrect encoder limits (scrcpy v4.1+)."
+    "ignoreEncoderConstraints": "Ignorar restrições do codificador",
+    "ignoreEncoderConstraintsTooltip": "Ignora completamente as restrições de tamanho do codificador de vídeo. Use esta opção se o scrcpy não iniciar ou tiver problemas de resolução porque o dispositivo relata limites de codificador incorretos (scrcpy v4.1+)."
   },
   "appBehavior": {
     "title": "Aplicativo",

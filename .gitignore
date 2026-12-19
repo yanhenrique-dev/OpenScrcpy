@@ -26,3 +26,9 @@ scrcpy_temp.tar.gz
 # Env
 .env
 .env.*
+
+# Secrets / signing keys
+*.key
+*.pem
+*.minisign
+openscrcpy.key

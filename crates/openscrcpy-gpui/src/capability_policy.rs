@@ -24,13 +24,14 @@ impl AppView {
         capabilities: DeviceCapabilities,
         cx: &mut Context<Self>,
     ) {
-        self.capabilities_in_flight.remove(&device);
         if generation != self.capability_generation {
             return;
         }
+        self.capabilities_in_flight.remove(&device);
         if !self.devices.contains(&device) {
             // The device disappeared while the probe was in flight; apply a
             // backoff so a stale selection cannot trigger a probe storm.
+            self.capabilities_attempts.remove(&device);
             self.capabilities_next_at
                 .insert(device, Instant::now() + Duration::from_secs(15));
             return;
@@ -62,13 +63,33 @@ impl AppView {
                 && !merged.cameras_probed);
         self.device_capabilities.insert(device.clone(), merged);
         if needs_retry {
+            let attempts = self
+                .capabilities_attempts
+                .entry(device.clone())
+                .or_insert(0);
+            *attempts = attempts.saturating_add(1);
+            let shift = (*attempts - 1).min(4);
+            let delay = Duration::from_secs(15 * (1u64 << shift));
             self.capabilities_next_at
-                .insert(device, Instant::now() + Duration::from_secs(15));
+                .insert(device, Instant::now() + delay);
         } else {
+            self.capabilities_attempts.remove(&device);
             self.capabilities_next_at.remove(&device);
         }
         self.reconcile_with_capabilities(cx);
         cx.notify();
+    }
+
+    pub fn background_color_invalid(&self) -> bool {
+        self.config.session_mode == "desktop"
+            && self
+                .config
+                .background_color
+                .as_deref()
+                .map(str::trim)
+                .is_some_and(|value| {
+                    !value.is_empty() && !validate::is_valid_background_color(value)
+                })
     }
 
     pub fn active_capabilities(&self) -> Option<&DeviceCapabilities> {
@@ -156,6 +177,7 @@ impl AppView {
         self.audio_available()
             && self.host_supports("audio-dup")
             && self.config.mirror_audio_source.as_deref() == Some("playback")
+            && self.audio_source_available("playback")
             && self
                 .active_capabilities()
                 .is_none_or(DeviceCapabilities::supports_playback_audio)
@@ -174,6 +196,7 @@ impl AppView {
 
     pub fn mic_codec_available(&self, codec: &str) -> bool {
         self.audio_available()
+            && self.scrcpy_capabilities.supports_audio_codec(codec)
             && self
                 .active_capabilities()
                 .is_none_or(|caps| caps.supports_audio_codec(codec))
@@ -188,6 +211,13 @@ impl AppView {
             && self
                 .active_capabilities()
                 .is_none_or(|caps| caps.supports_video_codec(codec))
+    }
+
+    pub fn pure_hid_active(&self) -> bool {
+        self.config.session_mode == "mirror"
+            && (self.config.hid_keyboard.unwrap_or(false) || self.config.hid_mouse.unwrap_or(false))
+            && self.config.otg_pure.unwrap_or(false)
+            && self.pure_hid_supported()
     }
 
     pub fn pure_hid_supported(&self) -> bool {
@@ -411,8 +441,17 @@ impl AppView {
         if !self.host_supports("vd-name") {
             config.vd_name = Some(String::new());
         }
-        if !self.host_supports("background-color") {
+        config.background_color = Some(validate::normalize_background_color(
+            config.background_color.as_deref(),
+        ));
+        if !self.host_supports("background-color") || config.session_mode != "desktop" {
             config.background_color = Some(String::new());
+        }
+        config.vd_name = Some(validate::normalize_virtual_display_name(
+            config.vd_name.as_deref(),
+        ));
+        if config.session_mode != "mirror" {
+            config.res = Some("0".to_string());
         }
         if !self.host_supports("camera-torch") {
             config.camera_torch = Some(false);
