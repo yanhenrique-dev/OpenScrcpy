@@ -16,7 +16,7 @@ TypeScript toolchain.
 
 ### Prerequisites
 
-- A stable Rust toolchain with `cargo`, `rustfmt` and `clippy`
+- Rust 1.100+ (stable toolchain with `cargo`, `rustfmt` and `clippy`)
 - Linux build dependencies (Debian/Ubuntu):
 
 ```bash

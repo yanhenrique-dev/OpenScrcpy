@@ -4,6 +4,7 @@ description = "Host services for OpenScrcpy: adb/scrcpy sessions, downloads, eve
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true

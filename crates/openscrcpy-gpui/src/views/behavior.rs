@@ -3,7 +3,8 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::Icon;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::button::Button;
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::*;
@@ -287,7 +288,7 @@ pub fn render_session_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppV
                 )
                 .child(
                     Button::new("record-path-change")
-                        .ghost()
+                        .small()
                         .compact()
                         .label(view.tr("sessionBehavior.change"))
                         .accessibility_label(format!(
