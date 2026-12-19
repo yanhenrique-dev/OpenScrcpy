@@ -78,12 +78,10 @@ body:
       label: How did you install OpenScrcpy?
       options:
         - AppImage
-        - .deb package
-        - .rpm package
-        - Windows installer (.exe)
-        - Windows .msi
         - macOS .dmg
-        - Nix flake
+        - macOS .zip
+        - Windows installer (.exe)
+        - Windows .zip
         - Built from source
     validations:
       required: true

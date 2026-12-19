@@ -1,4 +1,4 @@
-//! System console panel (ports `LogPanel.svelte`).
+//! System console panel.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::LogicalStyledExt as _;

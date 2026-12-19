@@ -1,6 +1,6 @@
 # Releasing OpenScrcpy
 
-The active release path is tag-driven: pushing a `vX.Y.Z` tag runs
+The release path is tag-driven: pushing a `vX.Y.Z` tag runs
 `.github/workflows/gpui-release.yml`, which checks formatting/lints/tests and
 the tag/version match, then builds the native GPUI app on Linux, macOS and
 Windows in parallel. The Linux AppImage is signed with the project Minisign
@@ -10,14 +10,11 @@ generates a unified `SHA256SUMS.txt` and publishes the GitHub release (latest).
 `.github/workflows/gpui-ci.yml` runs the workspace test/lint/build matrix on
 Linux, Windows and macOS.
 
-The legacy Tauri release workflow (`.github/workflows/release.yml`) is kept as
-a manual `workflow_dispatch` while the Svelte/Tauri reference is still in the
-repository; it builds every platform and publishes `latest.json` for the legacy
-Tauri updater. The GPUI updater reads the GitHub releases API directly.
+The updater reads the GitHub releases API directly and verifies the
+version-bound Minisign signature of the Linux AppImage before replacing it.
 
 The commands below use `origin` for the GitHub remote. In a checkout where the
-GitHub remote has another name (this repository's local setup calls it
-`github`), substitute that name.
+GitHub remote has another name, substitute that name.
 
 ## First publication in a new repository
 
@@ -25,7 +22,7 @@ These steps only apply when the repository has no release yet (for example,
 after moving the project to a new owner). Do them **before** pushing the first
 tag, otherwise the release job fails on the first platform.
 
-1. **Push `main` without tags.** Tags are pushed separately in step 4;
+1. **Push `main` without tags.** Tags are pushed separately in step 5;
    `git push <remote> main` does not push them by default.
 
 2. **Configure the repository** under **Settings**:
@@ -39,39 +36,37 @@ tag, otherwise the release job fails on the first platform.
      force pushes). The release workflow trusts the tag, so the tag should
      only be created from a commit that passed CI.
    - Add a short description, the website field and topics
-     (`android`, `scrcpy`, `tauri`, `screen-mirroring`).
+     (`android`, `adb`, `scrcpy`, `screen-mirroring`, `desktop-app`, `rust`,
+     `gpui`, `linux`, `macos`, `windows`).
 
-3. **Configure the updater signing key.** `src-tauri/tauri.conf.json` contains
-   the minisign **public** key under `plugins.updater.pubkey`; the matching
-   private key is never committed. Store it as:
+3. **Configure the updater signing key.** The Minisign **public** key is
+   committed in `packaging/updater.pub`; the matching private key is never
+   committed. Its base64 form is embedded in
+   `crates/openscrcpy-platform/src/updater.rs` (`APP_UPDATE_PUBKEY_B64`) and a
+   Rust test verifies both copies stay identical. Store the private key as:
 
    | Secret | Value |
    | --- | --- |
    | `TAURI_SIGNING_PRIVATE_KEY` | the full contents of the private key file |
    | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | the password chosen when the key was generated |
 
-   If the old private key is not available, generate a new pair:
+   If the old private key is not available, generate a new pair with
+   `minisign -G -p openscrcpy.pub -s openscrcpy.key`. Put the raw contents of
+   `openscrcpy.pub` in `packaging/updater.pub`, update the base64 constant
+   (`base64 -w0 packaging/updater.pub`) in `updater.rs`, and store the private
+   key in `TAURI_SIGNING_PRIVATE_KEY`. **Changing the key breaks in-app updates
+   for every existing installation**, because the old app verifies the new
+   signature with the old public key. Only rotate it when the key is lost or
+   intentionally retired.
 
-   ```bash
-   npm run tauri signer generate -- -w ~/.tauri/openscrcpy.key
-   ```
+   `scripts/sign-appimage.sh` checks that the signature verifies against
+   `packaging/updater.pub` and that the trusted comment contains
+   `version:<version>`. Do not publish a release whose signature fails that
+   check.
 
-   Copy the contents of the generated `.pub` file (the base64 public key)
-   into `plugins.updater.pubkey` and put the contents of
-   `~/.tauri/openscrcpy.key` in the secret. **Changing the key
-   breaks in-app updates for every existing installation**, because the old
-   app verifies the new signature with the old public key. Only rotate it when
-   the key is lost or intentionally retired.
-
-   During the build, Tauri prints `The updater secret key ... does not match
-   the public key ...` when the secret and `plugins.updater.pubkey` are not a
-   pair. Do not publish a release with that warning: the updater would reject
-   every artifact.
-
-4. **Write the initial release notes.** With no previous tag there is no
-   commit range to render, so the release body falls back to
-   [`docs/RELEASE_NOTES.md`](./RELEASE_NOTES.md). Update that file before
-   tagging; later releases use the commit log between tags instead.
+4. **Write release notes.** Add `docs/RELEASE_NOTES_<version>.md`; the publish
+   job uses that file when creating the release, otherwise falls back to
+   GitHub's generated notes.
 
 5. **Push the tag** that points at the release commit:
 
@@ -81,8 +76,8 @@ tag, otherwise the release job fails on the first platform.
    git push origin "v2.0.0"
    ```
 
-6. Watch the `Release CI` workflow. It creates the release, uploads every
-   signed artifact and finally the `latest.json` manifest.
+6. Watch the `GPUI Release CI` workflow. It creates the release, uploads every
+   artifact and `SHA256SUMS.txt`.
 
 ## Automated bump (optional)
 
@@ -97,24 +92,16 @@ with:
 
 Save it as `RELEASE_TOKEN` under **Settings > Secrets and variables > Actions**.
 Without it, both workflows stop immediately with an explanatory error; use the
-manual path below.
+manual path below. The bump workflow updates `Cargo.toml` and `Cargo.lock` and
+opens a `chore/version-bump-v<version>` PR; merging that PR creates the tag.
 
 ## Manual release
 
-1. Bump the same version in all release files (the CI test
-   `scripts/__tests__/version-consistency.test.ts` enforces this):
-   `package.json`, `package-lock.json` (`version` and `packages[""].version`),
-   `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`,
-   root `Cargo.toml` (`[workspace.package]`) and root `Cargo.lock` (the three
-   `openscrcpy-*` packages):
+1. Bump the same version in `Cargo.toml` (`[workspace.package]`) and root
+   `Cargo.lock` (the three `openscrcpy-*` packages):
 
    ```bash
-   npm version patch --no-git-tag-version   # or minor/major
-   VERSION=$(node -p "require('./package.json').version")
-   jq ".version = \"$VERSION\"" src-tauri/tauri.conf.json > /tmp/tauri.conf.json \
-     && mv /tmp/tauri.conf.json src-tauri/tauri.conf.json
-   sed -i "s/^version = \".*\"/version = \"$VERSION\"/" src-tauri/Cargo.toml
-   sed -i "/^name = \"openscrcpy\"$/ { n; s/^version = \".*\"/version = \"$VERSION\"/ }" src-tauri/Cargo.lock
+   VERSION=2.3.1
    sed -i "s/^version = \"[^\"]*\"/version = \"$VERSION\"/" Cargo.toml
    for pkg in openscrcpy-core openscrcpy-gpui openscrcpy-platform; do
      sed -i "/^name = \"$pkg\"$/ { n; s/^version = \".*\"/version = \"$VERSION\"/ }" Cargo.lock
@@ -124,27 +111,23 @@ manual path below.
 2. Run the gates locally:
 
    ```bash
-   npm run lint
-   npm test
-   npm run check:locales
-   cargo fmt --all --check
+   cargo fmt --all -- --check
    cargo clippy --workspace --all-targets -- -D warnings
    cargo test --workspace
-   (cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test)
    cargo build --release --locked -p openscrcpy-gpui
    ```
 
 3. Commit the bump and push it to `main`:
 
    ```bash
-   git add package.json package-lock.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock Cargo.toml Cargo.lock
+   git add Cargo.toml Cargo.lock
    git commit -m "chore: bump version to v$VERSION"
    git push origin main
    ```
 
-4. Create and push the tag (the GPUI release workflow rejects a tag that does
-   not match the workspace version). The tag must point at the commit that
-   passed the gates; do not move or force-push an existing release tag:
+4. Create and push the tag (the release workflow rejects a tag that does not
+   match the workspace version). The tag must point at the commit that passed
+   the gates; do not move or force-push an existing release tag:
 
    ```bash
    git tag "v$VERSION"
@@ -155,9 +138,7 @@ manual path below.
    release contains `OpenScrcpy_${VERSION}_amd64.AppImage`, its `.sig`,
    `OpenScrcpy_${VERSION}_macos-universal.dmg`, `OpenScrcpy_${VERSION}_macos-universal.zip`,
    `OpenScrcpy_${VERSION}_windows-x64.zip`,
-   `OpenScrcpy_${VERSION}_windows-x64-setup.exe` and `SHA256SUMS.txt`. The
-   legacy `Release CI` workflow (manual dispatch only) remains available for
-   the legacy Tauri reference shell and its `latest.json` updater manifest.
+   `OpenScrcpy_${VERSION}_windows-x64-setup.exe` and `SHA256SUMS.txt`.
 
 6. Smoke-test the updater once: install the previous version, let it detect the
    new release, install it and confirm the app relaunches with its data intact.
@@ -170,10 +151,6 @@ manual path below.
 - Automatic in-app update replacement is implemented for the Linux AppImage.
   On macOS and Windows the update dialog opens the direct release download for
   the matching `.dmg`/installer/`.zip`, and users install it manually for now.
-- The AppImage is built with `NO_STRIP=1` and excludes the bundled Wayland
-  client libraries (see the `build:linux` script) so linuxdeploy can package it
-  on current runners.
-- `latest.json` is generated by the legacy Tauri release workflow (manual
-  dispatch) and uploaded as a release asset for the Tauri updater. It is
-  intentionally not committed; the copy under `scripts/__tests__/fixtures/` is
-  only a test fixture. The GPUI updater uses the GitHub releases API instead.
+- The AppImage is built by `scripts/package-appimage.sh`; it bundles non-system
+  shared libraries discovered with `ldd`, so verify the AppImage on a clean
+  desktop before publishing.

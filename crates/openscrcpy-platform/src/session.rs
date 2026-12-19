@@ -1,6 +1,6 @@
 //! Session lifecycle: starting, monitoring, audio fallback, stopping and
-//! tearing down scrcpy processes. Mirrors `run_scrcpy`/`stop_scrcpy` from the
-//! Tauri backend, with Tauri's window events replaced by [`EventBus`].
+//! tearing down scrcpy processes, reporting lifecycle changes through
+//! [`EventBus`].
 
 use std::path::Path;
 use std::process::Stdio;
@@ -1243,7 +1243,7 @@ pub fn teardown_sessions(state: &ScrcpyState) {
     }
 }
 
-/// Test helper, mirroring `empty_scrcpy_state` in the Tauri backend.
+/// Test helper constructing an empty session state.
 #[cfg(test)]
 pub(crate) fn empty_state() -> ScrcpyState {
     ScrcpyState::new(crate::paths::HostPaths::resolve())

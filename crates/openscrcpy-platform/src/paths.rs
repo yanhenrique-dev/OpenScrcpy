@@ -1,5 +1,5 @@
 //! Host directories resolved from the environment (XDG on Linux, standard
-//! locations on Windows/macOS), with no Tauri path plugin dependency.
+//! locations on Windows/macOS), without any external path plugin.
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 use std::path::Path;

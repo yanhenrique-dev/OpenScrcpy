@@ -37,7 +37,7 @@ chmod +x "$APP/Contents/MacOS/openscrcpy"
 rm -rf "$SLICES"
 # Host build scripts/proc macros left in target/release are not needed anymore.
 rm -rf "$ROOT/target/release"
-cp src-tauri/icons/icon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp packaging/macos/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 sed "s/__VERSION__/$VERSION/g" packaging/macos/Info.plist > "$APP/Contents/Info.plist"
 cp README.md LICENSE "$APP/Contents/Resources/"
 # Ad-hoc sign so the universal arm64 binary runs on Apple Silicon without a

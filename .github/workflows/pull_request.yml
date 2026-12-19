@@ -13,8 +13,12 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
   verify:
+    name: verify (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -24,79 +28,6 @@ jobs:
       PKG_CONFIG_ALLOW_CROSS: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Audit production npm dependencies
-        run: npm audit --audit-level=high
-
-      - name: Type-check Frontend (Svelte + TypeScript)
-        run: npm run lint
-
-      - name: Test Frontend
-        run: npm test
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          components: clippy, rustfmt
-
-      - name: Cache Rust
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            src-tauri/target
-          key: rust-${{ matrix.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
-          restore-keys: rust-${{ matrix.os }}-
-
-      - name: Install Linux dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libjavascriptcoregtk-4.1-dev libsoup-3.0-dev
-
-      - name: Check Rust formatting
-        run: cargo fmt --check
-        working-directory: src-tauri
-
-      - name: Lint Backend (Rust)
-        run: cargo clippy --all-targets -- -D warnings
-        working-directory: src-tauri
-
-      - name: Test Backend (Rust)
-        run: cargo test
-        working-directory: src-tauri
-
-      - name: Audit Rust dependencies
-        if: runner.os == 'Linux'
-        run: |
-          cargo install cargo-audit --locked --version 0.23.0
-          cargo audit --file src-tauri/Cargo.lock
-
-  gpui-workspace:
-    runs-on: ubuntu-22.04
-    env:
-      PKG_CONFIG_ALLOW_CROSS: 1
-      CARGO_TERM_COLOR: always
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
-
-      - name: Check generated locale files
-        run: node scripts/extract-locales.mjs --check
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -110,8 +41,48 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: gpui-pr-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: gpui-pr-${{ runner.os }}-
+          key: rust-${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-${{ matrix.os }}-
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential pkg-config libssl-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xkb-dev \
+            libx11-dev libvulkan-dev \
+            libayatana-appindicator3-dev libasound2-dev
+
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+
+      - name: Lint workspace
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test workspace
+        run: cargo test --workspace
+
+  build-check:
+    runs-on: ubuntu-22.04
+    env:
+      PKG_CONFIG_ALLOW_CROSS: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Cache Rust
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: rust-build-check-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-build-check-
 
       - name: Install Linux dependencies
         run: |
@@ -123,53 +94,5 @@ jobs:
             libx11-dev libvulkan-dev \
             libayatana-appindicator3-dev libasound2-dev
 
-      - name: Check Rust formatting
-        run: cargo fmt --all --check
-
-      - name: Lint workspace
-        run: cargo clippy --workspace --all-targets -- -D warnings
-
-      - name: Test workspace
-        run: cargo test --workspace
-
-      - name: Audit Rust dependencies
-        run: |
-          cargo install cargo-audit --locked --version 0.23.0
-          cargo audit --file Cargo.lock
-
-  build-check:
-    runs-on: ubuntu-22.04
-    env:
-      PKG_CONFIG_ALLOW_CROSS: 1
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-
-      - name: Cache Rust
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            src-tauri/target
-          key: rust-ubuntu-22.04-${{ hashFiles('src-tauri/Cargo.lock') }}
-          restore-keys: rust-ubuntu-22.04-
-
-      - name: Install Linux dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libjavascriptcoregtk-4.1-dev libsoup-3.0-dev
-
       - name: Build Check
-        run: npm run tauri build -- --no-bundle
+        run: cargo build --locked -p openscrcpy-gpui

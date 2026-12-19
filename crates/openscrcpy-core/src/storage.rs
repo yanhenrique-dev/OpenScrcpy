@@ -25,7 +25,7 @@ pub const WINDOW_STATE_KEY: &str = "openscrcpy_window_state";
 pub const LEGACY_WINDOW_STATE_KEY: &str = "opensrcpy_window_state";
 
 /// Minimal persistent key/value interface. Hosts provide a webview
-/// localStorage shim (during the Tauri migration) or a JSON file on disk
+/// in-memory test store or a JSON file on disk
 /// (GPUI). All methods are best-effort and never panic.
 pub trait KeyValueStore: Send + Sync {
     fn get(&self, key: &str) -> Option<String>;

@@ -1,6 +1,4 @@
-//! Right column panels: application behavior, session behavior and shortcuts
-//! (ports `AppBehavior.svelte`, `SessionBehavior.svelte`,
-//! `ShortcutsPanel.svelte`).
+//! Right column panels: application behavior, session behavior and shortcuts.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::LogicalStyledExt as _;

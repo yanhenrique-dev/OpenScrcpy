@@ -1,9 +1,9 @@
-//! Persisted configuration shared by the backend, the Tauri UI and GPUI.
+//! Persisted configuration shared by the core, platform and GPUI crates.
 //!
-//! The JSON shape matches the TypeScript `ScrcpyConfig` exactly (camelCase).
-//! Deserialization is lenient and mirrors `normalizeConfig` in
-//! `src/lib/config.ts`: persisted storage is a trust boundary, so each invalid
-//! field falls back to its default instead of rejecting the whole config.
+//! The JSON shape is camelCase for compatibility with existing
+//! `storage.json` files. Deserialization is lenient: persisted storage is a
+//! trust boundary, so each invalid field falls back to its default instead of
+//! rejecting the whole config.
 
 use std::fmt;
 

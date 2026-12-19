@@ -12,7 +12,7 @@ harassment-free experience.
 - Be respectful and assume good faith. Critique ideas and code, not people.
 - Keep discussions technical and on topic.
 - Be patient with people who are new to the project or to Android, Rust,
-  Svelte or desktop packaging.
+  GPUI or desktop packaging.
 - Accept that maintainers may decline a change that does not fit the project,
   and explain why.
 - Respect privacy: do not publish someone else's logs, device identifiers or

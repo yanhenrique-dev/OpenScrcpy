@@ -1,5 +1,4 @@
-//! Sidebar: device hub (ports `Sidebar.svelte`, `DeviceList.svelte`,
-//! `WirelessPanel.svelte`, `FileDropCard.svelte`).
+//! Sidebar: device hub, wireless pairing/history and file drop.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::LogicalStyledExt as _;

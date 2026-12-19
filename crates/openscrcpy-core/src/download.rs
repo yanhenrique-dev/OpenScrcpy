@@ -79,7 +79,7 @@ pub fn exe_name(base: &str) -> String {
 
 /// Resolves the install directory once: the executable directory's
 /// `scrcpy-bin` in portable mode when writable, otherwise `app_data_dir/scrcpy-bin`.
-/// `app_data_dir` is supplied by the host (Tauri path resolver or GPUI paths).
+/// `app_data_dir` is supplied by the host paths resolver.
 pub fn init_install_dir(app_data_dir: Option<PathBuf>) -> PathBuf {
     let portable = std::env::current_exe()
         .ok()

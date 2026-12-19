@@ -1,12 +1,9 @@
-# OpenScrcpy — Tauri 2 + Svelte 5 → Rust/GPUI migration
+# OpenScrcpy — native GPUI architecture
 
-This document tracks the component-by-component migration from the current
-Tauri 2 + Svelte 5 application to a native Rust desktop shell built on
-**GPUI Kit 0.10.0** (`gpui-kit = "=0.10.0"`, edition 2024).
-
-The Tauri/Svelte code stays in the repository as the behavioural reference
-until the parity matrix is fully green and manually verified on Linux; only
-then are `src/`, `src-tauri/` and the Vite/Node toolchain removed.
+OpenScrcpy is a native Rust desktop application built on **GPUI Kit 0.10.0**
+(`gpui-kit = "=0.10.0"`, edition 2024). The original Tauri 2 + Svelte 5 shell
+and its Vite/Node/TypeScript toolchain were removed after the native cutover;
+the repository is now a Rust-only workspace.
 
 ## Goals and constraints
 
@@ -16,7 +13,7 @@ then are `src/`, `src-tauri/` and the Vite/Node toolchain removed.
   visual tokens, behaviour, accessibility names and i18n (8 locales, RTL Arabic).
 - **Single source of truth**: config normalization, validation, scrcpy argument
   construction, audio policy, session state and localization live in
-  `openscrcpy-core` so the old backend and the new shell cannot drift.
+  `openscrcpy-core`.
 - **No flag/trust regressions**: allowlists in `validate`, URL host allowlists,
   SHA-256 verification for downloaded archives, redaction of diagnostics, and
   single-instance teardown behaviour are preserved.
@@ -25,45 +22,37 @@ then are `src/`, `src-tauri/` and the Vite/Node toolchain removed.
 ## Workspace layout
 
 ```
-Cargo.toml                     workspace root (excludes src-tauri)
+Cargo.toml                     workspace root
 crates/
-  openscrcpy-core/             UI-independent logic (no Tauri, no GPUI, no OS UI)
+  openscrcpy-core/             UI-independent logic (no GPUI, no OS UI)
   openscrcpy-platform/         host services: binaries, adb, sessions, download,
                                updates, events, Linux desktop integrations
   openscrcpy-gpui/             GPUI shell binary (openscrcpy)
-scripts/
-  extract-locales.mjs          src/i18n/locales/*.ts -> core/locales/*.json
+packaging/                     AppImage/macOS/Windows assets + updater.pub
+scripts/                       AppImage/macOS/Windows packaging and signing
 docs/GPUI-MIGRATION.md         this document
 docs/GPUI-OPTIONS-AUDIT.md   option-by-option audit + device capability gating
 docs/GPUI-COMPONENT-AUDIT.md component-by-component audit and refinements
 ```
 
-`src-tauri` remains a separate Cargo package and is excluded from the root
-workspace, so `cargo test` in `src-tauri` keeps using its own `Cargo.lock` while
-the workspace build stays independent.
-
 ### Crate responsibilities
 
 | Crate | Responsibility | Must not depend on |
 | --- | --- | --- |
-| `openscrcpy-core` | config shape + normalization (`camelCase` JSON), validation allowlists, audio fallback policy, scrcpy capabilities parsing, device capability parsing (SDK/encoders/cameras), mode/SDK gates, scrcpy argument builder, adb output parsers, render-driver detection, download/checksum helpers, log ring, notification policy, diagnostic redaction, i18n (locales embedded as JSON), session generation/window-position math, process timeout helpers | Tauri, GPUI, windowing, OS-specific UI |
-| `openscrcpy-platform` | adb/scrcpy process orchestration, session registry, audio/mic sink lifecycle (pactl), downloads and app update checks, event bus, tray (ksni), global shortcuts, notifications (notify-rust), opener, single instance, KWin Wayland bridge (D-Bus), platform window position/termination helpers | GPUI widgets; Svelte |
-| `openscrcpy-gpui` | theme tokens, layout, every screen/control, keyboard/focus handling, RTL layout, drag-and-drop, UI tests | Tauri APIs, Svelte |
+| `openscrcpy-core` | config shape + normalization (`camelCase` JSON), validation allowlists, audio fallback policy, scrcpy capabilities parsing, device capability parsing (SDK/encoders/cameras), mode/SDK gates, scrcpy argument builder, adb output parsers, render-driver detection, download/checksum helpers, log ring, notification policy, diagnostic redaction, i18n (locales embedded as JSON), session generation/window-position math, process timeout helpers | GPUI, windowing, OS-specific UI |
+| `openscrcpy-platform` | adb/scrcpy process orchestration, session registry, audio/mic sink lifecycle (pactl), downloads and app update checks, event bus, tray (ksni), global shortcuts, notifications (notify-rust), opener, single instance, KWin Wayland bridge (D-Bus), platform window position/termination helpers | GPUI widgets |
+| `openscrcpy-gpui` | theme tokens, layout, every screen/control, keyboard/focus handling, RTL layout, drag-and-drop, UI tests | — |
 
 ## Status snapshot
 
 Validated in the Rust 1.98.0 toolchain on Linux:
 
-- `cargo test --workspace`: **217 tests passing**
-  (127 core + 44 platform [40 unit + 4 mock-binary integration] + 46 GPUI
+- `cargo test --workspace`: **218 tests passing**
+  (127 core + 45 platform [41 unit + 4 mock-binary integration] + 46 GPUI
   UI/unit tests).
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 - `cargo check -p openscrcpy-gpui` (without test-support) and
   `cargo build -p openscrcpy-gpui`: compile cleanly.
-- `npm test`: 36 files / 209 tests (Svelte suite plus Rust/GPUI locale,
-  config-field, updater-key, IPC and version parity guards).
-- `node scripts/extract-locales.mjs --check`: generated Rust locale JSON is
-  byte-identical to the TypeScript locale sources (also checked in CI).
 - Automated mock environment without hardware: `crates/openscrcpy-platform/tests/mock_sessions.rs`
   plants fake `adb`/`scrcpy` executables and drives device discovery,
   connect/pair/shell/transfers, mirror session start/stop, start-failure
@@ -84,10 +73,8 @@ Validated in the Rust 1.98.0 toolchain on Linux:
 ### Core (`crates/openscrcpy-core`)
 
 - `config.rs` — `ScrcpyConfig` (49 persisted fields, camelCase wire shape,
-  lenient normalization mirroring `src/lib/config.ts` and Tauri `ScrcpyConfig`;
-  the Tauri reference struct covers 47 backend fields and omits the two UI-only
-  preferences `aspectRatioLock`/`rememberWindowPosition`, guarded by a parity
-  test).
+  lenient normalization; invalid persisted values are dropped on the trust
+  boundary).
 - `validate.rs` — allowlists and bounds for every value that becomes a process
   argument, external URL host allowlist, tray label validation.
 - `audio.rs` — audio codec/capture error classification, fallback chain.
@@ -108,17 +95,19 @@ Validated in the Rust 1.98.0 toolchain on Linux:
 - `storage.rs` — defensive storage helpers, window-position sanitation,
   diagnostic redaction, main-window geometry load/migrate/save,
   `KeyValueStore` trait + in-memory implementation.
-- `i18n.rs` — 8 locales extracted to JSON, deep-merge fallback to English,
-  placeholder formatting, RTL flag, locale detection from stored value/system tags.
+- `i18n.rs` — 8 JSON locale bundles under `crates/openscrcpy-core/locales/`,
+  deep-merge fallback to English, placeholder formatting, RTL flag, locale
+  detection from stored value/system tags. The bundles are the source of truth
+  (no extraction step) and a test enforces identical keys/placeholders across
+  all 8 files.
 - `terminal.rs` — shell-like `split_args`, output capping/truncation, filename
   sanitization/allowlists, xdotool shell-var parsing.
 - `models.rs` — wire-compatible payload structs (`SessionStatusEvent`, etc.) and
   mDNS/wireless helpers.
 - `process.rs` — timeout/capped-output subprocess helpers.
 
-Locale JSON files under `crates/openscrcpy-core/locales/` are generated from
-`src/i18n/locales/*.ts` and embedded with `include_str!`; re-run
-`node scripts/extract-locales.mjs` whenever a locale changes.
+Locale JSON files under `crates/openscrcpy-core/locales/` are embedded with
+`include_str!` and edited directly whenever a translation changes.
 
 ### Platform services (`crates/openscrcpy-platform`)
 
@@ -245,16 +234,16 @@ A component may move from **Partial** to **Done** in manual sign-off only when:
 
 - [ ] **Visual**: uses migrated design tokens (surfaces, borders, radii,
       typography, spacing, focus rings, dark mode, Linux chrome).
-- [x] **Behavioural**: every interaction in the Svelte component works,
-      including disabled/loading/error states, debounce timings and persistence keys.
+- [x] **Behavioural**: every interaction works, including
+      disabled/loading/error states, debounce timings and persistence keys.
 - [ ] **Accessibility**: accessible role/name/value on every control, full
       keyboard navigation (Tab/Shift+Tab/Enter/Space/Escape/arrows, RTL-aware
       horizontal arrows), visible focus, no focus trap leaks. (Roles/names are
       present; manual keyboard pass pending for modal surfaces.)
 - [x] **i18n**: strings come from `I18n` keys; layout uses logical direction
       (`LayoutDirection::global`), RTL flips globally for Arabic.
-- [x] **Platform**: workspace compiles on Linux; Linux-specific code gated;
-      no Tauri API calls in the GPUI path.
+- [x] **Platform**: workspace compiles on Linux, Windows and macOS;
+      Linux-specific code gated.
 - [x] **Tests**: core unit tests + GPUI headless tests for primary flows.
 
 ## Milestones
@@ -271,18 +260,16 @@ A component may move from **Partial** to **Done** in manual sign-off only when:
 5. **M4 — Native integrations** (implemented, live verification pending):
    tray + background mode, global shortcuts, notifications, file/folder
    pickers, opener, drag-and-drop, single-instance activation, KWin bridge.
-6. **M5 — Parity verification and cutover** (next): run the GPUI binary on
-   X11 and Wayland (KDE/GNOME), screenshot-diff against Svelte, finish known
-   gaps below, remove Tauri/Svelte/Vite/Node build steps and repackage release
-   artifacts around the GPUI binary.
+6. **M5 — Cutover** (done): native GPUI binary shipped on Linux, macOS and
+   Windows (v2.3.0). The Tauri/Svelte/Vite/Node/TypeScript tree and Nix legacy
+   package were removed; the repository is a Rust-only workspace.
 
-## Known gaps before cutover
+## Known gaps
 
-- **Update release pipeline**: resolved in 2.1.1 — `.github/workflows/gpui-release.yml`
-  builds and packages the GPUI AppImage on `v*` tags, signs it with the project
-  Minisign key (version-bound trusted comment) and publishes the AppImage,
-  `.AppImage.sig` and `SHA256SUMS.txt`. The legacy Tauri workflow is kept as a
-  manual `workflow_dispatch` only.
+- **Release pipeline**: `.github/workflows/gpui-release.yml` builds and
+  packages the GPUI app on `v*` tags for Linux (signed AppImage), macOS
+  (universal `.dmg`/`.zip`) and Windows (`.zip` + NSIS installer), and
+  publishes `SHA256SUMS.txt`.
 - **Window chrome**: client-side title bar with custom header + window
   controls is implemented via GPUI Kit `TitleBar`; GPUI falls back to server
   decorations (and hides the custom controls) on X11 sessions without a
@@ -294,28 +281,26 @@ A component may move from **Partial** to **Done** in manual sign-off only when:
   a focusable, keyboard-scrollable viewport; GPUI 0.3 does not expose an
   `aria-live` region, so polite log announcements still require a manual
   screen-reader pass.
-- **Legacy settings**: Tauri stored settings in WebKit `localStorage`; the GPUI
-  app uses `~/.local/share/openscrcpy/storage.json` (`FileStore`). Plan a
-  one-time import or accept a reset at cutover.
+- **Settings storage**: settings live in
+  `~/.local/share/openscrcpy/storage.json` (`FileStore`), which also serves
+  existing installations; there is no webview local storage anymore.
 - **Tooltip coverage**: many actions/switches have tooltips, but not every
-  slider/row from the Svelte tooltip set is wired yet.
+  slider/row has one wired yet.
 - **Live device/desktop verification**: tray host integration (ksni), global
   shortcuts on native Wayland, native notifications, drag-and-drop and
   `prompt_for_paths`, and real adb/scrcpy/mic sessions still need a desktop
   session with a connected device; the committed mock-binary integration suite
   covers adb/scrcpy orchestration, headless passes cover rendering,
   interactions, CSD and the KWin D-Bus bridge.
-- **Windows borderless drag**: the Tauri backend's `grab.rs`
-  (Ctrl+Alt+Shift+W drags the focused borderless mirror window on Windows) is
-  not ported to the GPUI platform crate yet; Linux remains the first target and
-  Windows still compiles without this shortcut.
+- **Windows borderless drag**: Ctrl+Alt+Shift+W drags the focused borderless
+  mirror window on Windows is not implemented in the GPUI platform crate yet;
+  Linux remains the first target and Windows compiles without this shortcut.
 - **Handler panic boundary**: GPUI catches panics during `Render` and shows the
   recovery card; a panic inside an event/message handler still terminates the
   process after writing a redacted crash report (render/export diagnostics now
   include a captured stack and platform user-agent).
-- **Update feed**: the GPUI updater checks the GitHub releases API; the legacy
-  `latest.json` manifest is only produced by the manual legacy Tauri release
-  workflow. A static-manifest fallback for API rate limits is not implemented.
+- **Update feed**: the GPUI updater checks the GitHub releases API; a
+  static-manifest fallback for API rate limits is not implemented.
 
 ## Known risks
 

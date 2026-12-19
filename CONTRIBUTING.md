@@ -7,82 +7,77 @@ By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 Security issues must be reported privately as described in
 [SECURITY.md](SECURITY.md), not in a public issue.
 
+OpenScrcpy is a Rust-only workspace: the native GPUI application lives in
+`crates/openscrcpy-gpui`, with shared logic in `crates/openscrcpy-core` and
+host services in `crates/openscrcpy-platform`. There is no webview, Node.js or
+TypeScript toolchain.
+
 ## Development setup
 
 ### Prerequisites
 
-- Node.js 22.12+ (Node 24 is what CI uses; `.nvmrc` pins it)
 - A stable Rust toolchain with `cargo`, `rustfmt` and `clippy`
-- The [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS
-
-On Debian/Ubuntu the Linux packages are:
+- Linux build dependencies (Debian/Ubuntu):
 
 ```bash
-sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file \
-  libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
-  libjavascriptcoregtk-4.1-dev libsoup-3.0-dev
+sudo apt-get install -y \
+  build-essential pkg-config libssl-dev \
+  libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+  libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xkb-dev \
+  libx11-dev libvulkan-dev \
+  libayatana-appindicator3-dev libasound2-dev
 ```
 
 ### Run it
 
 ```bash
-npm ci
-npm run tauri dev
+cargo run -p openscrcpy-gpui
 ```
 
-The frontend also runs in a plain browser with `npm run dev`, but the Tauri
-commands, device list and updater are unavailable there.
+### Package it
+
+```bash
+bash scripts/package-appimage.sh   # Linux AppImage
+bash scripts/package-macos.sh      # macOS universal .app/.zip/.dmg
+bash scripts/package-windows.sh    # Windows .zip + NSIS installer
+```
 
 ## Before opening a pull request
 
 Run the same gates as CI:
 
 ```bash
-npm run lint
-npm test
-npm run check:locales
-cargo fmt --all --check
+cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-(cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test)
-npm run tauri build -- --no-bundle
+cargo build --release --locked -p openscrcpy-gpui
 ```
-
-`npm run tauri build` (without `--no-bundle`) signs updater artifacts and needs
-`TAURI_SIGNING_PRIVATE_KEY`; use the `--no-bundle` form for a local check.
 
 ### What each check covers
 
 | Check | Command | Notes |
 | --- | --- | --- |
-| TypeScript + Svelte | `npm run lint` | `tsc --noEmit` and `svelte-check` |
-| Frontend + parity tests | `npm test` | Vitest + Testing Library, locale/config/updater/IPC parity guards |
-| Locale extraction | `npm run check:locales` | generated Rust JSON matches `src/i18n/locales/*.ts` |
-| Rust formatting | `cargo fmt --check` | run in the repository root and in `src-tauri/` |
-| Rust lints | `cargo clippy --all-targets -- -D warnings` | warnings are errors |
-| Rust tests | `cargo test` | GPUI workspace tests (including fake adb/scrcpy integration) plus `src-tauri/` reference tests |
-| IPC contract | `npm test` | every `invoke()` must be registered and every registered command used |
+| Rust formatting | `cargo fmt --all -- --check` | workspace-wide |
+| Rust lints | `cargo clippy --workspace --all-targets -- -D warnings` | warnings are errors |
+| Rust tests | `cargo test --workspace` | core + platform (fake adb/scrcpy integration) + GPUI headless tests |
+| Release build | `cargo build --release --locked -p openscrcpy-gpui` | verifies packaged binary compilation |
 
 ## Code conventions
 
-- The frontend uses Svelte 5 runes (`$state`, `$derived`, `$effect`) and strict
-  TypeScript. Keep new components accessible (labels, roles, keyboard support);
-  the accessibility tests render the main panels with axe.
-- User-facing strings belong in `src/i18n/locales/*.ts`. Add the key to **every**
-  locale; `src/i18n/locales.parity.test.ts` fails otherwise. Do not hardcode UI
-  text in English outside the locale files.
-- Rust commands live in `src-tauri/src/`. Register a new command in the
-  `generate_handler!` list in `lib.rs` and call it through `invoke()` from the
-  frontend, otherwise the IPC contract test fails.
-- Validate values that become process arguments in `src-tauri/src/validate.rs`.
-  The webview is not a trust boundary: treat persisted state and IPC payloads as
-  untrusted.
-- Tauri merges `tauri.<platform>.conf.json` with JSON Merge Patch (RFC 7386),
-  so arrays are **replaced**, not merged. `tauri.linux.conf.json` therefore
-  repeats the full `app.windows` object when it overrides `decorations`; keep
-  the two files in sync when the main window changes.
-- Do not commit downloaded binaries, `dist/`, `node_modules/`, `artifacts/` or
-  signing keys. `.gitignore` covers the generated paths.
+- UI code lives in `crates/openscrcpy-gpui/src/` (views, widgets, theme, app
+  state). Keep controls accessible (labels, roles, keyboard support) and
+  preserve the classic compact layout.
+- User-facing strings belong in `crates/openscrcpy-core/locales/*.json`. Add
+  the key to **all 8 locale files**; the core i18n test checks key and
+  placeholder parity. Do not hardcode UI text in English outside the locale
+  files.
+- Shared config, validation, capability and session logic lives in
+  `crates/openscrcpy-core/src/`.
+- Validate values that become process arguments in
+  `crates/openscrcpy-core/src/validate.rs`; treat persisted state and device
+  output as untrusted.
+- Do not commit downloaded binaries, `dist/`, `target/` or signing keys.
+  `.gitignore` covers the generated paths.
 - Keep commits focused and use an imperative, scoped subject, e.g.
   `fix(mirror): keep the window on screen after a monitor change`.
 

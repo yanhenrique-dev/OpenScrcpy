@@ -2,8 +2,8 @@
 
 This audit reviewed every user-facing connection option in the native GPUI
 shell against the argument builder (`openscrcpy-core::session`), the validation
-allowlists (`openscrcpy-core::validate`), the scrcpy 5.1 server requirements and
-the legacy Svelte reference. Every option now either:
+allowlists (`openscrcpy-core::validate`) and the scrcpy 5.1 server requirements.
+Every option now either:
 
 1. has a validated value that reaches scrcpy as a typed argument;
 2. is hidden/disabled when the selected phone or installed scrcpy cannot use
@@ -94,7 +94,7 @@ before spawning.
 | Camera torch | `--camera-torch` | host `camera-torch` | fixed: hidden on older builds |
 | Camera zoom | 1..10 validator (slider 1..5); `--camera-zoom=` | host `camera-zoom` AND camera reports zoom range > 1; clamped to selected camera max | fixed: hidden for fixed-zoom lenses, value clamped |
 | Camera mic sink (Linux) | PULSE sink env | Linux AND audio enabled AND device/host audio available | fixed: hidden when audio unavailable |
-| Camera high-speed / facing | config accepted for compatibility; `--camera-high-speed`, `--camera-facing` | host flags; stripped when unsupported; not exposed in UI (Svelte parity) | documented legacy fields |
+| Camera high-speed / facing | config accepted for compatibility; `--camera-high-speed`, `--camera-facing` | host flags; stripped when unsupported; not exposed in UI | documented legacy fields |
 
 ### Desktop / virtual display
 
@@ -190,8 +190,7 @@ async replies cannot overwrite newer state. Details and residual notes are in
   config range normalization and custom-path validation were hardened in the
   2026-12-18 component audit (see `docs/GPUI-COMPONENT-AUDIT.md`).
 - Legacy persisted `cameraFacing`/`cameraHighSpeed` fields stay in the config
-  schema for Svelte parity; they are not exposed in GPUI and are stripped when
-  the host binary lacks the flags.
-- The legacy Tauri/Svelte reference shell remains in the repository until
-  cutover; this audit and capability UI target the active native GPUI shell and
-  the shared core/platform crates used by it.
+  schema for upgrade compatibility; they are not exposed in GPUI and are
+  stripped when the host binary lacks the flags.
+- This audit and capability UI target the native GPUI shell and the shared
+  core/platform crates; the legacy Tauri/Svelte tree was removed at cutover.

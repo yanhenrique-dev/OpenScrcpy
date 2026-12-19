@@ -2,12 +2,11 @@ name: GPUI CI
 
 on:
   push:
-    branches: [ main, feat/gpui-native ]
+    branches: [ main ]
     paths:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'crates/**'
-      - 'src/i18n/locales/**'
       - 'scripts/**'
       - 'packaging/**'
       - '.github/workflows/gpui-ci.yml'
@@ -17,7 +16,6 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'crates/**'
-      - 'src/i18n/locales/**'
       - 'scripts/**'
       - 'packaging/**'
       - '.github/workflows/gpui-ci.yml'
@@ -64,20 +62,6 @@ jobs:
             libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xkb-dev \
             libx11-dev libvulkan-dev \
             libayatana-appindicator3-dev libasound2-dev
-
-      - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
-
-      - name: Check generated locale files
-        run: node scripts/extract-locales.mjs --check
-
-      - name: Install Node dependencies
-        run: npm ci
-
-      - name: Frontend and version-parity tests
-        run: npm test
 
       - name: Check Rust formatting
         run: cargo fmt --all --check

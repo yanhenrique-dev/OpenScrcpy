@@ -1,6 +1,5 @@
-//! Design tokens migrated from `src/index.css` and applied to GPUI's global
-//! component theme so both the custom views and GPUI Kit controls follow the
-//! same palette.
+//! Design tokens applied to GPUI's global component theme so both the custom
+//! views and GPUI Kit controls follow the same palette.
 
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
 use gpui_kit::*;
@@ -42,7 +41,7 @@ fn c(hex: u32) -> Hsla {
 pub fn tokens(cx: &App) -> Tokens {
     let dark = cx.theme().mode.is_dark();
     if dark {
-        // Dark tokens match the color-mix() results in src/index.css.
+        // Dark-mode semantic tokens.
         Tokens {
             primary: c(0x3B5CF6),
             accent_text: c(0x8FA6FF),

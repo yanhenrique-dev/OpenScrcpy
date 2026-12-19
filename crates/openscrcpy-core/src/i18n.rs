@@ -1,8 +1,8 @@
-//! Localization backed by the same locale JSON extracted from the Svelte app.
+//! Localization backed by JSON bundles embedded from `locales/`.
 //!
 //! Every non-English bundle is deep-merged over the English base at load time,
 //! so a missing or empty translation falls back to English; a missing key
-//! falls back to the key itself, matching `src/i18n/state.svelte.ts`.
+//! falls back to the key itself.
 
 use std::sync::OnceLock;
 
@@ -59,8 +59,7 @@ impl Locale {
         }
     }
 
-    /// Maps a BCP-47 system locale tag to a supported bundle, following the
-    /// same cascade as the Svelte `detectInitialLocale`.
+    /// Maps a BCP-47 system locale tag to a supported bundle.
     pub fn from_system_tag(tag: &str) -> Option<Self> {
         let lower = tag.to_lowercase();
         if lower.is_empty() {
