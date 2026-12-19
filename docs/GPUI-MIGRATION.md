@@ -1,7 +1,7 @@
 # OpenScrcpy — native GPUI architecture
 
-OpenScrcpy is a native Rust desktop application built on **GPUI Kit 0.10.0**
-(`gpui-kit = "=0.10.0"`, edition 2024). The original Tauri 2 + Svelte 5 shell
+OpenScrcpy is a native Rust desktop application built on **GPUI Kit 1.0.0**
+(`gpui-kit = "=1.0.0"`, official GPUI 0.3.0 backend, edition 2024, Rust 1.100+). The original Tauri 2 + Svelte 5 shell
 and its Vite/Node/TypeScript toolchain were removed after the native cutover;
 the repository is now a Rust-only workspace.
 
@@ -17,7 +17,7 @@ the repository is now a Rust-only workspace.
 - **No flag/trust regressions**: allowlists in `validate`, URL host allowlists,
   SHA-256 verification for downloaded archives, redaction of diagnostics, and
   single-instance teardown behaviour are preserved.
-- GPUI Kit is pinned to `=0.10.0` even though 1.0.0 exists on crates.io.
+- GPUI Kit is pinned to the stable `=1.0.0` release (official GPUI 0.3.0 backend). `open_window` is asynchronous and wrapped in a foreground task in `main.rs`; tests use synchronous `TestAppContext` windows wrapped in `base::Root`.
 
 ## Workspace layout
 
@@ -45,10 +45,10 @@ docs/GPUI-COMPONENT-AUDIT.md component-by-component audit and refinements
 
 ## Status snapshot
 
-Validated in the Rust 1.98.0 toolchain on Linux:
+Validated in the Rust 1.100.0 toolchain on Linux:
 
-- `cargo test --workspace`: **231 tests passing**
-  (132 core + 46 platform [42 unit + 4 mock-binary integration] + 53 GPUI
+- `cargo test --workspace`: **232 tests passing**
+  (132 core + 46 platform [42 unit + 4 mock-binary integration] + 54 GPUI
   UI/unit tests).
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 - `cargo check -p openscrcpy-gpui` (without test-support) and
@@ -129,7 +129,9 @@ Locale JSON files under `crates/openscrcpy-core/locales/` are embedded with
   and `status_ok` from the original palette, `border = border_base`). They are
   applied to GPUI's component theme (`Theme::change` + semantic overrides);
   `theme.colors.info` is wired to the original `status_info` token so GPUI Kit
-  tags/alerts stay inside the same palette.
+  tags/alerts stay inside the same palette. `theme.colors.input` is also
+  mapped to `border_base` so the built-in GPUI Kit input/default-button border
+  is visible, and `link`/`link_hover`/`link_active` follow the accent palette.
 - `capability_policy.rs` — device/scrcpy capability policy extracted from
   `app.rs`: mode/audio/codec/source availability, persisted-config
   reconciliation, effective config for spawning and capability-aware option
@@ -156,7 +158,12 @@ Locale JSON files under `crates/openscrcpy-core/locales/` are embedded with
   desktop/mic panels, performance grid, bitrate/zoom sliders, start/stop),
   `log_panel.rs` (console, copy/clear/report/expand, terminal input),
   `behavior.rs` (app behavior, session behavior, shortcuts), `overlays.rs`
-  (alert host, onboarding, pairing, settings popover, help/about).
+  (alert host, onboarding, pairing, settings popover, help/about). Buttons use
+  GPUI Kit `Button` variants consistently: default bordered buttons for neutral
+  actions, `primary`/`danger` for main actions, `outline` + `ButtonGroup` for
+  the USB/Wi-Fi transport switch, `link` for external links, `ghost` for
+  toolbar icon actions, `small`/`compact` sizes and `IconName` icons that
+  inherit the button size and color.
 - `main.rs` — app entry, single-instance guard, window geometry restore/save,
   global shortcuts, background-mode minimize-on-close, teardown on exit.
 - `tests.rs` — GPUI headless tests for tabs, searchable combobox selection,

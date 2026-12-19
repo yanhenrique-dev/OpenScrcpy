@@ -4,6 +4,7 @@ description = "Native GPUI shell for OpenScrcpy"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
@@ -26,4 +27,4 @@ default = []
 test-support = ["gpui-kit/test-support"]
 
 [dev-dependencies]
-gpui-kit = { version = "=0.10.0", features = ["component", "test-support"] }
+gpui-kit = { version = "=1.0.0", features = ["component", "test-support"] }

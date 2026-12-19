@@ -1505,13 +1505,13 @@ impl AppView {
     }
 
     /// True when the tray is enabled and currently registered, so closing the
-    /// window can safely minimize it instead of quitting.
+    /// window can safely hide it to the tray instead of quitting.
     pub fn background_active(&self) -> bool {
         self.background_mode && self.tray.is_visible()
     }
 
-    /// Brings the main window back from the tray (including unminimizing it)
-    /// and focuses it.
+    /// Brings the main window back from the tray (including unminimizing it
+    /// and restoring its taskbar entry) and focuses it.
     pub fn present_window(&mut self, cx: &mut Context<Self>) {
         if let Some(handle) = self.window_handle {
             let _ = handle.update(cx, |_, window, _| {
@@ -1519,15 +1519,19 @@ impl AppView {
             });
         }
         #[cfg(target_os = "linux")]
-        openscrcpy_platform::kwin::present(std::process::id());
+        openscrcpy_platform::main_window::restore(std::process::id());
         cx.activate(true);
     }
 
-    /// Handles the custom title bar close button: minimizes to the tray when
-    /// background mode is enabled, otherwise persists state and closes.
+    /// Handles the custom title bar close button: hides the window to the tray
+    /// (removing it from the taskbar) when background mode is enabled,
+    /// otherwise persists state and closes.
     pub fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.background_active() {
+            crate::save_main_window_geometry(&self.store, window);
             window.minimize_window();
+            #[cfg(target_os = "linux")]
+            openscrcpy_platform::main_window::hide(std::process::id());
             return;
         }
         self.persist_config();

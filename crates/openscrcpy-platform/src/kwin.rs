@@ -52,11 +52,16 @@ impl PositionServer {
     }
 }
 
+/// True for a KDE Plasma session (Wayland or X11), where KWin exposes its
+/// scripting interface over D-Bus.
+pub(crate) fn is_kde() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP")
+        .is_ok_and(|value| value.to_ascii_lowercase().contains("kde"))
+}
+
 /// True only for a KDE Wayland session.
-fn is_kwin_wayland() -> bool {
-    let kde = std::env::var("XDG_CURRENT_DESKTOP")
-        .is_ok_and(|value| value.to_ascii_lowercase().contains("kde"));
-    kde && std::env::var_os("WAYLAND_DISPLAY").is_some()
+pub(crate) fn is_kwin_wayland() -> bool {
+    is_kde() && std::env::var_os("WAYLAND_DISPLAY").is_some()
 }
 
 /// Starts the position service once per process. Non-fatal.
@@ -204,11 +209,32 @@ pub fn recenter(pid: u32) {
     });
 }
 
-/// Brings the application's main window back from a minimized state and
-/// focuses it. Wayland does not expose `unminimize()` through GPUI 0.3, so on
-/// KDE Wayland the compositor scripting API does it directly.
+/// Hides the application's main window from the taskbar, pager and window
+/// switcher while keeping the process and its tray icon alive. Wayland has no
+/// protocol for a client to skip the taskbar, so KDE Wayland uses the KWin
+/// scripting API directly.
+pub fn hide(pid: u32) {
+    if pid == 0 || !is_kde() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_millis());
+        let name = format!("openscrcpy-hide-{pid}-{stamp}");
+        if run_script(&name, &hide_script(pid)) {
+            std::thread::sleep(Duration::from_secs(2));
+            unload_script(&name);
+        }
+    });
+}
+
+/// Brings the application's main window back from a hidden/minimized state,
+/// clearing the taskbar/pager/switcher skips and focusing it. Wayland does not
+/// expose `unminimize()` through GPUI 0.3, so on KDE Wayland the compositor
+/// scripting API does it directly.
 pub fn present(pid: u32) {
-    if pid == 0 || !is_kwin_wayland() {
+    if pid == 0 || !is_kde() {
         return;
     }
     std::thread::spawn(move || {
@@ -309,16 +335,59 @@ fn recenter_script(pid: u32) -> String {
     )
 }
 
+fn hide_script(pid: u32) -> String {
+    format!(
+        r#"(function () {{
+    var target = {pid};
+    var kwin6 = typeof workspace.windowList === "function";
+    function hideWindow(w) {{
+        w.skipTaskbar = true;
+        w.skipPager = true;
+        w.skipSwitcher = true;
+        w.minimized = true;
+    }}
+    var wins = kwin6 ? workspace.windowList() : workspace.clientList();
+    for (var i = 0; i < wins.length; i++) {{
+        if (wins[i].pid === target) {{
+            hideWindow(wins[i]);
+            return;
+        }}
+    }}
+    workspace.windowAdded.connect(function (w) {{
+        if (w.pid === target) {{
+            hideWindow(w);
+        }}
+    }});
+}})();
+"#
+    )
+}
+
 fn present_script(pid: u32) -> String {
     format!(
         r#"(function () {{
     var target = {pid};
+    var kwin6 = typeof workspace.windowList === "function";
     function presentWindow(w) {{
+        w.skipTaskbar = false;
+        w.skipPager = false;
+        w.skipSwitcher = false;
+        if (!w.onAllDesktops && workspace.currentDesktop) {{
+            if (kwin6) {{
+                w.desktops = [workspace.currentDesktop];
+            }} else {{
+                w.desktop = workspace.currentDesktop;
+            }}
+        }}
         w.minimized = false;
-        workspace.activeWindow = w;
+        if (kwin6) {{
+            workspace.activeWindow = w;
+        }} else {{
+            workspace.activeClient = w;
+        }}
         return true;
     }}
-    var wins = workspace.windowList();
+    var wins = kwin6 ? workspace.windowList() : workspace.clientList();
     for (var i = 0; i < wins.length; i++) {{
         if (wins[i].pid === target) {{
             presentWindow(wins[i]);
@@ -351,9 +420,20 @@ mod tests {
         let body = recenter_script(1234);
         assert!(body.contains("workspace.clientArea(KWin.PlacementArea, w)"));
         assert!(body.contains("workspace.activeWindow = w"));
+        let body = hide_script(1234);
+        assert!(body.contains("var target = 1234;"));
+        assert!(body.contains("w.skipTaskbar = true;"));
+        assert!(body.contains("w.skipPager = true;"));
+        assert!(body.contains("w.skipSwitcher = true;"));
+        assert!(body.contains("w.minimized = true;"));
+        assert!(body.contains("workspace.clientList()"));
         let body = present_script(1234);
         assert!(body.contains("var target = 1234;"));
+        assert!(body.contains("w.skipTaskbar = false;"));
+        assert!(body.contains("w.skipPager = false;"));
+        assert!(body.contains("w.skipSwitcher = false;"));
         assert!(body.contains("w.minimized = false;"));
         assert!(body.contains("workspace.activeWindow = w;"));
+        assert!(body.contains("workspace.activeClient = w;"));
     }
 }

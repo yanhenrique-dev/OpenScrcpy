@@ -20,14 +20,6 @@ use crate::views::header::localized_status_message;
 use crate::views::sidebar::render_pairing_modal;
 use crate::widgets::{caption_text, label_text, modal_title};
 
-fn color_mode_icon(mode: ColorMode) -> IconName {
-    match mode {
-        ColorMode::Light => IconName::Sun,
-        ColorMode::Dark => IconName::Moon,
-        ColorMode::System => IconName::Monitor,
-    }
-}
-
 fn color_mode_key(mode: ColorMode) -> &'static str {
     match mode {
         ColorMode::Light => "header.colorModes.light",
@@ -130,15 +122,15 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
             .id("settings-menu")
             .test_support()
             .absolute()
-            .top(px(46.))
+            .top(px(54.))
             .inset_e(px(16.), cx)
             .w(px(340.))
-            .max_h(relative(0.9))
+            .max_h(relative(0.86))
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap_3()
-            .p_3()
+            .gap_4()
+            .p_4()
             .bg(t.bg_surface)
             .border_1()
             .border_color(t.border_base)
@@ -148,27 +140,10 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
             .role(Role::Dialog)
             .aria_label(view.tr("header.settings"));
 
-        // Theme / color mode: animated light/dark switch plus System mode.
+        // Theme / color mode: animated light/dark switch.
         let effective_dark = cx.theme().mode.is_dark();
         let mode_label = view.tr(color_mode_key(view.color_mode));
         let switch_label = format!("{}: {mode_label}", view.tr("header.colorModes.label"));
-        let system_label = view.tr(color_mode_key(ColorMode::System));
-        let system_active = view.color_mode == ColorMode::System;
-        let mut system_button = Button::new("color-mode-system")
-            .small()
-            .compact()
-            .icon(Icon::new(color_mode_icon(ColorMode::System)).size(px(13.)))
-            .label(system_label.clone())
-            .accessibility_label(system_label)
-            .toggled(system_active)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.set_color_mode(ColorMode::System, cx);
-            }));
-        system_button = if system_active {
-            system_button.primary().selected(true)
-        } else {
-            system_button.ghost()
-        };
         let theme_switch = {
             let view_handle = cx.entity().downgrade();
             ThemeSwitch::new("theme-switch", effective_dark, switch_label).on_toggle(
@@ -189,19 +164,12 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                 .flex_row_dir(cx)
                 .items_center()
                 .justify_between()
-                .gap_2()
+                .gap_3()
                 .child(settings_section_label(
                     view.tr("header.colorModes.label"),
                     t,
                 ))
-                .child(
-                    div()
-                        .flex_row_dir(cx)
-                        .items_center()
-                        .gap_2()
-                        .child(theme_switch)
-                        .child(system_button),
-                ),
+                .child(theme_switch),
         );
 
         // scrcpy engine status + actions.
@@ -271,12 +239,11 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
             .flex_row_dir(cx)
             .items_center()
             .justify_flex_end()
-            .gap_1()
+            .gap_2()
             .child(
                 Button::new("engine-select-folder")
-                    .ghost()
                     .small()
-                    .icon(Icon::new(IconName::FolderOpen))
+                    .icon(IconName::FolderOpen)
                     .tooltip(select_folder.clone())
                     .accessibility_label(select_folder)
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -287,9 +254,8 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
             )
             .child(
                 Button::new("engine-reset-path")
-                    .ghost()
                     .small()
-                    .icon(Icon::new(IconName::RefreshCcw))
+                    .icon(IconName::RefreshCcw)
                     .tooltip(reset_path.clone())
                     .accessibility_label(reset_path)
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -300,9 +266,8 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
             )
             .child(
                 Button::new("engine-help")
-                    .ghost()
                     .small()
-                    .icon(Icon::new(IconName::CircleQuestionMark))
+                    .icon(IconName::CircleQuestionMark)
                     .tooltip(setup_help.clone())
                     .accessibility_label(setup_help)
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -314,9 +279,8 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
             )
             .child(
                 Button::new("engine-about")
-                    .ghost()
                     .small()
-                    .icon(Icon::new(IconName::Info))
+                    .icon(IconName::Info)
                     .tooltip(about_title.clone())
                     .accessibility_label(about_title)
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -336,9 +300,9 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
             .flex_col()
             .gap_2()
             .child(settings_section_label(view.tr("header.languageLabel"), t));
-        let mut rows = div().flex().flex_col().gap_1();
+        let mut rows = div().flex().flex_col().gap_2();
         for pair in locales.chunks(2) {
-            let mut row = div().flex_row_dir(cx).items_center().gap_1();
+            let mut row = div().flex_row_dir(cx).items_center().gap_2();
             for (locale, label) in pair {
                 let selected = view.i18n.locale() == *locale;
                 let locale = *locale;
@@ -350,11 +314,9 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                         .label(label.clone())
                         .accessibility_label(label.clone())
                         .toggled(selected);
-                button = if selected {
-                    button.primary().selected(true)
-                } else {
-                    button.secondary()
-                };
+                if selected {
+                    button = button.primary().selected(true);
+                }
                 row = row.child(div().flex_1().min_w_0().child(button.on_click(cx.listener(
                     move |this, _, window, cx| {
                         this.set_locale(locale, window, cx);
@@ -456,7 +418,7 @@ fn add_onboarding_overlay(
             ));
             panel = panel.child(
                 Button::new("onboarding-releases")
-                    .ghost()
+                    .link()
                     .label(view.tr("onboarding.githubReleases"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         let _ = openscrcpy_platform::binaries::open_external_url(
@@ -483,7 +445,6 @@ fn add_onboarding_overlay(
                 .border_color(t.border_base)
                 .child(
                     Button::new("onboarding-close")
-                        .ghost()
                         .label(view.tr("common.cancel"))
                         .on_click(cx.listener(|this, _, _, cx| this.complete_onboarding(cx))),
                 )
@@ -590,7 +551,6 @@ fn add_help_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Context
                 .gap_2()
                 .child(
                     Button::new("help-releases")
-                        .secondary()
                         .label(view.tr("header.manualStep1Link"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             let _ = openscrcpy_platform::binaries::open_external_url(
@@ -639,7 +599,6 @@ fn add_about_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                     .child(caption_text(format!("OpenScrcpy V{}", view.app_version), t))
                     .child(
                         Button::new("about-check-update")
-                            .ghost()
                             .compact()
                             .label(check_label)
                             .disabled(checking_update)
@@ -656,7 +615,6 @@ fn add_about_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                 .gap_2()
                 .child(
                     Button::new("about-repository")
-                        .secondary()
                         .label(view.tr("header.aboutRepository"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             let _ = openscrcpy_platform::binaries::open_external_url(
@@ -668,7 +626,6 @@ fn add_about_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                 )
                 .child(
                     Button::new("about-releases")
-                        .secondary()
                         .label(view.tr("header.aboutReleases"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             let _ = openscrcpy_platform::binaries::open_external_url(
@@ -680,7 +637,6 @@ fn add_about_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                 )
                 .child(
                     Button::new("about-donate")
-                        .secondary()
                         .label(view.tr("header.aboutDonate"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             let _ = openscrcpy_platform::binaries::open_external_url(
@@ -781,21 +737,18 @@ fn add_alert_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                     .clone()
                     .unwrap_or_else(|| view.tr("common.cancel"));
                 let cancel_action = alert.cancel_action.clone();
-                buttons = buttons.child(
-                    Button::new("alert-cancel")
-                        .secondary()
-                        .label(label)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if this.is_updating_app {
-                                this.cancel_app_update(cx);
-                            } else if let Some(action) = cancel_action.clone() {
-                                this.run_alert_action(action, cx);
-                            } else {
-                                this.close_alert();
-                                cx.notify();
-                            }
-                        })),
-                );
+                buttons = buttons.child(Button::new("alert-cancel").label(label).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        if this.is_updating_app {
+                            this.cancel_app_update(cx);
+                        } else if let Some(action) = cancel_action.clone() {
+                            this.run_alert_action(action, cx);
+                        } else {
+                            this.close_alert();
+                            cx.notify();
+                        }
+                    }),
+                ));
             }
             if alert.progress.is_none() {
                 if let Some(label) = &alert.secondary_label
@@ -804,7 +757,6 @@ fn add_alert_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                     let action = action.clone();
                     buttons = buttons.child(
                         Button::new("alert-secondary")
-                            .secondary()
                             .label(label.clone())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.run_alert_action(action.clone(), cx);
