@@ -1,4 +1,4 @@
-# 📖 OpenScrcpy 2.3 - User Guide
+# 📖 OpenScrcpy 2.4 - User Guide
 
 This guide provides everything you need to know to get started with OpenScrcpy, from initial setup to advanced feature usage.
 

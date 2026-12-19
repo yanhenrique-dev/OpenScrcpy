@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing tag to build and publish (for example v2.3.0)'
+        description: 'Existing tag to build and publish (for example v2.4.0)'
         required: true
 
 permissions:
