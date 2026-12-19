@@ -4,14 +4,14 @@
 
 # OpenScrcpy
 
-**Control your Android device from a native Linux desktop app. Mirror the screen, use the phone as a webcam, open a virtual display, or route its microphone.**
+**Control your Android device from a native desktop app. Mirror the screen, use the phone as a webcam, open a virtual display, or route its microphone.**
 
 [![GPUI Workspace CI](https://github.com/yanhenrique-dev/OpenScrcpy/actions/workflows/gpui-ci.yml/badge.svg)](https://github.com/yanhenrique-dev/OpenScrcpy/actions/workflows/gpui-ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/yanhenrique-dev/OpenScrcpy?sort=semver)](https://github.com/yanhenrique-dev/OpenScrcpy/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Linux%20x86__64-lightgrey)](#installation)
+[![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey)](#installation)
 
-`Linux x86_64` · `Rust + GPUI` · `AppImage` · `scrcpy/adb`
+`Linux x86_64` · `macOS universal` · `Windows x64` · `Rust + GPUI` · `scrcpy/adb`
 
 [![Donate on Liberapay](https://img.shields.io/liberapay/goal/mryofc.svg?logo=liberapay)](https://pt.liberapay.com/mryofc/)
 
@@ -63,29 +63,39 @@ Wireless debugging also requires Android 11+.
 
 ## Requirements
 
-- **Linux x86_64** with a working desktop session (X11 or Wayland) and Vulkan/OpenGL drivers. Releases are distributed as an AppImage.
+- **Linux x86_64**, **macOS 11+** (universal Intel/Apple Silicon) or **Windows 10/11 x64**.
 - **Android device** with **USB debugging** enabled; **Wireless debugging** for Wi-Fi pairing.
 - **`adb` and `scrcpy`** — OpenScrcpy downloads verified builds for you, or you can select a custom folder in Settings.
-- Optional host tools: `xdotool` for window position tracking on X11, `pactl`/`parec` for the microphone bridge and level meter (Linux audio), and the Ayatana AppIndicator library for the tray icon. On KDE Plasma Wayland, window tracking uses KWin's scripting interface directly.
+- Optional host tools: `xdotool` for window position tracking on Linux X11, `pactl`/`parec` for the microphone bridge and level meter on Linux audio, and the Ayatana AppIndicator library for the Linux tray icon. On KDE Plasma Wayland, window tracking uses KWin's scripting interface directly. Windows uses native Win32 window APIs and macOS uses System Events/Accessibility permissions.
+- Platform notes: the Linux build is the most complete (tray/background mode, global recenter shortcut, virtual microphone and signed in-app AppImage updates). Windows and macOS builds provide the full capture/control UI and device orchestration; tray, virtual microphone and automatic in-app replacement remain Linux-only for now.
 
 ---
 
 ## Installation
 
-### AppImage (recommended)
+### Prebuilt releases
 
-1. Download the latest release from [Releases](https://github.com/yanhenrique-dev/OpenScrcpy/releases):
-   - `OpenScrcpy_<version>_amd64.AppImage`
-   - `OpenScrcpy_<version>_amd64.AppImage.sig` (Minisign signature)
-   - `SHA256SUMS.txt`
-2. Make it executable and run it:
+Download from [Releases](https://github.com/yanhenrique-dev/OpenScrcpy/releases):
+
+| Platform | Assets | Notes |
+| --- | --- | --- |
+| **Linux x86_64** | `OpenScrcpy_<version>_amd64.AppImage`, `.AppImage.sig` | Minisign-signed and supported by in-app updates |
+| **macOS 11+ universal** | `OpenScrcpy_<version>_macos-universal.dmg`, `.zip` | Ad-hoc signed, not notarized; Gatekeeper may warn on first open |
+| **Windows 10/11 x64** | `OpenScrcpy_<version>_windows-x64-setup.exe`, `.zip` | Installer/portable build; unsigned, SmartScreen may warn |
+| **All** | `SHA256SUMS.txt` | Verify downloaded artifacts |
+
+Linux:
 
 ```bash
 chmod +x OpenScrcpy_<version>_amd64.AppImage
 ./OpenScrcpy_<version>_amd64.AppImage
 ```
 
-In-app updates download the next signed AppImage, verify the version-bound Minisign signature and restart automatically.
+macOS: open the `.dmg`, drag **OpenScrcpy** to Applications, and allow it in **System Settings → Privacy & Security** if Gatekeeper blocks the first launch. If you use window-position memory/recenter, grant **Accessibility/Automation** permission for System Events.
+
+Windows: run `OpenScrcpy_<version>_windows-x64-setup.exe` (per-user install with Start Menu/Desktop shortcuts) or extract the portable `.zip` and run `openscrcpy.exe`. If SmartScreen warns, choose **More info → Run anyway**.
+
+The Linux AppImage supports in-app updates: the app downloads the next signed AppImage, verifies the version-bound Minisign signature and restarts automatically. On macOS and Windows, download new releases manually from the releases page.
 
 ### Build from source
 
@@ -112,13 +122,16 @@ cargo build --release -p openscrcpy-gpui
 ./target/release/openscrcpy
 ```
 
-Package the AppImage:
+Packaging scripts (each builds what it needs and writes into `dist/`):
 
 ```bash
+# Linux AppImage
 bash scripts/package-appimage.sh
+# macOS universal .app/.zip/.dmg (requires macOS)
+bash scripts/package-macos.sh
+# Windows .zip + NSIS installer (requires Windows/Git Bash + NSIS)
+bash scripts/package-windows.sh
 ```
-
-The packaging script expects the release binary in `target/release/openscrcpy` and produces the artifacts under `dist/`.
 
 > The repository also keeps the legacy Tauri 2 + Svelte shell (`src/`, `src-tauri/`, and the `flake.nix`) as the behavioural reference during the migration. The active application, tests and releases target the native GPUI shell in `crates/openscrcpy-gpui`.
 
@@ -171,7 +184,7 @@ UI changes follow the always-loaded skill in `.opencode/skills/ui-refinement/SKI
 
 ### Updates and releases
 
-Pushing a `vX.Y.Z` tag triggers `.github/workflows/gpui-release.yml`, which checks formatting/lints/tests and version consistency, builds the native GPUI AppImage, signs it with the project Minisign key (version-bound trusted comment), validates checksums and publishes the release assets. The GPUI updater reads the GitHub releases API, verifies the signature and atomically replaces the AppImage.
+Pushing a `vX.Y.Z` tag triggers `.github/workflows/gpui-release.yml`, which checks formatting/lints/tests and version consistency, then builds the native GPUI app on Linux, macOS and Windows in parallel. The Linux AppImage is signed with the project Minisign key (version-bound trusted comment); macOS and Windows builds are packaged as universal `.dmg`/`.zip` and x64 installer/`.zip`. A final publish job collects every artifact, generates a unified `SHA256SUMS.txt` and creates the GitHub release. `GPUI CI` runs the workspace test/lint/build matrix on all three platforms. The Linux updater reads the GitHub releases API, verifies the signature and atomically replaces the AppImage.
 
 The app version must stay aligned across `package.json`, `package-lock.json`, `Cargo.toml`, `Cargo.lock`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock`; `scripts/__tests__/version-consistency.test.ts` enforces it. See [docs/RELEASING.md](docs/RELEASING.md) for the full process.
 

@@ -126,6 +126,24 @@ jobs:
       - name: Build release GPUI shell
         run: cargo build --release --locked -p openscrcpy-gpui
 
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
+            choco install nsis --no-progress -y
+          }
+
+      - name: Package Windows zip and installer
+        shell: bash
+        run: bash scripts/package-windows.sh
+
+      - name: Verify Windows artifacts
+        shell: bash
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test -s "dist/OpenScrcpy_${VERSION}_windows-x64.zip"
+          test -s "dist/OpenScrcpy_${VERSION}_windows-x64-setup.exe"
+
   macos:
     name: macOS workspace
     runs-on: macos-latest
@@ -158,5 +176,12 @@ jobs:
       - name: Test workspace
         run: cargo test --workspace
 
-      - name: Build release GPUI shell
-        run: cargo build --release --locked -p openscrcpy-gpui
+      - name: Package macOS universal app
+        run: bash scripts/package-macos.sh
+
+      - name: Verify macOS artifacts
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test -s "dist/OpenScrcpy_${VERSION}_macos-universal.dmg"
+          test -s "dist/OpenScrcpy_${VERSION}_macos-universal.zip"
+          file "dist/macos-stage/OpenScrcpy.app/Contents/MacOS/openscrcpy" | grep -q "Mach-O universal binary"

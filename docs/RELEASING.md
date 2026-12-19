@@ -1,10 +1,14 @@
 # Releasing OpenScrcpy
 
-The active Linux release path is tag-driven: pushing a `vX.Y.Z` tag runs
+The active release path is tag-driven: pushing a `vX.Y.Z` tag runs
 `.github/workflows/gpui-release.yml`, which checks formatting/lints/tests and
-the tag/version match, builds the native GPUI AppImage, signs it with the
-project Minisign key, uploads the AppImage, `.sig` and `SHA256SUMS.txt` to the
-GitHub release and marks it latest.
+the tag/version match, then builds the native GPUI app on Linux, macOS and
+Windows in parallel. The Linux AppImage is signed with the project Minisign
+key; macOS produces a universal `.dmg`/`.zip` and Windows produces a portable
+`.zip` plus NSIS installer. A final publish job downloads all artifacts,
+generates a unified `SHA256SUMS.txt` and publishes the GitHub release (latest).
+`.github/workflows/gpui-ci.yml` runs the workspace test/lint/build matrix on
+Linux, Windows and macOS.
 
 The legacy Tauri release workflow (`.github/workflows/release.yml`) is kept as
 a manual `workflow_dispatch` while the Svelte/Tauri reference is still in the
@@ -147,20 +151,24 @@ manual path below.
    git push origin "v$VERSION"
    ```
 
-5. Watch the `GPUI Release CI (Linux)` workflow. When it finishes, check that
-   the release contains `OpenScrcpy_${VERSION}_amd64.AppImage`, its `.sig` and
-   `SHA256SUMS.txt`. The legacy `Release CI` workflow (manual dispatch only)
-   additionally produces the multi-platform artifacts and `latest.json` for the
-   legacy Tauri updater.
+5. Watch the `GPUI Release CI` workflow. When it finishes, check that the
+   release contains `OpenScrcpy_${VERSION}_amd64.AppImage`, its `.sig`,
+   `OpenScrcpy_${VERSION}_macos-universal.dmg`, `OpenScrcpy_${VERSION}_macos-universal.zip`,
+   `OpenScrcpy_${VERSION}_windows-x64.zip`,
+   `OpenScrcpy_${VERSION}_windows-x64-setup.exe` and `SHA256SUMS.txt`. The
+   legacy `Release CI` workflow (manual dispatch only) remains available for
+   the legacy Tauri reference shell and its `latest.json` updater manifest.
 
 6. Smoke-test the updater once: install the previous version, let it detect the
    new release, install it and confirm the app relaunches with its data intact.
 
 ## Known limitations
 
-- The Windows and macOS executables are not code-signed by a platform
-  certificate; users may see SmartScreen or Gatekeeper warnings. The guide
-  documents the override.
+- The Windows installer/executable and macOS app are not signed/notarized
+  with platform certificates (macOS is ad-hoc signed only); users may see
+  SmartScreen or Gatekeeper warnings. The README documents the override.
+- Automatic in-app update replacement is implemented for the Linux AppImage.
+  macOS and Windows users download new releases manually for now.
 - The AppImage is built with `NO_STRIP=1` and excludes the bundled Wayland
   client libraries (see the `build:linux` script) so linuxdeploy can package it
   on current runners.
