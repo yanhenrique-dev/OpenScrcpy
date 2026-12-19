@@ -72,6 +72,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> TitleBar
             .compact()
             .icon(Icon::new(IconName::Settings).size(px(16.)))
             .selected(view.show_settings_menu)
+            .toggled(view.show_settings_menu)
             .tooltip(settings_label.clone())
             .accessibility_label(settings_label)
             .on_click(cx.listener(|this, _, window, cx| {

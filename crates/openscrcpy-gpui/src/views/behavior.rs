@@ -47,7 +47,7 @@ pub fn render_app_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppView>
 }
 
 pub fn render_session_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
-    if view.config.session_mode == "mic" {
+    if view.config.session_mode == "mic" || view.pure_hid_active() {
         return div();
     }
     let mut card = card(t).p_3().gap_1();

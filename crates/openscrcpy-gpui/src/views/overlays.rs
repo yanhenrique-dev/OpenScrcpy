@@ -102,6 +102,7 @@ fn modal_panel(
         .border_color(t.border_base)
         .rounded(px(8.))
         .shadow_lg()
+        .occlude()
         .role(Role::Dialog)
 }
 
@@ -159,6 +160,7 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
             .icon(Icon::new(color_mode_icon(ColorMode::System)).size(px(13.)))
             .label(system_label.clone())
             .accessibility_label(system_label)
+            .toggled(system_active)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.set_color_mode(ColorMode::System, cx);
             }));
@@ -268,7 +270,7 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
         let actions = div()
             .flex_row_dir(cx)
             .items_center()
-            .justify_end()
+            .justify_flex_end()
             .gap_1()
             .child(
                 Button::new("engine-select-folder")
@@ -277,8 +279,9 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                     .icon(Icon::new(IconName::FolderOpen))
                     .tooltip(select_folder.clone())
                     .accessibility_label(select_folder)
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_click(cx.listener(|this, _, window, cx| {
                         this.show_settings_menu = false;
+                        this.focus_handle.focus(window, cx);
                         this.pick_scrcpy_path(cx);
                     })),
             )
@@ -289,8 +292,9 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                     .icon(Icon::new(IconName::RefreshCcw))
                     .tooltip(reset_path.clone())
                     .accessibility_label(reset_path)
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_click(cx.listener(|this, _, window, cx| {
                         this.show_settings_menu = false;
+                        this.focus_handle.focus(window, cx);
                         this.reset_scrcpy_path(cx);
                     })),
             )
@@ -301,8 +305,9 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                     .icon(Icon::new(IconName::CircleQuestionMark))
                     .tooltip(setup_help.clone())
                     .accessibility_label(setup_help)
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_click(cx.listener(|this, _, window, cx| {
                         this.show_settings_menu = false;
+                        this.focus_handle.focus(window, cx);
                         this.show_help = true;
                         cx.notify();
                     })),
@@ -314,8 +319,9 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                     .icon(Icon::new(IconName::Info))
                     .tooltip(about_title.clone())
                     .accessibility_label(about_title)
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_click(cx.listener(|this, _, window, cx| {
                         this.show_settings_menu = false;
+                        this.focus_handle.focus(window, cx);
                         this.show_about = true;
                         cx.notify();
                     })),
@@ -342,7 +348,8 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                         .compact()
                         .w_full()
                         .label(label.clone())
-                        .accessibility_label(label.clone());
+                        .accessibility_label(label.clone())
+                        .toggled(selected);
                 button = if selected {
                     button.primary().selected(true)
                 } else {
@@ -369,9 +376,8 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
             .left_0()
             .size_full()
             .occlude()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.show_settings_menu = false;
-                cx.notify();
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.close_settings_menu(window, cx);
             }));
         use gpui_kit::base::FocusTrapElement as _;
         layer = layer.child(outside).child(
@@ -479,10 +485,7 @@ fn add_onboarding_overlay(
                     Button::new("onboarding-close")
                         .ghost()
                         .label(view.tr("common.cancel"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.onboarding_open = false;
-                            cx.notify();
-                        })),
+                        .on_click(cx.listener(|this, _, _, cx| this.complete_onboarding(cx))),
                 )
                 .child(if ready {
                     Button::new("onboarding-continue")
@@ -521,10 +524,7 @@ fn add_pairing_overlay(
         layer = layer.child(
             backdrop()
                 .id("pairing-backdrop")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.pairing_target = None;
-                    cx.notify();
-                }))
+                .on_click(cx.listener(|this, _, _, cx| this.close_pairing_modal(cx)))
                 .child(trap_modal(
                     view,
                     ModalKind::Pairing,
@@ -786,7 +786,9 @@ fn add_alert_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                         .secondary()
                         .label(label)
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(action) = cancel_action.clone() {
+                            if this.is_updating_app {
+                                this.cancel_app_update(cx);
+                            } else if let Some(action) = cancel_action.clone() {
                                 this.run_alert_action(action, cx);
                             } else {
                                 this.close_alert();

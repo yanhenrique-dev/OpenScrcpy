@@ -503,16 +503,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     if !view.active_device.is_empty() {
         drop_card = drop_card
             .cursor_pointer()
-            .focusable()
-            .tab_stop(true)
-            .focus(|style| style.border_color(t.primary))
             .hover(|style| style.border_color(t.primary))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                    cx.stop_propagation();
-                    this.browse_files(cx);
-                }
-            }))
             .on_click(cx.listener(|this, _, _, cx| this.browse_files(cx)));
     }
     column = column.child(drop_card);
@@ -661,8 +652,9 @@ fn render_wireless(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div
             .aria_label(view.tr("sidebar.pairingCodePlaceholder")),
     );
     pair = pair.child({
+        let code = view.pair_code_input.read(cx).value().trim().to_string();
         let pair_ready = !view.pair_ip_input.read(cx).value().trim().is_empty()
-            && !view.pair_code_input.read(cx).value().trim().is_empty();
+            && openscrcpy_core::validate::pairing_code(&code).is_ok();
         Button::new("sidebar-pair-btn")
             .primary()
             .label(if view.pairing {
@@ -727,10 +719,7 @@ pub fn render_pairing_modal(view: &AppView, t: &Tokens, cx: &mut Context<AppView
                 t,
             ));
         }
-        let close = cx.listener(|this, _, _, cx| {
-            this.pairing_target = None;
-            cx.notify();
-        });
+        let close = cx.listener(|this, _, _, cx| this.close_pairing_modal(cx));
         body = body.child(
             div()
                 .flex_row_dir(cx)
@@ -757,11 +746,15 @@ pub fn render_pairing_modal(view: &AppView, t: &Tokens, cx: &mut Context<AppView
                         .loading(view.modal_submitting)
                         .disabled(
                             view.modal_submitting
-                                || view.modal_code_input.read(cx).value().trim().is_empty(),
+                                || openscrcpy_core::validate::pairing_code(
+                                    view.modal_code_input.read(cx).value().trim(),
+                                )
+                                .is_err(),
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
                             let code = this.modal_code_input.read(cx).value().trim().to_string();
                             this.submit_pairing_modal(code);
+                            cx.notify();
                         })),
                 ),
         );
@@ -784,10 +777,7 @@ pub fn render_pairing_modal(view: &AppView, t: &Tokens, cx: &mut Context<AppView
                 Button::new("pair-modal-cancel")
                     .secondary()
                     .label(view.tr("common.cancel"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.pairing_target = None;
-                        cx.notify();
-                    })),
+                    .on_click(cx.listener(|this, _, _, cx| this.close_pairing_modal(cx))),
             ),
         );
     }
