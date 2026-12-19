@@ -6,6 +6,7 @@
     import DesktopPanel from './ControlPanel/DesktopPanel.svelte';
     import MicPanel from './ControlPanel/MicPanel.svelte';
     import { buildRendererOptions } from './ControlPanel/rendererOptions';
+    import { handleTabListKeydown } from '../lib/tabs';
     import { t } from '../i18n';
 
     interface Props {
@@ -38,8 +39,31 @@
         }
     }: Props = $props();
 
+    const captureModes = [
+        { id: 'mirror' as const, Icon: Monitor, labelKey: 'controlPanel.screen' },
+        { id: 'camera' as const, Icon: Camera, labelKey: 'controlPanel.camera' },
+        { id: 'desktop' as const, Icon: LayoutGrid, labelKey: 'controlPanel.desktop' },
+        { id: 'mic' as const, Icon: Mic, labelKey: 'controlPanel.microphone' }
+    ];
+    let captureTabsRef: HTMLDivElement;
+
     function handleChange<K extends keyof ScrcpyConfig>(field: K, value: ScrcpyConfig[K]) {
-        setConfig({ ...config, [field]: value });
+        const next: ScrcpyConfig = { ...config, [field]: value };
+        // Pure HID only applies while at least one HID input is enabled.
+        if (field === 'hidKeyboard' || field === 'hidMouse') {
+            if (!next.hidKeyboard && !next.hidMouse) next.otgPure = false;
+        }
+        setConfig(next);
+    }
+
+    function selectCaptureMode(index: number) {
+        const mode = captureModes[index];
+        if (mode) handleChange('sessionMode', mode.id);
+    }
+
+    function handleCaptureTabsKeydown(e: KeyboardEvent) {
+        const index = captureModes.findIndex(mode => mode.id === config.sessionMode);
+        handleTabListKeydown(e, captureTabsRef, index, selectCaptureMode);
     }
 
     const rendererOptions = $derived(buildRendererOptions(renderDriverSupport, t('controlPanel.rendererAuto')));
@@ -68,55 +92,41 @@
 <main class="lg:col-span-6 space-y-4">
     <section class="ds-card p-3">
         <span class="ds-label block" style="color: var(--text-secondary); margin-bottom: 8px">{t('controlPanel.captureSource')}</span>
-        <div class="ds-tabs" role="tablist" aria-label={t('controlPanel.captureSource')}>
-            <button
-                type="button"
-                role="tab"
-                aria-selected={config.sessionMode === 'mirror'}
-                data-active={config.sessionMode === 'mirror'}
-                onclick={() => handleChange('sessionMode', 'mirror')}
-                class="ds-tab"
-            >
-                <Monitor size={16} />
-                <span>{t('controlPanel.screen')}</span>
-            </button>
-            <button
-                type="button"
-                role="tab"
-                aria-selected={config.sessionMode === 'camera'}
-                data-active={config.sessionMode === 'camera'}
-                onclick={() => handleChange('sessionMode', 'camera')}
-                class="ds-tab"
-            >
-                <Camera size={16} />
-                <span>{t('controlPanel.camera')}</span>
-            </button>
-            <button
-                type="button"
-                role="tab"
-                aria-selected={config.sessionMode === 'desktop'}
-                data-active={config.sessionMode === 'desktop'}
-                onclick={() => handleChange('sessionMode', 'desktop')}
-                class="ds-tab"
-            >
-                <LayoutGrid size={16} />
-                <span>{t('controlPanel.desktop')}</span>
-            </button>
-            <button
-                type="button"
-                role="tab"
-                aria-selected={config.sessionMode === 'mic'}
-                data-active={config.sessionMode === 'mic'}
-                onclick={() => handleChange('sessionMode', 'mic')}
-                class="ds-tab"
-            >
-                <Mic size={16} />
-                <span>{t('controlPanel.microphone')}</span>
-            </button>
+        <div
+            class="ds-tabs"
+            role="tablist"
+            tabindex="-1"
+            aria-label={t('controlPanel.captureSource')}
+            bind:this={captureTabsRef}
+            onkeydown={handleCaptureTabsKeydown}
+        >
+            {#each captureModes as mode (mode.id)}
+                {@const Icon = mode.Icon}
+                {@const selected = config.sessionMode === mode.id}
+                <button
+                    type="button"
+                    role="tab"
+                    id="capture-tab-{mode.id}"
+                    aria-selected={selected}
+                    aria-controls="capture-panel"
+                    tabindex={selected ? 0 : -1}
+                    data-active={selected}
+                    onclick={() => handleChange('sessionMode', mode.id)}
+                    class="ds-tab"
+                >
+                    <Icon size={16} />
+                    <span>{t(mode.labelKey)}</span>
+                </button>
+            {/each}
         </div>
     </section>
 
-    <section class="ds-card p-3 space-y-3">
+    <div
+        class="ds-card p-3 space-y-3"
+        id="capture-panel"
+        role="tabpanel"
+        aria-labelledby="capture-tab-{config.sessionMode}"
+    >
         <div class="flex justify-between items-center" style="border-bottom: 1px solid var(--border-base); padding-bottom: 8px">
             <h2 class="ds-label ds-strong">{t('controlPanel.engineConfiguration')}</h2>
             <div class="flex gap-1.5">
@@ -147,7 +157,7 @@
                 <MicPanel {config} {handleChange} {isRunning} />
             {/if}
         </div>
-    </section>
+    </div>
 
     <div class="pt-2">
         {#if !isRunning}

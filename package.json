@@ -1,7 +1,7 @@
 {
   "name": "openscrcpy",
   "private": true,
-  "version": "2.0.0",
+  "version": "2.3.0",
   "description": "A modern desktop GUI for controlling Android devices",
   "author": "Yan Henrique (https://github.com/yanhenrique-dev)",
   "license": "MIT",
@@ -37,6 +37,10 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "test": "vitest run",
+    "test:rust": "cargo test --workspace",
+    "test:all": "npm test && npm run test:rust",
+    "extract:locales": "node scripts/extract-locales.mjs",
+    "check:locales": "node scripts/extract-locales.mjs --check",
     "lint": "tsc --noEmit && svelte-check --tsconfig ./tsconfig.json",
     "build:appimage:local": "NO_STRIP=1 APPIMAGE_EXTRACT_AND_RUN=1 LINUXDEPLOY_EXCLUDE_LIBS=libwayland-client.so.0:libwayland-cursor.so.0:libwayland-egl.so.1:libwayland-server.so.0 npm run tauri build -- --bundles appimage --config src-tauri/tauri.local.conf.json",
     "build:linux": "NO_STRIP=1 APPIMAGE_EXTRACT_AND_RUN=1 LINUXDEPLOY_EXCLUDE_LIBS=libwayland-client.so.0:libwayland-cursor.so.0:libwayland-egl.so.1:libwayland-server.so.0 npm run tauri build"

@@ -1,0 +1,359 @@
+//! KDE Plasma / KWin window integration.
+//!
+//! Wayland deliberately does not let a client query or place its own windows:
+//! the compositor owns the geometry. That breaks the "remember window
+//! position" feature and the recentre shortcut, which use `xdotool` on X11.
+//!
+//! KWin exposes a scripting interface over D-Bus instead: the app loads a
+//! small JavaScript file into the compositor, the script reports the mirror
+//! window's client-area position back to a tiny D-Bus service owned by the
+//! app, and the same script can also move the window when the user recentres
+//! it. Everything here is best effort and only active on a KDE Wayland
+//! session; on X11 `xdotool` remains the primary path.
+
+use std::collections::HashMap;
+use std::os::unix::fs::DirBuilderExt;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+use zbus::blocking::{Connection, Proxy};
+use zbus::interface;
+
+/// Well-known name owned by the app while it runs.
+const DBUS_NAME: &str = "dev.yanhenrique.openscrcpy.WindowPositions";
+const DBUS_PATH: &str = "/dev/yanhenrique/openscrcpy/WindowPositions";
+const DBUS_INTERFACE: &str = "dev.yanhenrique.openscrcpy.WindowPositions";
+
+/// Latest client-area origin reported per scrcpy pid.
+static POSITIONS: OnceLock<Mutex<HashMap<u32, (i32, i32)>>> = OnceLock::new();
+/// Keeps the service connection (and its blocking executor) alive.
+static SERVICE: OnceLock<Connection> = OnceLock::new();
+static INIT: OnceLock<()> = OnceLock::new();
+
+fn positions() -> &'static Mutex<HashMap<u32, (i32, i32)>> {
+    POSITIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn locked_positions() -> std::sync::MutexGuard<'static, HashMap<u32, (i32, i32)>> {
+    positions().lock().unwrap_or_else(|e| e.into_inner())
+}
+
+struct PositionServer;
+
+#[interface(name = "dev.yanhenrique.openscrcpy.WindowPositions")]
+impl PositionServer {
+    /// Called by the KWin script. `token` is the scrcpy pid as a string and
+    /// the coordinates are the client-area origin (`clientGeometry`).
+    fn report(&self, token: String, x: i32, y: i32) {
+        if let Ok(pid) = token.parse::<u32>() {
+            locked_positions().insert(pid, (x, y));
+        }
+    }
+}
+
+/// True only for a KDE Wayland session.
+fn is_kwin_wayland() -> bool {
+    let kde = std::env::var("XDG_CURRENT_DESKTOP")
+        .is_ok_and(|value| value.to_ascii_lowercase().contains("kde"));
+    kde && std::env::var_os("WAYLAND_DISPLAY").is_some()
+}
+
+/// Starts the position service once per process. Non-fatal.
+pub fn init() {
+    if !is_kwin_wayland() || INIT.set(()).is_err() {
+        return;
+    }
+    std::thread::spawn(|| {
+        let builder = match zbus::blocking::connection::Builder::session() {
+            Ok(builder) => builder,
+            Err(error) => {
+                eprintln!("[kwin] no session bus: {error}");
+                return;
+            }
+        };
+        let connection = match builder
+            .name(DBUS_NAME)
+            .and_then(|builder| builder.serve_at(DBUS_PATH, PositionServer))
+            .and_then(|builder| builder.build())
+        {
+            Ok(connection) => connection,
+            Err(error) => {
+                eprintln!("[kwin] position service unavailable: {error}");
+                return;
+            }
+        };
+        let _ = SERVICE.set(connection);
+    });
+}
+
+/// Latest known position for `pid`, populated asynchronously by the KWin
+/// script. Returns `None` until the first report arrives (or on non-KDE).
+pub fn cached_position(pid: u32) -> Option<(i32, i32)> {
+    locked_positions().get(&pid).copied()
+}
+
+fn kwin_proxy() -> Option<Proxy<'static>> {
+    let connection = Connection::session().ok()?;
+    Proxy::new_owned(
+        connection,
+        "org.kde.KWin",
+        "/Scripting",
+        "org.kde.kwin.Scripting",
+    )
+    .ok()
+}
+
+/// Private directory for the scripts KWin reads.
+fn script_dir() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_RUNTIME_DIR")?;
+    let dir = PathBuf::from(base).join("openscrcpy-kwin");
+    match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+        Ok(()) => Some(dir),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Some(dir),
+        Err(error) => {
+            eprintln!(
+                "[kwin] could not create script directory {}: {error}",
+                dir.display()
+            );
+            None
+        }
+    }
+}
+
+fn script_path(name: &str) -> Option<PathBuf> {
+    script_dir().map(|dir| dir.join(format!("{name}.js")))
+}
+
+fn run_script(name: &str, body: &str) -> bool {
+    let Some(proxy) = kwin_proxy() else {
+        eprintln!("[kwin] cannot reach the KWin scripting interface");
+        return false;
+    };
+    let _: Result<bool, _> = proxy.call("unloadScript", &(name,));
+    let Some(path) = script_path(name) else {
+        eprintln!("[kwin] XDG_RUNTIME_DIR is not set; cannot write {name}");
+        return false;
+    };
+    if let Err(error) = std::fs::write(&path, body) {
+        eprintln!("[kwin] could not write {}: {error}", path.display());
+        return false;
+    }
+    let load_path = path.to_string_lossy().to_string();
+    let loaded: Result<i32, _> = proxy.call("loadScript", &(load_path.as_str(), name));
+    if let Err(error) = loaded {
+        eprintln!("[kwin] loadScript {name} failed: {error}");
+        let _ = std::fs::remove_file(&path);
+        return false;
+    }
+    std::thread::sleep(Duration::from_millis(150));
+    let started: Result<(), _> = proxy.call("start", &());
+    if let Err(error) = &started {
+        eprintln!("[kwin] start {name} failed: {error}");
+    }
+    started.is_ok()
+}
+
+fn unload_script(name: &str) {
+    if let Some(proxy) = kwin_proxy() {
+        let _: Result<bool, _> = proxy.call("unloadScript", &(name,));
+    }
+    if let Some(path) = script_path(name) {
+        let _ = std::fs::remove_file(path);
+    }
+    let _ = std::fs::remove_file(std::env::temp_dir().join(format!("{name}.js")));
+}
+
+/// Loads a script that reports the mirror window's position on creation and on
+/// every move. When `position` is set, the script also applies it once.
+pub fn track_window(pid: u32, position: Option<(i32, i32)>) {
+    if pid == 0 || !is_kwin_wayland() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let name = format!("openscrcpy-pos-{pid}");
+        let _ = run_script(&name, &track_script(pid, position));
+    });
+}
+
+/// Stops reporting for `pid` and drops its cached position.
+pub fn stop_tracking(pid: u32) {
+    if pid == 0 {
+        return;
+    }
+    locked_positions().remove(&pid);
+    if is_kwin_wayland() {
+        unload_script(&format!("openscrcpy-pos-{pid}"));
+    }
+}
+
+/// Asks KWin to centre the mirror window on its current screen and raise it.
+pub fn recenter(pid: u32) {
+    if pid == 0 || !is_kwin_wayland() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_millis());
+        let name = format!("openscrcpy-recenter-{pid}-{stamp}");
+        if run_script(&name, &recenter_script(pid)) {
+            std::thread::sleep(Duration::from_secs(2));
+            unload_script(&name);
+        }
+    });
+}
+
+/// Brings the application's main window back from a minimized state and
+/// focuses it. Wayland does not expose `unminimize()` through GPUI 0.3, so on
+/// KDE Wayland the compositor scripting API does it directly.
+pub fn present(pid: u32) {
+    if pid == 0 || !is_kwin_wayland() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_millis());
+        let name = format!("openscrcpy-present-{pid}-{stamp}");
+        if run_script(&name, &present_script(pid)) {
+            std::thread::sleep(Duration::from_secs(2));
+            unload_script(&name);
+        }
+    });
+}
+
+fn track_script(pid: u32, position: Option<(i32, i32)>) -> String {
+    let (has_target, target_x, target_y) = match position {
+        Some((x, y)) => ("true", x, y),
+        None => ("false", 0, 0),
+    };
+    format!(
+        r#"(function () {{
+    var target = {pid};
+    var token = "{pid}";
+    var hasTarget = {has_target};
+    var targetX = {target_x};
+    var targetY = {target_y};
+
+    function report(w) {{
+        callDBus("{DBUS_NAME}", "{DBUS_PATH}", "{DBUS_INTERFACE}",
+                "Report", token,
+                Math.round(w.clientGeometry.x), Math.round(w.clientGeometry.y));
+    }}
+
+    var applied = false;
+    function applyTarget(w) {{
+        if (!hasTarget || applied || w.frameGeometry.width <= 0 || w.frameGeometry.height <= 0) {{
+            return;
+        }}
+        applied = true;
+        var dx = w.clientGeometry.x - w.frameGeometry.x;
+        var dy = w.clientGeometry.y - w.frameGeometry.y;
+        w.frameGeometry = {{
+            x: Math.round(targetX - dx),
+            y: Math.round(targetY - dy),
+            width: w.frameGeometry.width,
+            height: w.frameGeometry.height
+        }};
+    }}
+
+    function attach(w) {{
+        applyTarget(w);
+        report(w);
+        w.frameGeometryChanged.connect(function () {{
+            applyTarget(w);
+            report(w);
+        }});
+    }}
+
+    var wins = workspace.windowList();
+    for (var i = 0; i < wins.length; i++) {{
+        if (wins[i].pid === target) {{
+            attach(wins[i]);
+            return;
+        }}
+    }}
+    workspace.windowAdded.connect(function (w) {{
+        if (w.pid === target) {{
+            attach(w);
+        }}
+    }});
+}})();
+"#
+    )
+}
+
+fn recenter_script(pid: u32) -> String {
+    format!(
+        r"(function () {{
+    var target = {pid};
+    var wins = workspace.windowList();
+    for (var i = 0; i < wins.length; i++) {{
+        var w = wins[i];
+        if (w.pid !== target) {{
+            continue;
+        }}
+        var area = workspace.clientArea(KWin.PlacementArea, w);
+        w.frameGeometry = {{
+            x: Math.round(area.x + (area.width - w.frameGeometry.width) / 2),
+            y: Math.round(area.y + (area.height - w.frameGeometry.height) / 2),
+            width: w.frameGeometry.width,
+            height: w.frameGeometry.height
+        }};
+        workspace.activeWindow = w;
+        return;
+    }}
+}})();
+"
+    )
+}
+
+fn present_script(pid: u32) -> String {
+    format!(
+        r#"(function () {{
+    var target = {pid};
+    function presentWindow(w) {{
+        w.minimized = false;
+        workspace.activeWindow = w;
+        return true;
+    }}
+    var wins = workspace.windowList();
+    for (var i = 0; i < wins.length; i++) {{
+        if (wins[i].pid === target) {{
+            presentWindow(wins[i]);
+            return;
+        }}
+    }}
+    workspace.windowAdded.connect(function (w) {{
+        if (w.pid === target) {{
+            presentWindow(w);
+        }}
+    }});
+}})();
+"#
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scripts_include_expected_tokens() {
+        let body = track_script(1234, Some((100, 200)));
+        assert!(body.contains("var target = 1234;"));
+        assert!(body.contains("var hasTarget = true;"));
+        assert!(body.contains("frameGeometryChanged.connect"));
+        assert!(body.contains("callDBus"));
+        let body = track_script(1234, None);
+        assert!(body.contains("var hasTarget = false;"));
+        let body = recenter_script(1234);
+        assert!(body.contains("workspace.clientArea(KWin.PlacementArea, w)"));
+        assert!(body.contains("workspace.activeWindow = w"));
+        let body = present_script(1234);
+        assert!(body.contains("var target = 1234;"));
+        assert!(body.contains("w.minimized = false;"));
+        assert!(body.contains("workspace.activeWindow = w;"));
+    }
+}

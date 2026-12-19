@@ -1,5 +1,6 @@
 <script lang="ts">
     import type { Snippet } from 'svelte';
+    import { t } from '../i18n';
 
     interface Props {
         text: string;
@@ -10,7 +11,7 @@
 
     let { text, children, placement = 'top', block = false }: Props = $props();
     let visible = $state(false);
-    let tooltipId = $state(`tooltip-${Math.random().toString(36).slice(2)}`);
+    const tooltipId = $props.id();
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -36,10 +37,10 @@
         <button
             type="button"
             aria-describedby={visible ? tooltipId : undefined}
+            aria-label={t('common.helpTooltip')}
             class="ds-caption"
             style="color: var(--text-muted); cursor: help; border: 0; background: transparent; padding: 0"
             onclick={(e) => e.stopPropagation()}
-            onkeydown={(e) => e.stopPropagation()}
         >
             (?)
         </button>

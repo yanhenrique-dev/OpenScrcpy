@@ -3,11 +3,12 @@
 
     interface Props {
         shouldThrow?: boolean;
+        message?: string;
     }
-    let { shouldThrow = true }: Props = $props();
+    let { shouldThrow = true, message = 'boom' }: Props = $props();
 
     function explode(): never {
-        throw new Error('boom');
+        throw new Error(message);
     }
 </script>
 

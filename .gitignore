@@ -56,3 +56,6 @@ scrcpy_temp.tar.gz
 
 # AI Handoff
 history/
+
+# Cargo workspace artifacts
+/target

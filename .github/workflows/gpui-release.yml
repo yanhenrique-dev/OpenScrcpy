@@ -1,0 +1,309 @@
+name: GPUI Release CI
+
+# Builds, packages and publishes the native GPUI app for Linux (AppImage,
+# Minisign-signed for in-app updates), macOS (universal .dmg/.zip) and Windows
+# x64 (.zip + NSIS installer). Trigger by pushing a v* tag or dispatch with an
+# existing tag. The Linux AppImage signature trusted comment binds the version.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to build and publish (for example v2.3.0)'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gpui-release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    name: Linux AppImage
+    runs-on: ubuntu-22.04
+    env:
+      PKG_CONFIG_ALLOW_CROSS: 1
+      CARGO_TERM_COLOR: always
+      RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - name: Verify tag matches workspace version
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test -n "$VERSION"
+          test "v${VERSION}" = "${RELEASE_TAG}" || {
+            echo "::error::release tag ${RELEASE_TAG} does not match Cargo.toml version ${VERSION}"
+            exit 1
+          }
+
+      - name: Check generated locale files
+        run: node scripts/extract-locales.mjs --check
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Frontend and version-parity tests
+        run: npm test
+
+      - name: Cache Rust
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: gpui-release-linux-${{ hashFiles('Cargo.lock') }}
+          restore-keys: gpui-release-linux-
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential pkg-config libssl-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xkb-dev \
+            libx11-dev libvulkan-dev \
+            libayatana-appindicator3-dev libasound2-dev \
+            curl file desktop-file-utils libfuse2
+
+      - name: Check Rust formatting
+        run: cargo fmt --all --check
+
+      - name: Lint and test workspace
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+      - name: Install minisign
+        run: |
+          curl -fsSL -o /tmp/minisign.tar.gz \
+            https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-linux.tar.gz
+          echo "a6e6f0eb5affcd13b730fcd04acc0537c9260ef03eee0b510af2c35255c4273d  /tmp/minisign.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/minisign.tar.gz -C /tmp minisign-linux/x86_64/minisign
+          sudo install -m 0755 /tmp/minisign-linux/x86_64/minisign /usr/local/bin/minisign
+          minisign -v
+
+      - name: Build release binary
+        run: cargo build --release --locked -p openscrcpy-gpui
+
+      - name: Package AppImage
+        run: bash scripts/package-appimage.sh
+
+      - name: Sign AppImage (Minisign, version-bound)
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          bash scripts/sign-appimage.sh "dist/OpenScrcpy_${VERSION}_amd64.AppImage"
+
+      - name: Verify Linux artifacts
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          APP="dist/OpenScrcpy_${VERSION}_amd64.AppImage"
+          test -x "$APP"
+          test -s "${APP}.sig"
+          file "$APP" | grep -q ELF
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-dist
+          path: dist/OpenScrcpy_*_amd64.AppImage*
+          if-no-files-found: error
+
+  macos:
+    name: macOS universal
+    runs-on: macos-latest
+    env:
+      CARGO_TERM_COLOR: always
+      RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Verify tag matches workspace version
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test -n "$VERSION"
+          test "v${VERSION}" = "${RELEASE_TAG}" || {
+            echo "::error::release tag ${RELEASE_TAG} does not match Cargo.toml version ${VERSION}"
+            exit 1
+          }
+
+      - name: Cache Rust
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: gpui-release-macos-${{ hashFiles('Cargo.lock') }}
+          restore-keys: gpui-release-macos-
+
+      - name: Package macOS universal app
+        run: bash scripts/package-macos.sh
+
+      - name: Verify macOS artifacts
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test -s "dist/OpenScrcpy_${VERSION}_macos-universal.dmg"
+          test -s "dist/OpenScrcpy_${VERSION}_macos-universal.zip"
+          file "dist/macos-stage/OpenScrcpy.app/Contents/MacOS/openscrcpy" | grep -q "Mach-O universal binary"
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-dist
+          path: dist/OpenScrcpy_*_macos-universal.*
+          if-no-files-found: error
+
+  windows:
+    name: Windows x64
+    runs-on: windows-latest
+    env:
+      CARGO_TERM_COLOR: always
+      RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Verify tag matches workspace version
+        shell: bash
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test -n "$VERSION"
+          test "v${VERSION}" = "${RELEASE_TAG}" || {
+            echo "::error::release tag ${RELEASE_TAG} does not match Cargo.toml version ${VERSION}"
+            exit 1
+          }
+
+      - name: Cache Rust
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: gpui-release-windows-${{ hashFiles('Cargo.lock') }}
+          restore-keys: gpui-release-windows-
+
+      - name: Build release GPUI shell
+        run: cargo build --release --locked -p openscrcpy-gpui
+
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
+            choco install nsis --no-progress -y
+          }
+
+      - name: Package Windows zip and installer
+        shell: bash
+        run: bash scripts/package-windows.sh
+
+      - name: Verify Windows artifacts
+        shell: bash
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test -s "dist/OpenScrcpy_${VERSION}_windows-x64.zip"
+          test -s "dist/OpenScrcpy_${VERSION}_windows-x64-setup.exe"
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-dist
+          path: dist/OpenScrcpy_*_windows-x64*
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub release
+    needs: [linux, macos, windows]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download all release artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate checksums and validate assets
+        run: |
+          set -euo pipefail
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test "v${VERSION}" = "${RELEASE_TAG}"
+          test -s "dist/OpenScrcpy_${VERSION}_amd64.AppImage"
+          test -s "dist/OpenScrcpy_${VERSION}_amd64.AppImage.sig"
+          test -s "dist/OpenScrcpy_${VERSION}_macos-universal.dmg"
+          test -s "dist/OpenScrcpy_${VERSION}_macos-universal.zip"
+          test -s "dist/OpenScrcpy_${VERSION}_windows-x64.zip"
+          test -s "dist/OpenScrcpy_${VERSION}_windows-x64-setup.exe"
+          cd dist
+          sha256sum OpenScrcpy_* | sort -k2 > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          NOTES="docs/RELEASE_NOTES_${VERSION}.md"
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$RELEASE_TAG" --latest --repo "$GITHUB_REPOSITORY"
+          elif [ -f "$NOTES" ]; then
+            gh release create "$RELEASE_TAG" dist/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "OpenScrcpy ${RELEASE_TAG}" \
+              --notes-file "$NOTES" \
+              --latest
+          else
+            gh release create "$RELEASE_TAG" dist/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "OpenScrcpy ${RELEASE_TAG}" \
+              --generate-notes \
+              --latest
+          fi

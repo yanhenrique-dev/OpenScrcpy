@@ -26,12 +26,17 @@
     // The parent prop is the source of truth; the effect below re-syncs it.
     // svelte-ignore state_referenced_locally
     let localValue = $state(value);
+    // svelte-ignore state_referenced_locally
+    let lastCommitted = value;
 
     $effect(() => {
         localValue = value;
+        lastCommitted = value;
     });
 
     function commit() {
+        if (localValue === lastCommitted) return;
+        lastCommitted = localValue;
         onChange(localValue);
     }
 </script>
@@ -58,6 +63,8 @@
         onmouseup={commit}
         ontouchend={commit}
         onkeyup={commit}
+        onchange={commit}
+        onblur={commit}
         class="ds-range w-full"
     />
 </div>

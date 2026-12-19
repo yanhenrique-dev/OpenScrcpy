@@ -1,0 +1,1572 @@
+//! GPUI integration tests and pure-helper unit tests.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{
+    AppContext, Bounds, Entity, Point, TestAppContext, WindowBounds, WindowOptions, px, size,
+};
+use openscrcpy_core::ColorMode;
+use openscrcpy_core::capabilities::Capabilities;
+use openscrcpy_core::device_caps::{CameraCapability, DeviceCapabilities, parse_camera_list};
+use openscrcpy_core::i18n::Locale;
+use openscrcpy_core::models::MdnsDevice;
+use openscrcpy_core::storage::KeyValueStore as _;
+use openscrcpy_platform::storage::FileStore;
+use openscrcpy_platform::{HostPaths, ScrcpyState};
+use tokio::sync::mpsc::unbounded_channel;
+
+use crate::app::{
+    AlertAction, AlertState, AppView, device_groups, format_device_label, unique_unconnected_mdns,
+    upgrade_pairing_target,
+};
+
+fn test_view(cx: &mut TestAppContext) -> (gpui_kit::AnyWindowHandle, Entity<AppView>) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let rt = Box::leak(Box::new(runtime)).handle().clone();
+    let base = std::env::temp_dir().join(format!(
+        "openscrcpy-gpui-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::create_dir_all(&base).unwrap();
+    let paths = HostPaths {
+        app_data_dir: base.clone(),
+        video_dir: base.join("Videos"),
+        download_dir: base.join("Downloads"),
+        state_file: base.join("storage.json"),
+    };
+    let store = Arc::new(FileStore::open(&paths.state_file));
+    let state = Arc::new(ScrcpyState::new(paths));
+    let (tx, rx) = unbounded_channel();
+    let (handle, view) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: Point::default(),
+                size: size(px(1280.), px(860.)),
+            })),
+            ..Default::default()
+        };
+        gpui_kit::open_window(options, cx, move |window, cx| {
+            cx.new(|cx| AppView::new(state, store, rt, tx, rx, window, cx))
+        })
+        .expect("window")
+    });
+    (handle, view)
+}
+
+const HOST_FLAGS: &[&str] = &[
+    "video-codec",
+    "video-bit-rate",
+    "max-size",
+    "max-fps",
+    "camera-fps",
+    "orientation",
+    "audio-codec",
+    "audio-source",
+    "audio-dup",
+    "require-audio",
+    "keyboard",
+    "mouse",
+    "otg",
+    "no-video",
+    "no-audio",
+    "no-window",
+    "always-on-top",
+    "fullscreen",
+    "window-borderless",
+    "record",
+    "stay-awake",
+    "keep-active",
+    "turn-screen-off",
+    "render-driver",
+    "new-display",
+    "flex-display",
+    "vd-name",
+    "background-color",
+    "camera-torch",
+    "camera-zoom",
+    "camera-ar",
+    "camera-id",
+    "camera-facing",
+    "camera-high-speed",
+    "camera-size",
+    "video-source",
+    "list-cameras",
+    "list-encoders",
+    "ignore-video-encoder-constraints",
+];
+
+fn host_caps(options: &[&str], audio_sources: &[&str]) -> Capabilities {
+    Capabilities::for_test(options, audio_sources)
+}
+
+#[gpui_kit::test]
+fn device_capabilities_gate_modes_options_and_codecs(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.devices = vec!["old".into(), "modern".into()];
+            view.active_device = "old".into();
+            view.config.device = "old".into();
+            view.scrcpy_status.found = true;
+            view.scrcpy_checked_once = true;
+            view.scrcpy_capabilities = host_caps(HOST_FLAGS, &["output", "mic", "playback"]);
+            view.device_capabilities.insert(
+                "old".into(),
+                DeviceCapabilities {
+                    android_sdk: Some(29),
+                    android_release: Some("10".into()),
+                    video_codecs: Some(vec!["h264".into()]),
+                    audio_codecs: Some(vec!["opus".into()]),
+                    cameras: None,
+                    encoders_probed: true,
+                    cameras_probed: false,
+                },
+            );
+            view.config.session_mode = "camera".into();
+            view.reconcile_with_capabilities(cx);
+            assert_eq!(view.config.session_mode, "mirror");
+            assert!(!view.mode_available("camera"));
+            assert!(!view.mode_available("mic"));
+            assert!(view.mode_available("desktop"));
+            assert!(!view.audio_available());
+            assert!(!view.video_codec_available("h265"));
+            assert!(view.video_codec_available("h264"));
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("audio-enabled").is_none());
+        assert!(window.try_find("audio-unavailable-panel").is_some());
+        window.within("capture-tabs").click(1, cx);
+        assert_eq!(view.read(cx).config.session_mode, "mirror");
+        window.within("capture-tabs").click(3, cx);
+        assert_eq!(view.read(cx).config.session_mode, "mirror");
+    })
+    .unwrap();
+
+    let mut limited_host = HOST_FLAGS.to_vec();
+    limited_host.retain(|flag| {
+        !matches!(
+            *flag,
+            "camera-torch"
+                | "camera-zoom"
+                | "ignore-video-encoder-constraints"
+                | "audio-dup"
+                | "flex-display"
+                | "background-color"
+                | "vd-name"
+        )
+    });
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.active_device = "modern".into();
+            view.config.device = "modern".into();
+            view.scrcpy_capabilities = host_caps(&limited_host, &["output", "mic", "playback"]);
+            view.device_capabilities.insert(
+                "modern".into(),
+                DeviceCapabilities {
+                    android_sdk: Some(31),
+                    android_release: Some("12".into()),
+                    video_codecs: Some(vec!["h264".into(), "h265".into()]),
+                    audio_codecs: Some(vec!["opus".into(), "aac".into()]),
+                    cameras: Some(vec![CameraCapability {
+                        id: "0".into(),
+                        label: "0: back · 4080x3060 · fps 15/24/30".into(),
+                        facing: Some("back".into()),
+                        width: Some(4080),
+                        height: Some(3060),
+                        fps: vec![15, 24, 30],
+                        zoom_max: Some(1.0),
+                    }]),
+                    encoders_probed: true,
+                    cameras_probed: true,
+                },
+            );
+            view.config.session_mode = "camera".into();
+            view.config.camera_id = Some("0".into());
+            view.config.fps = Some(15);
+            view.reconcile_with_capabilities(cx);
+            assert_eq!(view.config.session_mode, "camera");
+            assert!(view.mode_available("camera"));
+            assert!(view.audio_available());
+            assert!(!view.audio_source_available("playback"));
+            assert!(view.audio_source_available("output"));
+            assert!(view.video_codec_available("h264"));
+            assert!(view.video_codec_available("h265"));
+            assert!(!view.video_codec_available("av1"));
+            assert!(view.mic_codec_available("aac"));
+            assert!(!view.audio_dup_available());
+            let fps_options = crate::combos::options_for(view, crate::combos::SelectField::Fps);
+            let fps_values: Vec<&str> = fps_options.iter().map(|(v, _)| v.as_str()).collect();
+            assert_eq!(fps_values, vec!["", "15", "24", "30"]);
+            let codec_options = crate::combos::options_for(view, crate::combos::SelectField::Codec);
+            let codec_values: Vec<&str> = codec_options.iter().map(|(v, _)| v.as_str()).collect();
+            assert_eq!(codec_values, vec!["h264", "h265"]);
+            view.config.fps = Some(120);
+            view.reconcile_with_capabilities(cx);
+            // The persisted preference is preserved; only the effective start
+            // config strips the value the camera cannot use.
+            assert_eq!(view.config.fps, Some(120));
+            assert_eq!(view.effective_config().fps, None);
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("camera-codec-select").is_some());
+        assert!(
+            window.try_find("codec-select").is_none(),
+            "camera mode must not render a duplicate codec selector"
+        );
+        assert!(window.try_find("camera-torch").is_none());
+        assert!(window.try_find("camera-zoom-help").is_none());
+        assert!(window.try_find("ignore-constraints-switch").is_none());
+    })
+    .unwrap();
+
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.config.session_mode = "desktop".into();
+            view.config.flex_display = Some(true);
+            view.config.background_color = Some("#123456".into());
+            view.config.vd_name = Some("My Display".into());
+            view.config.ignore_video_encoder_constraints = Some(true);
+            let effective = view.effective_config();
+            assert_eq!(effective.session_mode, "desktop");
+            assert_eq!(effective.flex_display, Some(false));
+            assert_eq!(effective.background_color, Some(String::new()));
+            assert_eq!(effective.vd_name, Some(String::new()));
+            assert_eq!(effective.ignore_video_encoder_constraints, Some(false));
+            let _ = cx;
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn capture_mode_tabs_and_searchable_combobox_update_config(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.within("capture-tabs").click(3, cx);
+        assert_eq!(view.read(cx).config.session_mode, "mic");
+        window.render_frame(cx);
+        assert!(window.try_find("mic-source-select").is_some());
+        window.click("mic-bitrate-select", cx);
+        window.render_frame(cx);
+        let combo_id = view.read(cx).combos.mic_bitrate.state.entity_id();
+        assert_eq!(
+            window.find(("multi-combo-box", combo_id)).expanded(),
+            Some(true)
+        );
+    })
+    .unwrap();
+    cx.simulate_input(handle, "256");
+    cx.simulate_keystrokes(handle, "enter");
+    assert_eq!(
+        view.read_with(cx, |view, _| view.config.mic_bitrate),
+        Some(256)
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let combo_id = view.read(cx).combos.mic_bitrate.state.entity_id();
+        assert_eq!(
+            window.find(("multi-combo-box", combo_id)).expanded(),
+            Some(false)
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn switches_and_settings_language_work(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let before = view.read(cx).config.hid_keyboard.unwrap_or(false);
+        window.click("hid-keyboard", cx);
+        assert_eq!(view.read(cx).config.hid_keyboard.unwrap_or(false), !before);
+        window.render_frame(cx);
+        window.click("settings-btn", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("settings-menu").is_some());
+        window.click("lang-pt-BR", cx);
+        assert_eq!(view.read(cx).i18n.locale(), Locale::PtBr);
+        window.render_frame(cx);
+        assert!(window.try_find("settings-menu").is_some());
+        assert_eq!(
+            window.find("log-terminal-input").placeholder(),
+            Some("Digite um comando (ex.: adb shell, scrcpy --help)…")
+        );
+    })
+    .unwrap();
+    cx.simulate_keystrokes(handle, "escape");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("settings-menu").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn alert_overlay_renders_and_closes(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.show_alert("Download Failed".into(), "reason".into(), "error");
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("alert-panel").label(), Some("Download Failed"));
+        assert_eq!(
+            window.find("alert-panel").role(),
+            Some(gpui_kit::Role::Dialog)
+        );
+        assert!(window.try_find("alert-close").is_none());
+        assert_eq!(window.find("alert-action").label(), Some("OK"));
+    })
+    .unwrap();
+    cx.update(|cx| view.update(cx, |view, _| view.close_alert()));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("alert-panel").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn sidebar_lists_devices_and_markup_switches_mode(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.devices = vec!["emulator-5554".into()];
+            view.device_models
+                .insert("emulator-5554".into(), "Pixel 8".into());
+            view.device_batteries.insert(
+                "emulator-5554".into(),
+                openscrcpy_core::adb::BatteryInfo {
+                    percent: 85,
+                    state: openscrcpy_core::adb::BatteryState::Charging,
+                    ac_powered: false,
+                    usb_powered: true,
+                    wireless_powered: false,
+                    dock_powered: false,
+                },
+            );
+            view.active_device = "emulator-5554".into();
+            view.config.device = "emulator-5554".into();
+            view.running_devices = vec!["emulator-5554".into()];
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // Header renders, sidebar shows the friendly model, battery and Live badge.
+        assert_eq!(
+            window.find("stop-session-btn").label(),
+            Some("Stop session")
+        );
+        assert_eq!(
+            window.find(("device-select", 0usize)).label(),
+            Some("Pixel 8")
+        );
+        assert_eq!(
+            window.find(("device-battery", 0usize)).label(),
+            Some("Battery: 85% (Charging)")
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn timer_tick_schedules_battery_poll_and_prunes_removed_devices(cx: &mut TestAppContext) {
+    use openscrcpy_core::models::DeviceListResult;
+
+    let (_handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.devices = vec!["device1".into()];
+            view.timer_tick(cx);
+            assert!(view.battery_in_flight.contains("device1"));
+            assert!(view.battery_last_polled.contains_key("device1"));
+
+            view.device_batteries.insert(
+                "device1".into(),
+                openscrcpy_core::adb::BatteryInfo {
+                    percent: 50,
+                    state: openscrcpy_core::adb::BatteryState::Discharging,
+                    ac_powered: false,
+                    usb_powered: false,
+                    wireless_powered: false,
+                    dock_powered: false,
+                },
+            );
+            view.battery_last_polled
+                .insert("device1".into(), std::time::Instant::now());
+            view.handle_devices(
+                DeviceListResult::default(),
+                None,
+                false,
+                true,
+                view.device_request_generation,
+                cx,
+            );
+            assert!(view.device_batteries.is_empty());
+            assert!(view.battery_last_polled.is_empty());
+        });
+    });
+}
+
+#[test]
+fn cameras_parse_both_scrcpy_help_formats() {
+    let output = "\
+--camera-id=0 (Back camera)\n\
+--camera-id=1 (Front camera)\n\
+- [2] (1920x1080) Ultra-wide camera\n\
+[3] (1280x720)\n";
+    let cameras: Vec<(String, String)> = parse_camera_list(output, "Camera")
+        .unwrap()
+        .into_iter()
+        .map(|camera| (camera.id, camera.label))
+        .collect();
+    assert_eq!(
+        cameras,
+        vec![
+            ("0".to_string(), "0: Back camera".to_string()),
+            ("1".to_string(), "1: Front camera".to_string()),
+            (
+                "2".to_string(),
+                "2: Ultra-wide camera (1920x1080)".to_string()
+            ),
+            ("3".to_string(), "3: Camera (1280x720)".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn device_labels_and_groups_match_the_frontend() {
+    assert_eq!(
+        format_device_label("adb-SM-S911B._adb-tls-connect._tcp"),
+        "SM-S911B"
+    );
+    assert_eq!(
+        format_device_label("adb-Phone (2)._adb-tls-connect._udp"),
+        "Phone (2)"
+    );
+    assert_eq!(format_device_label("emulator-5554"), "emulator-5554");
+
+    let mut friendly = HashMap::new();
+    friendly.insert("usb-serial".to_string(), "Phone".to_string());
+    friendly.insert(
+        "adb-Phone._adb-tls-connect._tcp".to_string(),
+        "Phone".to_string(),
+    );
+    let groups = device_groups(
+        &[
+            "usb-serial".to_string(),
+            "adb-Phone._adb-tls-connect._tcp".to_string(),
+        ],
+        &friendly,
+        &HashMap::new(),
+    );
+    assert_eq!(groups.len(), 1);
+    assert_eq!(
+        groups[0].1,
+        vec![
+            "usb-serial".to_string(),
+            "adb-Phone._adb-tls-connect._tcp".to_string()
+        ]
+    );
+}
+
+#[test]
+fn mdns_helpers_prefer_pairing_services_and_hide_connected() {
+    let mdns = vec![
+        MdnsDevice {
+            name: "adb-Phone".into(),
+            service: "_adb-tls-connect._tcp".into(),
+            address: "192.168.0.5:5555".into(),
+        },
+        MdnsDevice {
+            name: "adb-Phone".into(),
+            service: "_adb-tls-pairing._tcp".into(),
+            address: "192.168.0.5:37099".into(),
+        },
+        MdnsDevice {
+            name: "adb-Other".into(),
+            service: "_adb-tls-connect._tcp".into(),
+            address: "192.168.0.6:5555".into(),
+        },
+    ];
+    let unconnected = unique_unconnected_mdns(&mdns, &["192.168.0.5:37099".to_string()]);
+    assert_eq!(unconnected.len(), 1);
+    assert_eq!(unconnected[0].name, "adb-Other");
+}
+
+#[gpui_kit::test]
+fn config_changes_are_persisted_to_the_file_store(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("hid-keyboard", cx);
+        view.update(cx, |view, _| view.persist_config());
+        let stored = view.read_with(cx, |view, _| {
+            view.store
+                .get(openscrcpy_core::storage::CONFIG_KEY)
+                .expect("persisted config")
+        });
+        let parsed: openscrcpy_core::ScrcpyConfig = serde_json::from_str(&stored).unwrap();
+        assert_eq!(parsed.hid_keyboard, Some(true));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn desktop_panel_controls_and_all_capture_modes_render(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.config.session_mode = "desktop".into();
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("vd-preset-select").is_some());
+        window.click("flex-display-btn", cx);
+        assert_eq!(view.read(cx).config.flex_display, Some(true));
+        window.render_frame(cx);
+        window.click("ratio-lock-btn", cx);
+        assert_eq!(view.read(cx).config.aspect_ratio_lock, Some(false));
+        window.render_frame(cx);
+        window.click("vd-preset-select", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.simulate_input(handle, "1440");
+    cx.simulate_keystrokes(handle, "enter");
+    assert_eq!(
+        view.read_with(cx, |view, _| (view.config.vd_width, view.config.vd_height)),
+        (Some(2560), Some(1440))
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        view.update(cx, |view, _| view.persist_config());
+    });
+    for (mode, marker) in [
+        ("camera", "refresh-lenses-btn"),
+        ("mic", "mic-source-select"),
+        ("mirror", "res-select"),
+    ] {
+        cx.update(|cx| {
+            view.update(cx, |view, cx| {
+                view.config.session_mode = mode.into();
+                cx.notify();
+            });
+        });
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window.try_find(marker).is_some(),
+                "missing {marker} in {mode} mode"
+            );
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn saving_main_window_geometry_persists_bounds(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update_window(handle, |_, window, cx| {
+        let store = view.read(cx).store.clone();
+        crate::save_main_window_geometry(store.as_ref(), window);
+        let state = openscrcpy_core::storage::load_main_window_state(store.as_ref())
+            .expect("persisted window geometry");
+        assert!(state.width >= 960.0);
+        assert!(state.height >= 640.0);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn overlay_keyboard_navigation_drives_combobox_and_settings_menu(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("res-select", cx);
+        window.render_frame(cx);
+        let combo_id = view.read(cx).combos.resolution.state.entity_id();
+        assert_eq!(
+            window.find(("multi-combo-box", combo_id)).expanded(),
+            Some(true)
+        );
+    })
+    .unwrap();
+    cx.simulate_input(handle, "3840");
+    cx.simulate_keystrokes(handle, "enter");
+    assert_eq!(
+        view.read_with(cx, |view, _| view.config.res.clone()),
+        Some("3840".to_string())
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let combo_id = view.read(cx).combos.resolution.state.entity_id();
+        assert_eq!(
+            window.find(("multi-combo-box", combo_id)).expanded(),
+            Some(false)
+        );
+        window.click("settings-btn", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("settings-menu").is_some());
+    })
+    .unwrap();
+    cx.simulate_keystrokes(handle, "escape");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("settings-menu").is_none());
+        window.click("res-select", cx);
+        window.render_frame(cx);
+        let combo_id = view.read(cx).combos.resolution.state.entity_id();
+        assert_eq!(
+            window.find(("multi-combo-box", combo_id)).expanded(),
+            Some(true)
+        );
+    })
+    .unwrap();
+    cx.simulate_keystrokes(handle, "escape");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let combo_id = view.read(cx).combos.resolution.state.entity_id();
+        assert_eq!(
+            window.find(("multi-combo-box", combo_id)).expanded(),
+            Some(false)
+        );
+        assert_eq!(view.read(cx).config.res.clone(), Some("3840".to_string()));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn render_panic_shows_error_boundary_and_exports_diagnostics(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, _| {
+            view.trigger_render_panic = true;
+            std::fs::create_dir_all(&view.state.paths.download_dir).unwrap();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("error-boundary").is_some());
+        assert_eq!(
+            window.find("error-boundary").role(),
+            Some(gpui_kit::Role::Dialog)
+        );
+        assert!(window.try_find("error-reboot-btn").is_some());
+        assert!(window.try_find("error-export-btn").is_some());
+        let boundary = view.read_with(cx, |view, _| view.error_boundary.clone());
+        assert!(
+            boundary
+                .as_deref()
+                .is_some_and(|message| message.contains("simulated render panic"))
+        );
+        window.click("error-export-btn", cx);
+        window.render_frame(cx);
+        let status = view.read_with(cx, |view, _| view.error_diagnostic_status.clone());
+        assert!(status.is_some());
+        let saved =
+            std::fs::read_dir(view.read_with(cx, |view, _| view.state.paths.download_dir.clone()))
+                .unwrap()
+                .count();
+        assert_eq!(saved, 1);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn installable_update_modal_offers_signed_install_action(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    let release_url =
+        "https://github.com/yanhenrique-dev/OpenScrcpy/releases/tag/v2.1.0".to_string();
+    let update = openscrcpy_platform::updater::AppUpdate {
+        latest: "2.1.0".into(),
+        notes: "- Fixes".into(),
+        url: release_url.clone(),
+        download_url: Some(
+            "https://github.com/yanhenrique-dev/OpenScrcpy/releases/download/v2.1.0/OpenScrcpy_2.1.0_amd64.AppImage"
+                .into(),
+        ),
+        signature: Some("c2ln".into()),
+        asset_name: Some("OpenScrcpy_2.1.0_amd64.AppImage".into()),
+    };
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.open_app_update_modal(update);
+            cx.notify();
+        });
+    });
+    assert_eq!(
+        view.read_with(cx, |view, _| view.alert.action.clone()),
+        Some(AlertAction::InstallAppUpdate)
+    );
+    assert_eq!(
+        view.read_with(cx, |view, _| view.alert.secondary_action.clone()),
+        Some(AlertAction::OpenUrl(release_url))
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("alert-action").is_some());
+        assert!(window.try_find("alert-secondary").is_some());
+    })
+    .unwrap();
+}
+
+#[test]
+fn pairing_target_upgrades_when_pairing_service_appears() {
+    let connect = MdnsDevice {
+        name: "adb-phone-1".into(),
+        service: "_adb-tls-connect._tcp".into(),
+        address: "192.168.0.10:37000".into(),
+    };
+    let pairing = MdnsDevice {
+        name: "adb-phone-2".into(),
+        service: "_adb-tls-pairing._tcp".into(),
+        address: "192.168.0.10:37123".into(),
+    };
+    let other = MdnsDevice {
+        name: "adb-other".into(),
+        service: "_adb-tls-pairing._tcp".into(),
+        address: "192.168.0.20:37200".into(),
+    };
+    assert_eq!(
+        upgrade_pairing_target(Some(connect.clone()), &[other.clone(), pairing.clone()]),
+        Some(pairing.clone())
+    );
+    assert_eq!(
+        upgrade_pairing_target(Some(connect.clone()), std::slice::from_ref(&other)),
+        Some(connect)
+    );
+    assert_eq!(upgrade_pairing_target(None, &[pairing]), None);
+}
+
+#[gpui_kit::test]
+fn progress_alert_blocks_escape_until_install_finishes(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.alert = AlertState {
+                open: true,
+                title: "Updating".into(),
+                message: "Downloading".into(),
+                progress: Some(0.5),
+                ..AlertState::default()
+            };
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        let handled = view.update(cx, |view, cx| view.handle_overlay_key("escape", window, cx));
+        assert!(handled);
+        assert!(view.read(cx).alert.open);
+        view.update(cx, |view, cx| {
+            view.alert.progress = None;
+            cx.notify();
+        });
+        let handled = view.update(cx, |view, cx| view.handle_overlay_key("escape", window, cx));
+        assert!(handled);
+        assert!(!view.read(cx).alert.open);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn escape_closes_onboarding(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.onboarding_open = true;
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        let handled = view.update(cx, |view, cx| view.handle_overlay_key("escape", window, cx));
+        assert!(handled);
+        assert!(!view.read(cx).onboarding_open);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn stale_device_responses_are_ignored_and_models_replaced(cx: &mut TestAppContext) {
+    use openscrcpy_core::models::DeviceListResult;
+
+    let (_handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.device_request_generation = 2;
+            let stale = DeviceListResult {
+                devices: vec!["stale-device".into()],
+                ..Default::default()
+            };
+            view.handle_devices(stale, None, false, true, 1, cx);
+            assert!(view.devices.is_empty());
+
+            let mut fresh = DeviceListResult {
+                devices: vec!["fresh-device".into()],
+                ..Default::default()
+            };
+            fresh
+                .device_models
+                .insert("fresh-device".into(), "Pixel 8".into());
+            view.handle_devices(fresh, None, false, true, 2, cx);
+            assert_eq!(view.devices, vec!["fresh-device".to_string()]);
+            assert_eq!(
+                view.device_models.get("fresh-device").map(String::as_str),
+                Some("Pixel 8")
+            );
+
+            let next = DeviceListResult {
+                devices: vec!["fresh-device".into()],
+                ..Default::default()
+            };
+            view.handle_devices(next, None, false, true, 2, cx);
+            assert!(
+                view.device_models.is_empty(),
+                "unplugged models must be pruned on the next fetch"
+            );
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn log_console_and_comboboxes_expose_semantic_roles(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("log-scroll").role(), Some(gpui_kit::Role::Log));
+        let combo_id = view.read(cx).combos.resolution.state.entity_id();
+        assert_eq!(
+            window.find(("multi-combo-box", combo_id)).role(),
+            Some(gpui_kit::Role::ComboBox)
+        );
+        assert!(window.try_find("res-select").is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn modal_focus_traps_tab_and_restores_previous_focus(cx: &mut TestAppContext) {
+    use crate::app::ModalKind;
+
+    let (handle, view) = test_view(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        view.update(cx, |view, cx| {
+            view.show_alert("Title".into(), "Message".into(), "info");
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(
+            view.read(cx)
+                .modal_focus_handle(ModalKind::Alert)
+                .contains_focused(window, cx),
+            "opening a modal moves focus into its focus-trap container"
+        );
+        assert!(
+            view.read(cx).alert_action_focus.is_focused(window),
+            "the primary alert action receives initial focus"
+        );
+    })
+    .unwrap();
+
+    cx.simulate_keystrokes(handle, "tab");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            view.read(cx)
+                .modal_focus_handle(ModalKind::Alert)
+                .contains_focused(window, cx),
+            "Tab must stay inside the modal while it is open"
+        );
+        view.update(cx, |view, cx| {
+            view.close_alert();
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(
+            view.read(cx).focus_handle.is_focused(window),
+            "closing the modal restores the previously focused control"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn color_mode_switch_and_system_toggle_theme_and_persist(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("theme-switch").is_none());
+        assert!(window.try_find("color-mode-system").is_none());
+        window.click("settings-btn", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("color-tabs").is_none());
+        assert_eq!(
+            window.find("theme-switch").role(),
+            Some(gpui_kit::Role::Switch)
+        );
+
+        window.click("theme-switch", cx);
+        window.render_frame(cx);
+        assert_eq!(view.read(cx).color_mode, ColorMode::Dark);
+        assert_eq!(
+            view.read(cx)
+                .store
+                .get(openscrcpy_core::storage::COLOR_MODE_KEY)
+                .as_deref(),
+            Some("dark")
+        );
+
+        window.click("theme-switch", cx);
+        window.render_frame(cx);
+        assert_eq!(view.read(cx).color_mode, ColorMode::Light);
+        assert_eq!(
+            view.read(cx)
+                .store
+                .get(openscrcpy_core::storage::COLOR_MODE_KEY)
+                .as_deref(),
+            Some("light")
+        );
+
+        window.click("color-mode-system", cx);
+        window.render_frame(cx);
+        assert_eq!(view.read(cx).color_mode, ColorMode::System);
+        assert_eq!(
+            view.read(cx)
+                .store
+                .get(openscrcpy_core::storage::COLOR_MODE_KEY)
+                .as_deref(),
+            Some("system")
+        );
+        assert!(window.try_find("theme-switch").is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn header_update_badge_is_a_focusable_button_that_opens_the_update_modal(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    let update = openscrcpy_platform::updater::AppUpdate {
+        latest: "9.9.9".into(),
+        notes: "- Notes".into(),
+        url: "https://github.com/yanhenrique-dev/OpenScrcpy/releases/tag/v9.9.9".into(),
+        download_url: None,
+        signature: None,
+        asset_name: None,
+    };
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.app_update = Some(update);
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("header-update-badge").is_some());
+        window.click("header-update-badge", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("alert-panel").is_some());
+        assert!(view.read(cx).alert.open);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn settings_menu_actions_open_help_and_about_modals(cx: &mut TestAppContext) {
+    let (handle, _view) = test_view(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("settings-btn", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("settings-menu").is_some());
+        for id in [
+            "engine-select-folder",
+            "engine-reset-path",
+            "engine-help",
+            "engine-about",
+        ] {
+            assert!(
+                window.try_find(id).is_some(),
+                "missing {id} in settings menu"
+            );
+        }
+        window.click("engine-help", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("settings-menu").is_none());
+        assert!(window.try_find("help-panel").is_some());
+        window.click("help-close", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("help-panel").is_none());
+        window.click("settings-btn", cx);
+        window.render_frame(cx);
+        window.click("engine-about", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("settings-menu").is_none());
+        assert!(window.try_find("about-panel").is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn original_theme_palette_is_preserved(cx: &mut TestAppContext) {
+    use gpui_kit::component::ActiveTheme as _;
+
+    let (_handle, _view) = test_view(cx);
+    cx.update(|cx| {
+        let primary: gpui_kit::Hsla = gpui_kit::rgb(0x3B5CF6).into();
+        let on_primary: gpui_kit::Hsla = gpui_kit::rgb(0xFAFAFA).into();
+
+        crate::theme::apply_color_mode(ColorMode::Light, cx);
+        let light = crate::theme::tokens(cx);
+        assert_eq!(light.primary, primary);
+        assert_eq!(light.on_primary, on_primary);
+        assert_eq!(light.status_info, primary);
+        assert_eq!(
+            light.status_ok,
+            gpui_kit::Hsla::from(gpui_kit::rgb(0x1E7F3C))
+        );
+        assert_eq!(cx.theme().colors.border, light.border_base);
+        assert_eq!(cx.theme().colors.primary, light.primary);
+
+        crate::theme::apply_color_mode(ColorMode::Dark, cx);
+        let dark = crate::theme::tokens(cx);
+        assert_eq!(dark.primary, primary);
+        assert_eq!(dark.on_primary, on_primary);
+        assert_eq!(
+            dark.status_info,
+            gpui_kit::Hsla::from(gpui_kit::rgb(0x8FA6FF))
+        );
+        assert_eq!(cx.theme().colors.border, dark.border_base);
+        assert_eq!(cx.theme().colors.info, dark.status_info);
+    });
+}
+
+#[gpui_kit::test]
+fn inline_connect_and_pair_errors_render_as_alerts(cx: &mut TestAppContext) {
+    use crate::app::SidebarTab;
+
+    let (handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.connect_error = Some("Could not connect: refused".into());
+            view.pair_error = Some("Could not pair: bad code".into());
+            view.sidebar_tab = SidebarTab::Wireless;
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("connect-error").is_some());
+        assert!(window.try_find("pair-error").is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn superseded_manual_refresh_never_sticks_the_busy_state(cx: &mut TestAppContext) {
+    use openscrcpy_core::models::DeviceListResult;
+
+    let (_handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.refresh_devices(cx, true, false);
+            assert!(view.is_refreshing);
+            let manual_generation = view.manual_refresh_generation.expect("manual lease");
+            // A competing request supersedes the manual response.
+            view.device_request_generation += 1;
+            view.handle_devices(
+                DeviceListResult::default(),
+                None,
+                true,
+                false,
+                manual_generation,
+                cx,
+            );
+            assert!(!view.is_refreshing);
+            assert!(view.manual_refresh_generation.is_none());
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn settled_refresh_owns_busy_state_until_its_completion_message(cx: &mut TestAppContext) {
+    use crate::app::UiMessage;
+
+    let (_handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.refresh_devices_until_settled(cx, std::time::Duration::ZERO);
+            let generation = view.settle_generation.expect("settle lease");
+            assert!(view.is_refreshing);
+            // Manual/background refreshes are ignored while a lease is held.
+            view.refresh_devices(cx, true, false);
+            assert_eq!(view.manual_refresh_generation, None);
+            view.handle_messages(vec![UiMessage::RefreshSettled { generation }], cx);
+            assert!(!view.is_refreshing);
+            assert!(view.settle_generation.is_none());
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn timer_tick_persists_config_without_rendering(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("hid-keyboard", cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.config_dirty);
+            view.config_change_at =
+                Some(std::time::Instant::now() - std::time::Duration::from_secs(1));
+            view.timer_tick(cx);
+            assert!(!view.config_dirty);
+            let stored = view
+                .store
+                .get(openscrcpy_core::storage::CONFIG_KEY)
+                .expect("config persisted by timer");
+            let parsed: openscrcpy_core::ScrcpyConfig = serde_json::from_str(&stored).unwrap();
+            assert_eq!(parsed.hid_keyboard, Some(true));
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn waiting_pairing_poll_only_runs_while_window_is_visible(cx: &mut TestAppContext) {
+    let (_handle, view) = test_view(cx);
+    let target = MdnsDevice {
+        name: "adb-phone".into(),
+        service: "_adb-tls-connect._tcp".into(),
+        address: "192.168.0.10:37000".into(),
+    };
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.pairing_target = Some(target);
+            view.window_visible = false;
+            view.last_pair_poll = std::time::Instant::now() - std::time::Duration::from_secs(10);
+            view.timer_tick(cx);
+            let paused = view.last_pair_poll;
+
+            view.window_visible = true;
+            view.last_pair_poll = std::time::Instant::now() - std::time::Duration::from_secs(10);
+            view.timer_tick(cx);
+            assert!(view.last_pair_poll > paused);
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn pairing_modal_caps_code_to_six_digits_and_disables_empty_ok(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    let target = MdnsDevice {
+        name: "adb-phone".into(),
+        service: "_adb-tls-pairing._tcp".into(),
+        address: "192.168.0.10:37123".into(),
+    };
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.pairing_target = Some(target);
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("pair-modal-confirm").disabled(), Some(true));
+    })
+    .unwrap();
+    cx.simulate_input(handle, "1234567");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            view.read(cx).modal_code_input.read(cx).value().as_ref(),
+            "123456"
+        );
+        assert_ne!(window.find("pair-modal-confirm").disabled(), Some(true));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn log_console_does_not_yank_scrollback_when_user_scrolled_up(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            for i in 0..80 {
+                view.logs.add(format!("line {i}"), None);
+            }
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // Let prepaint apply the initial scroll-to-bottom, then render once more
+        // so the stick flag reflects the bottom offset.
+        window.render_frame(cx);
+        assert!(view.read(cx).log_stick);
+        let max = view.read(cx).log_scroll.max_offset().y;
+        assert!(max > gpui_kit::px(0.));
+
+        view.update(cx, |view, cx| {
+            view.log_scroll
+                .set_offset(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)));
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(!view.read(cx).log_stick, "scrolled-up console unsticks");
+
+        view.update(cx, |view, cx| {
+            view.logs.add("new line while reading", None);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            view.read(cx).log_scroll.offset().y,
+            gpui_kit::px(0.),
+            "new logs must not jump the console to the bottom"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn desktop_display_name_input_caps_at_64_chars(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.config.session_mode = "desktop".into();
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("cp-vd-name").placeholder(), Some("scrcpy"));
+        window.click("cp-vd-name", cx);
+    })
+    .unwrap();
+    let long = "a".repeat(70);
+    cx.simulate_input(handle, &long);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            view.read(cx).vd_name_input.read(cx).value().to_string(),
+            "a".repeat(64)
+        );
+        assert_eq!(
+            view.read(cx).config.vd_name.clone().unwrap(),
+            "a".repeat(64)
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn alerts_stack_above_other_modals_and_own_escape(cx: &mut TestAppContext) {
+    use crate::app::ModalKind;
+
+    let (handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.show_about = true;
+            view.show_alert("Update".into(), "Message".into(), "info");
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(view.read(cx).active_modal(), Some(ModalKind::Alert));
+        let handled = view.update(cx, |view, cx| view.handle_overlay_key("escape", window, cx));
+        assert!(handled);
+        assert!(!view.read(cx).alert.open);
+        assert!(view.read(cx).show_about);
+        let handled = view.update(cx, |view, cx| view.handle_overlay_key("escape", window, cx));
+        assert!(handled);
+        assert!(!view.read(cx).show_about);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn start_failure_notifies_the_device_that_failed(cx: &mut TestAppContext) {
+    use crate::app::UiMessage;
+
+    let (_handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.running_devices = vec!["other".into()];
+            view.active_device = "other".into();
+            view.is_starting = true;
+            view.handle_messages(
+                vec![UiMessage::StartFinished {
+                    device: "phone-serial".into(),
+                    result: Err("boom".into()),
+                }],
+                cx,
+            );
+            assert!(!view.is_starting);
+            assert!(view.alert.open);
+            assert_eq!(view.alert.kind, "error");
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn persisted_preferences_survive_startup_and_device_capabilities(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, _cx| {
+            view.config.render_driver = Some("opengl".into());
+            view.config.audio_codec = Some("aac".into());
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let view = view.read(cx);
+        assert_eq!(view.config.render_driver.as_deref(), Some("opengl"));
+        assert_eq!(view.config.audio_codec.as_deref(), Some("aac"));
+    })
+    .unwrap();
+
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            let flags: Vec<&str> = HOST_FLAGS
+                .iter()
+                .copied()
+                .filter(|flag| *flag != "render-driver")
+                .collect();
+            view.devices = vec!["old".into()];
+            view.active_device = "old".into();
+            view.config.device = "old".into();
+            view.scrcpy_status.found = true;
+            view.scrcpy_checked_once = true;
+            view.scrcpy_capabilities = host_caps(&flags, &["output"]);
+            view.device_capabilities.insert(
+                "old".into(),
+                DeviceCapabilities {
+                    android_sdk: Some(29),
+                    android_release: Some("10".into()),
+                    ..Default::default()
+                },
+            );
+            view.reconcile_with_capabilities(cx);
+            assert_eq!(view.config.render_driver.as_deref(), Some("opengl"));
+            assert_eq!(view.config.audio_codec.as_deref(), Some("aac"));
+            let effective = view.effective_config();
+            assert_eq!(effective.render_driver, None);
+            assert_eq!(effective.audio_codec.as_deref(), Some("auto"));
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let view = view.read(cx);
+        assert_eq!(view.config.render_driver.as_deref(), Some("opengl"));
+        assert_eq!(view.config.audio_codec.as_deref(), Some("aac"));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn device_list_error_clears_selection_and_probe_storm(cx: &mut TestAppContext) {
+    use openscrcpy_core::models::DeviceListResult;
+
+    let (_handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.devices = vec!["device1".into()];
+            view.active_device = "device1".into();
+            view.config.device = "device1".into();
+            view.capabilities_in_flight.insert("device1".into());
+            let generation = view.device_request_generation;
+            view.handle_devices(
+                DeviceListResult {
+                    error: true,
+                    message: Some("adb missing".into()),
+                    ..Default::default()
+                },
+                None,
+                false,
+                true,
+                generation,
+                cx,
+            );
+            assert!(view.devices.is_empty());
+            assert!(view.active_device.is_empty());
+            assert!(view.config.device.is_empty());
+            view.scrcpy_checked_once = true;
+            view.ensure_device_capabilities();
+            assert!(view.capabilities_in_flight.is_empty());
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn automatic_device_poll_coalesces_in_flight_requests(cx: &mut TestAppContext) {
+    use openscrcpy_core::models::DeviceListResult;
+
+    let (_handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.refresh_devices(cx, false, true);
+            let generation = view
+                .auto_refresh_generation
+                .expect("automatic request generation");
+            assert_eq!(view.device_request_generation, generation);
+            view.refresh_devices(cx, false, true);
+            assert_eq!(view.auto_refresh_generation, Some(generation));
+            assert_eq!(view.device_request_generation, generation);
+            view.handle_devices(
+                DeviceListResult::default(),
+                None,
+                false,
+                true,
+                generation,
+                cx,
+            );
+            assert!(view.auto_refresh_generation.is_none());
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn platform_logs_are_localized_and_environment_noise_is_filtered(cx: &mut TestAppContext) {
+    use openscrcpy_core::i18n::I18n;
+    use openscrcpy_core::i18n::Locale;
+    use openscrcpy_platform::AppEvent;
+
+    let (handle, view) = test_view(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.i18n = I18n::new(Locale::PtBr);
+            view.handle_event(
+                AppEvent::Log(
+                    "[SYSTEM] Switching to wireless...\n\
+                     [SYSTEM] adbd restarting in TCP mode (Wi-Fi IP 192.168.1.6).\n\
+                     [OK] Wireless ready at 192.168.1.6:5555 — you can unplug the cable.\n\
+                     [SYSTEM] Starting Microphone Bridge session for 192.168.1.6:5555...\n\
+                     WARN: Could not set app name\n\
+                     xkbcommon: ERROR: /usr/share/X11/locale/en_US.UTF-8/Compose:1661:1: unrecognized keysym \"dead_hamza\" on left-hand side\n\
+                     [MIC] Level meter started (parec on openscrcpy_mic.monitor).\n\
+                     [MIC] Audio stream moved into the virtual sink.\n"
+                        .into(),
+                ),
+                cx,
+            );
+            let lines: Vec<String> = view
+                .logs
+                .logs()
+                .iter()
+                .map(|entry| entry.text.clone())
+                .collect();
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.contains("Alternando para Wi-Fi")),
+                "{lines:?}"
+            );
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.contains("Wi-Fi pronto em 192.168.1.6:5555")),
+                "{lines:?}"
+            );
+            assert!(
+                lines.iter().any(|line| line
+                    .contains("Iniciando sessão de Microfone para 192.168.1.6:5555")),
+                "{lines:?}"
+            );
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.contains("Áudio da sessão roteado para o sink virtual")),
+                "{lines:?}"
+            );
+            assert!(lines.iter().all(|line| !line.contains("xkbcommon")));
+            assert!(lines.iter().all(|line| !line.contains("Could not set app name")));
+            assert!(lines.iter().all(|line| !line.contains("Level meter started")));
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn wireless_handoff_logs_usb_transition_instead_of_disconnect(cx: &mut TestAppContext) {
+    use openscrcpy_core::i18n::I18n;
+    use openscrcpy_core::i18n::Locale;
+    use openscrcpy_core::models::DeviceListResult;
+
+    let (_handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.i18n = I18n::new(Locale::PtBr);
+            view.prev_devices = vec!["R9XX6058NJM".into(), "192.168.1.6:5555".into()];
+            view.devices = view.prev_devices.clone();
+            view.has_device_baseline = true;
+            view.wireless_handoff = Some((
+                "R9XX6058NJM".into(),
+                "192.168.1.6:5555".into(),
+                std::time::Instant::now(),
+            ));
+            let generation = view.device_request_generation;
+            view.handle_devices(
+                DeviceListResult {
+                    devices: vec!["192.168.1.6:5555".into()],
+                    ..Default::default()
+                },
+                None,
+                false,
+                true,
+                generation,
+                cx,
+            );
+            assert!(view.wireless_handoff.is_none());
+            let lines: Vec<String> = view
+                .logs
+                .logs()
+                .iter()
+                .map(|entry| entry.text.clone())
+                .collect();
+            assert!(
+                lines.iter().any(|line| line.contains(
+                    "Conexão USB encerrada: R9XX6058NJM (Wi-Fi 192.168.1.6:5555 conectado)"
+                )),
+                "{lines:?}"
+            );
+            assert!(
+                lines
+                    .iter()
+                    .all(|line| !line.contains("Dispositivo desconectado"))
+            );
+        });
+    });
+}

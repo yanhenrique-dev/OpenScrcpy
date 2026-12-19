@@ -37,4 +37,62 @@ describe('scrcpy update check', () => {
         expect(alert.title).toBe(t('alerts.updateAvailableTitle'));
         expect(alert.message).toContain('2.1.0');
     });
+
+    it('runs download-complete side effects once per download', async () => {
+        const refresh = vi
+            .spyOn(scrcpy.deviceStore, 'refreshDevicesUntilSettled')
+            .mockResolvedValue();
+        const check = vi.spyOn(scrcpy.engineStore, 'checkScrcpy').mockResolvedValue(true);
+        mockInvoke.mockResolvedValue(undefined);
+
+        try {
+            await expect(scrcpy.downloadScrcpy()).resolves.toBe(true);
+            expect(scrcpy.isDownloading).toBe(false);
+            expect(scrcpy.downloadProgress).toBe(100);
+            expect(refresh).toHaveBeenCalledTimes(1);
+            expect(check).toHaveBeenCalledTimes(1);
+
+            // A duplicate completion event must not refresh twice.
+            scrcpy.applySessionStatus({ type: 'download-complete' });
+            expect(refresh).toHaveBeenCalledTimes(1);
+
+            scrcpy.applySessionStatus({ type: 'downloading' });
+            expect(scrcpy.isDownloading).toBe(true);
+            scrcpy.applySessionStatus({ type: 'download-complete' });
+            expect(refresh).toHaveBeenCalledTimes(2);
+            expect(check).toHaveBeenCalledTimes(2);
+            expect(scrcpy.isDownloading).toBe(false);
+        } finally {
+            refresh.mockRestore();
+            check.mockRestore();
+        }
+    });
+
+    it('localizes missing binary statuses', async () => {
+        localStorage.setItem('scrcpy_onboarding_done', 'true');
+        mockInvoke.mockImplementation((command: string) => {
+            if (command === 'check_scrcpy') {
+                return Promise.resolve({
+                    found: false,
+                    message: 'Failed to start scrcpy: permission denied'
+                });
+            }
+            return Promise.resolve(null);
+        });
+
+        await expect(scrcpy.checkScrcpy()).resolves.toBe(false);
+        expect(scrcpy.scrcpyStatus).toEqual({
+            found: false,
+            message: t('header.scrcpyCheckFailed')
+        });
+
+        mockInvoke.mockImplementation((command: string) => {
+            if (command === 'check_scrcpy') {
+                return Promise.resolve({ found: false, message: 'binary not found' });
+            }
+            return Promise.resolve(null);
+        });
+        await scrcpy.checkScrcpy();
+        expect(scrcpy.scrcpyStatus.message).toBe(t('header.scrcpyNotFound'));
+    });
 });

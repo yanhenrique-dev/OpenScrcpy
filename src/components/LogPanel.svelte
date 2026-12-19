@@ -4,7 +4,7 @@
     import { t } from '../i18n';
     import type { LogEntry, LogLevel } from '../lib/logs';
     import { scrcpy } from '../lib/scrcpy.svelte';
-    import { storageSnapshot } from '../lib/storage';
+    import { redactLogs, storageSnapshot } from '../lib/storage';
     import { showAlert } from '../lib/alerts.svelte';
 
     const LEVEL_COLORS: Record<LogLevel, string> = {
@@ -89,7 +89,7 @@
                 'scrcpy_onboarding_done',
                 'scrcpy_locale'
             ]),
-            logs: scrcpy.logs
+            logs: redactLogs(scrcpy.logs)
         };
         try {
             const fileName = `openscrcpy-logs-${Date.now()}.json`;
@@ -170,7 +170,7 @@
                 {#each scrcpy.logs as entry (entry.id)}
                     <div
                         class="flex gap-3 leading-relaxed py-0.5 ps-3"
-                        style="border-left: 1px solid var(--log-border); font-size: 11px"
+                        style="border-inline-start: 1px solid var(--log-border); font-size: 11px"
                     >
                         <span class="shrink-0 tabular-nums" style="color: var(--log-muted)">{entry.time}</span>
                         <span class="break-all" style="color: {logColor(entry)}">{entry.text}</span>

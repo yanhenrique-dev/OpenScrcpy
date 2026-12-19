@@ -1,9 +1,19 @@
 # Releasing OpenScrcpy
 
-The normal release path is tag-driven: pushing a `vX.Y.Z` tag runs
-`.github/workflows/release.yml`, which builds every platform, signs the
-updater artifacts, uploads them to the GitHub release and publishes
-`latest.json`.
+The active release path is tag-driven: pushing a `vX.Y.Z` tag runs
+`.github/workflows/gpui-release.yml`, which checks formatting/lints/tests and
+the tag/version match, then builds the native GPUI app on Linux, macOS and
+Windows in parallel. The Linux AppImage is signed with the project Minisign
+key; macOS produces a universal `.dmg`/`.zip` and Windows produces a portable
+`.zip` plus NSIS installer. A final publish job downloads all artifacts,
+generates a unified `SHA256SUMS.txt` and publishes the GitHub release (latest).
+`.github/workflows/gpui-ci.yml` runs the workspace test/lint/build matrix on
+Linux, Windows and macOS.
+
+The legacy Tauri release workflow (`.github/workflows/release.yml`) is kept as
+a manual `workflow_dispatch` while the Svelte/Tauri reference is still in the
+repository; it builds every platform and publishes `latest.json` for the legacy
+Tauri updater. The GPUI updater reads the GitHub releases API directly.
 
 The commands below use `origin` for the GitHub remote. In a checkout where the
 GitHub remote has another name (this repository's local setup calls it
@@ -91,8 +101,12 @@ manual path below.
 
 ## Manual release
 
-1. Bump the same version in all four files (the CI test
+1. Bump the same version in all release files (the CI test
    `scripts/__tests__/version-consistency.test.ts` enforces this):
+   `package.json`, `package-lock.json` (`version` and `packages[""].version`),
+   `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`,
+   root `Cargo.toml` (`[workspace.package]`) and root `Cargo.lock` (the three
+   `openscrcpy-*` packages):
 
    ```bash
    npm version patch --no-git-tag-version   # or minor/major
@@ -101,6 +115,10 @@ manual path below.
      && mv /tmp/tauri.conf.json src-tauri/tauri.conf.json
    sed -i "s/^version = \".*\"/version = \"$VERSION\"/" src-tauri/Cargo.toml
    sed -i "/^name = \"openscrcpy\"$/ { n; s/^version = \".*\"/version = \"$VERSION\"/ }" src-tauri/Cargo.lock
+   sed -i "s/^version = \"[^\"]*\"/version = \"$VERSION\"/" Cargo.toml
+   for pkg in openscrcpy-core openscrcpy-gpui openscrcpy-platform; do
+     sed -i "/^name = \"$pkg\"$/ { n; s/^version = \".*\"/version = \"$VERSION\"/ }" Cargo.lock
+   done
    ```
 
 2. Run the gates locally:
@@ -108,41 +126,53 @@ manual path below.
    ```bash
    npm run lint
    npm test
+   npm run check:locales
+   cargo fmt --all --check
+   cargo clippy --workspace --all-targets -- -D warnings
+   cargo test --workspace
    (cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test)
-   npm run tauri build -- --no-bundle
+   cargo build --release --locked -p openscrcpy-gpui
    ```
 
 3. Commit the bump and push it to `main`:
 
    ```bash
-   git add package.json package-lock.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
+   git add package.json package-lock.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock Cargo.toml Cargo.lock
    git commit -m "chore: bump version to v$VERSION"
    git push origin main
    ```
 
-4. Create and push the tag. The tag must point at the commit that passed the
-   gates; do not move or force-push an existing release tag:
+4. Create and push the tag (the GPUI release workflow rejects a tag that does
+   not match the workspace version). The tag must point at the commit that
+   passed the gates; do not move or force-push an existing release tag:
 
    ```bash
    git tag "v$VERSION"
    git push origin "v$VERSION"
    ```
 
-5. Watch the `Release CI` workflow. When it finishes, check that the release
-   contains the signed artifacts, their `.sig` files and `latest.json`, and that
-   `latest.json` reports `v$VERSION` for every platform.
+5. Watch the `GPUI Release CI` workflow. When it finishes, check that the
+   release contains `OpenScrcpy_${VERSION}_amd64.AppImage`, its `.sig`,
+   `OpenScrcpy_${VERSION}_macos-universal.dmg`, `OpenScrcpy_${VERSION}_macos-universal.zip`,
+   `OpenScrcpy_${VERSION}_windows-x64.zip`,
+   `OpenScrcpy_${VERSION}_windows-x64-setup.exe` and `SHA256SUMS.txt`. The
+   legacy `Release CI` workflow (manual dispatch only) remains available for
+   the legacy Tauri reference shell and its `latest.json` updater manifest.
 
 6. Smoke-test the updater once: install the previous version, let it detect the
    new release, install it and confirm the app relaunches with its data intact.
 
 ## Known limitations
 
-- The Windows and macOS executables are not code-signed by a platform
-  certificate; users may see SmartScreen or Gatekeeper warnings. The guide
-  documents the override.
+- The Windows installer/executable and macOS app are not signed/notarized
+  with platform certificates (macOS is ad-hoc signed only); users may see
+  SmartScreen or Gatekeeper warnings. The README documents the override.
+- Automatic in-app update replacement is implemented for the Linux AppImage.
+  macOS and Windows users download new releases manually for now.
 - The AppImage is built with `NO_STRIP=1` and excludes the bundled Wayland
   client libraries (see the `build:linux` script) so linuxdeploy can package it
   on current runners.
-- `updater/latest.json` is generated by the release workflow and uploaded as a
-  release asset. It is intentionally not committed; the copy under
-  `scripts/__tests__/fixtures/` is only a test fixture.
+- `latest.json` is generated by the legacy Tauri release workflow (manual
+  dispatch) and uploaded as a release asset for the Tauri updater. It is
+  intentionally not committed; the copy under `scripts/__tests__/fixtures/` is
+  only a test fixture. The GPUI updater uses the GitHub releases API instead.

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { scrcpy, DEFAULT_CONFIG, normalizeConfig } from '../scrcpy.svelte';
+import { isValidCameraAr } from '../config';
 
 describe('scrcpy store', () => {
     beforeEach(() => {
@@ -82,7 +83,8 @@ describe('scrcpy store', () => {
             windowX: '100',
             requireAudio: 'yes',
             cameraMicSink: 'yes',
-            audioDup: 'yes'
+            audioDup: 'yes',
+            micSetDefaultSource: 'yes'
         } as any);
 
         expect(config.device).toBe(DEFAULT_CONFIG.device);
@@ -95,8 +97,10 @@ describe('scrcpy store', () => {
         expect(config.requireAudio).toBe(false);
         expect(config.cameraMicSink).toBe(false);
         expect(config.audioDup).toBe(false);
+        expect(config.micSetDefaultSource).toBe(false);
         expect(normalizeConfig({ requireAudio: true } as any).requireAudio).toBe(true);
         expect(normalizeConfig({ cameraMicSink: true } as any).cameraMicSink).toBe(true);
+        expect(normalizeConfig({ micSetDefaultSource: true } as any).micSetDefaultSource).toBe(true);
     });
 
     it('keeps audio duplication only for the playback source', () => {
@@ -132,5 +136,130 @@ describe('scrcpy store', () => {
     it('ignores non-object persisted configs', () => {
         expect(normalizeConfig(42 as any)).toEqual(DEFAULT_CONFIG);
         expect(normalizeConfig([1, 2] as any)).toEqual(DEFAULT_CONFIG);
+    });
+
+    it('normalizes the new scrcpy 5.1 desktop fields', () => {
+        const named = normalizeConfig({
+            vdName: '  Área de Trabalho  ',
+            res: '1920',
+            cameraFacing: '',
+            cameraAr: '16:9',
+            renderDriver: 'opengl',
+            vdWidth: 1920,
+            vdHeight: 1080,
+            vdDpi: 420,
+            cameraZoom: 2,
+            micBitrate: 128
+        } as any);
+        expect(named.vdName).toBe('Área de Trabalho');
+        expect(named.res).toBe('1920');
+        expect(named.cameraFacing).toBeUndefined();
+        expect(named.cameraAr).toBe('16:9');
+        expect(named.renderDriver).toBe('opengl');
+
+        const sanitized = normalizeConfig({
+            vdName: 'a\nb' + 'x'.repeat(80),
+            res: '--bad',
+            cameraAr: '16:9 --bad',
+            renderDriver: 'evil',
+            vdWidth: 0,
+            vdHeight: 99999,
+            vdDpi: 10,
+            cameraZoom: 99,
+            micBitrate: 8
+        } as any);
+        expect(sanitized.vdName).toHaveLength(64);
+        expect(sanitized.vdName).not.toContain('\n');
+        expect(sanitized.res).toBe('0');
+        expect(sanitized.cameraAr).toBeUndefined();
+        expect(sanitized.renderDriver).toBeUndefined();
+        expect(sanitized.vdWidth).toBe(DEFAULT_CONFIG.vdWidth);
+        expect(sanitized.vdHeight).toBe(DEFAULT_CONFIG.vdHeight);
+        expect(sanitized.vdDpi).toBe(DEFAULT_CONFIG.vdDpi);
+        expect(sanitized.cameraZoom).toBe(1.0);
+        expect(sanitized.micBitrate).toBeUndefined();
+
+        const emptyEnums = normalizeConfig({
+            rotation: '',
+            micCodec: '',
+            codec: 'vp9'
+        } as any);
+        expect(emptyEnums.rotation).toBe('0');
+        expect(emptyEnums.micCodec).toBe('opus');
+        expect(emptyEnums.codec).toBeUndefined();
+    });
+
+    it('validates camera aspect ratios like the Rust backend', () => {
+        expect(isValidCameraAr('0')).toBe(true);
+        expect(isValidCameraAr('sensor')).toBe(true);
+        expect(isValidCameraAr('16:9')).toBe(true);
+        expect(isValidCameraAr('1.777')).toBe(true);
+        expect(isValidCameraAr('0.0')).toBe(false);
+        expect(isValidCameraAr('0:0')).toBe(false);
+        expect(isValidCameraAr('1:0')).toBe(false);
+        expect(isValidCameraAr('12345678.90123456')).toBe(false);
+        expect(isValidCameraAr('16:9:1')).toBe(false);
+        expect(isValidCameraAr('')).toBe(false);
+        expect(isValidCameraAr('-1:1')).toBe(false);
+
+        expect(normalizeConfig({ cameraAr: ' sensor ' } as any).cameraAr).toBe('sensor');
+        expect(normalizeConfig({ cameraAr: '0.0' } as any).cameraAr).toBeUndefined();
+        expect(normalizeConfig({ cameraAr: '16:9:1' } as any).cameraAr).toBeUndefined();
+    });
+
+    it('normalizes background colors, camera ids, drivers and virtual display names', () => {
+        expect(normalizeConfig({ backgroundColor: ' #aBc ' } as any).backgroundColor).toBe(
+            '#aBc'
+        );
+        expect(normalizeConfig({ backgroundColor: '#12345' } as any).backgroundColor).toBe('');
+        expect(normalizeConfig({ backgroundColor: 'red' } as any).backgroundColor).toBe('');
+
+        expect(normalizeConfig({ cameraId: ' 0-1:2_a.b ' } as any).cameraId).toBe('0-1:2_a.b');
+        expect(normalizeConfig({ cameraId: 'bad id' } as any).cameraId).toBeUndefined();
+
+        expect(normalizeConfig({ renderDriver: ' metal ' } as any).renderDriver).toBe('metal');
+        expect(normalizeConfig({ renderDriver: 'auto' } as any).renderDriver).toBeUndefined();
+        expect(normalizeConfig({ renderDriver: '' } as any).renderDriver).toBeUndefined();
+
+        const cleaned = normalizeConfig({
+            vdName: ' \u0007Display\u007f\u0085\u009f '
+        } as any);
+        expect(cleaned.vdName).toBe('Display');
+
+        const emoji = normalizeConfig({ vdName: '😀'.repeat(70) } as any).vdName ?? '';
+        expect(Array.from(emoji)).toHaveLength(64);
+    });
+
+    it('clears obsolete pure HID only when neither HID input is enabled', () => {
+        expect(normalizeConfig({ otgPure: true } as any).otgPure).toBe(false);
+        expect(normalizeConfig({ otgPure: false, hidKeyboard: false } as any).otgPure).toBe(
+            false
+        );
+        expect(
+            normalizeConfig({ otgPure: true, hidKeyboard: true } as any).otgPure
+        ).toBe(true);
+        expect(normalizeConfig({ otgPure: true, hidMouse: true } as any).otgPure).toBe(true);
+    });
+
+    it('caches detected cameras per device and clears only the targeted device', () => {
+        scrcpy.sessionStore.detectedCamerasByDevice = {};
+        scrcpy.devices = ['devA', 'devB'];
+        scrcpy.activeDevice = 'devA';
+
+        scrcpy.detectedCameras = [{ id: '0', name: '0: back' }];
+        expect(scrcpy.detectedCameras).toEqual([{ id: '0', name: '0: back' }]);
+
+        scrcpy.activeDevice = 'devB';
+        expect(scrcpy.detectedCameras).toEqual([]);
+
+        scrcpy.detectedCameras = [{ id: '1', name: '1: front' }];
+        scrcpy.activeDevice = 'devA';
+        expect(scrcpy.detectedCameras).toEqual([{ id: '0', name: '0: back' }]);
+
+        scrcpy.detectedCameras = [];
+        expect(scrcpy.sessionStore.detectedCamerasByDevice.devA).toBeUndefined();
+        expect(scrcpy.sessionStore.detectedCamerasByDevice.devB).toEqual([
+            { id: '1', name: '1: front' }
+        ]);
     });
 });

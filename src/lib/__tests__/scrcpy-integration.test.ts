@@ -1,11 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { scrcpy, DEFAULT_CONFIG } from '../scrcpy.svelte';
+import { alert, closeAlert } from '../alerts.svelte';
+import { t } from '../../i18n';
 
 const mockInvoke = vi.hoisted(() => vi.fn());
+const mockListeners = vi.hoisted(
+    () => new Map<string, (event: { payload: unknown }) => void>()
+);
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mockInvoke }));
 vi.mock('@tauri-apps/api/event', () => ({
-    listen: vi.fn(() => Promise.resolve(() => {}))
+    listen: vi.fn((event: string, handler: (event: { payload: unknown }) => void) => {
+        mockListeners.set(event, handler);
+        return Promise.resolve(() => {});
+    })
 }));
 vi.mock('@tauri-apps/api/app', () => ({
     getVersion: vi.fn(() => Promise.resolve('2.0.0'))
@@ -18,6 +26,10 @@ vi.mock('@tauri-apps/plugin-notification', () => ({
 }));
 
 function resetStore() {
+    scrcpy.destroy();
+    scrcpy.deviceStore.activate();
+    scrcpy.sessionStore.activate();
+    scrcpy.engineStore.activate();
     scrcpy.config = { ...DEFAULT_CONFIG };
     scrcpy.logs = [];
     scrcpy.devices = [];
@@ -47,6 +59,7 @@ describe('scrcpy store — integration', () => {
     beforeEach(() => {
         localStorage.clear();
         mockInvoke.mockReset();
+        mockListeners.clear();
         resetStore();
     });
 
@@ -79,8 +92,55 @@ describe('scrcpy store — integration', () => {
         expect(ended).toHaveBeenCalledWith('device1');
 
         ended.mockClear();
+        scrcpy.runningDevices = ['device1'];
+        scrcpy.sessionStore.audioStatusByDevice = { device1: 'warning' };
         scrcpy.applySessionStatus({ device: 'device1', running: false, reason: 'error' });
         expect(ended).toHaveBeenCalledWith('device1');
+        expect(scrcpy.runningDevices).not.toContain('device1');
+        expect(scrcpy.sessionStore.audioStatusByDevice.device1).toBeUndefined();
+    });
+
+    it('forwards backend scrcpy-log events into the console log', async () => {
+        (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+        mockInvoke.mockImplementation((command: string) => {
+            if (command === 'get_videos_dir') return Promise.resolve('/videos');
+            if (command === 'check_scrcpy') return Promise.resolve({ found: true, message: 'ok' });
+            if (command === 'get_render_drivers') {
+                return Promise.resolve({
+                    hostOs: 'linux',
+                    supportsRenderDriver: false,
+                    supportedDrivers: []
+                });
+            }
+            return Promise.resolve(null);
+        });
+        const refresh = vi
+            .spyOn(scrcpy.deviceStore, 'refreshDevicesUntilSettled')
+            .mockResolvedValue();
+        const appUpdate = vi
+            .spyOn(scrcpy.engineStore, 'checkForAppUpdate')
+            .mockResolvedValue(null);
+        const scrcpyUpdate = vi
+            .spyOn(scrcpy.engineStore, 'checkScrcpyUpdate')
+            .mockResolvedValue(undefined);
+
+        try {
+            await scrcpy.init();
+            const handler = mockListeners.get('scrcpy-log');
+            expect(handler).toBeDefined();
+
+            handler?.({ payload: '[AUDIO] codec failed\n[SYSTEM] retrying' });
+
+            expect(scrcpy.logs.map(entry => entry.text)).toEqual(
+                expect.arrayContaining(['[AUDIO] codec failed', '[SYSTEM] retrying'])
+            );
+        } finally {
+            scrcpy.destroy();
+            delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+            refresh.mockRestore();
+            appUpdate.mockRestore();
+            scrcpyUpdate.mockRestore();
+        }
     });
 
     it('guards against a second concurrent start', async () => {
@@ -126,6 +186,7 @@ describe('scrcpy store — integration', () => {
 
         finish(null);
         await Promise.all([first, second]);
+        expect(scrcpy.isDownloading).toBe(false);
     });
 
     it('updates binary status and render drivers after a successful check', async () => {
@@ -226,6 +287,7 @@ describe('scrcpy store — actions', () => {
     beforeEach(() => {
         localStorage.clear();
         mockInvoke.mockReset();
+        mockListeners.clear();
         resetStore();
     });
 
@@ -252,6 +314,20 @@ describe('scrcpy store — actions', () => {
 
         expect(scrcpy.isDownloading).toBe(false);
         expect(scrcpy.downloadError).toBeTruthy();
+    });
+
+    it('shows an alert when starting a session fails', async () => {
+        closeAlert();
+        scrcpy.setActiveDevice('device1');
+        mockInvoke.mockRejectedValueOnce(new Error('spawn failed'));
+
+        await scrcpy.runScrcpy({ ...DEFAULT_CONFIG, device: 'device1' });
+
+        expect(alert.isOpen).toBe(true);
+        expect(alert.title).toBe(t('alerts.startFailedTitle'));
+        expect(alert.message).toContain('spawn failed');
+        expect(scrcpy.isStarting).toBe(false);
+        closeAlert();
     });
 
     it('persists the onboarding completion flag', () => {

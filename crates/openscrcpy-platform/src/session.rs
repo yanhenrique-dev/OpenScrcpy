@@ -1,0 +1,1370 @@
+//! Session lifecycle: starting, monitoring, audio fallback, stopping and
+//! tearing down scrcpy processes. Mirrors `run_scrcpy`/`stop_scrcpy` from the
+//! Tauri backend, with Tauri's window events replaced by [`EventBus`].
+
+use std::path::Path;
+use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::Duration;
+
+use openscrcpy_core::audio::{
+    AUDIO_FALLBACK_CHAIN, AudioErrorState, codec_failure_is_terminal, codec_failure_message,
+    is_audio_capture_error, is_audio_codec_error,
+};
+use openscrcpy_core::capabilities::{self, Capabilities};
+use openscrcpy_core::config::ScrcpyConfig;
+use openscrcpy_core::models::SessionStatusEvent;
+use openscrcpy_core::process::create_command;
+use openscrcpy_core::session::{
+    RetryGate, RetryOrigin, RetryOutcome, SessionEndReason, StopRequest, WindowPositionSamples,
+    apply_android_audio_gate, apply_android_mode_gate, build_scrcpy_args, bump_session_generation,
+    check_retry_gate, ensure_mode_supported, normalize_mic_source, normalize_mirror_audio,
+    resolve_window_pos_to_persist, retry_gate_outcome, session_audio_enabled, session_end_payload,
+    session_generation_is_current, should_auto_fallback, start_failure_payloads,
+    stop_window_position_samples, tracks_window_position, validate_scrcpy_config,
+    wakes_before_screen_off, wants_virtual_mic, with_current_generation,
+};
+use openscrcpy_core::validate;
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::sync::{Notify, oneshot};
+use tokio::time::timeout;
+
+use crate::binaries::get_binary_path;
+use crate::events::{AppEvent, EventBus};
+use crate::state::{ScrcpyState, SessionHandle};
+use crate::window;
+
+#[cfg(target_os = "linux")]
+use crate::kwin;
+#[cfg(target_os = "linux")]
+use crate::mic;
+
+/// Runs `action` only while the device is still registered AND the session
+/// generation is current. Both locks are held across check and action.
+pub fn with_live_session(
+    state: &ScrcpyState,
+    device: &str,
+    generation: u64,
+    action: impl FnOnce(),
+) -> bool {
+    let sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+    if !sessions.contains_key(device) {
+        return false;
+    }
+    let generations = state
+        .session_generations
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if !session_generation_is_current(&generations, device, generation) {
+        return false;
+    }
+    action();
+    true
+}
+
+pub fn session_alive(state: &ScrcpyState, device: &str, generation: u64) -> bool {
+    with_live_session(state, device, generation, || {})
+}
+
+fn with_current_session_generation(
+    state: &ScrcpyState,
+    device: &str,
+    generation: u64,
+    action: impl FnOnce(),
+) -> bool {
+    with_current_generation(&state.session_generations, device, generation, action)
+}
+
+pub fn emit_with_session_alive(
+    state: &ScrcpyState,
+    device: &str,
+    generation: u64,
+    event: AppEvent,
+) -> bool {
+    with_live_session(state, device, generation, || {
+        state.events.emit(event.clone());
+    })
+}
+
+fn emit_audio_status(state: &ScrcpyState, device: &str, generation: u64, status: &str) {
+    with_current_session_generation(state, device, generation, || {
+        state.events.audio_status(device, status);
+    });
+}
+
+fn status_from_payload(value: serde_json::Value) -> Option<SessionStatusEvent> {
+    serde_json::from_value(value).ok()
+}
+
+fn emit_window_pos_and_stop(
+    state: &ScrcpyState,
+    device: &str,
+    generation: u64,
+    samples: WindowPositionSamples,
+    reason: SessionEndReason,
+) {
+    with_current_session_generation(state, device, generation, || {
+        if let Some(last) = samples.last {
+            let (x, y) = resolve_window_pos_to_persist(samples.requested, samples.first, last);
+            state.events.window_pos(device, x, y);
+        }
+        if let Some(status) = status_from_payload(session_end_payload(device, reason)) {
+            state.events.status(status);
+        }
+    });
+}
+
+fn start_is_cancelled(token: &AtomicBool) -> bool {
+    token.load(Ordering::SeqCst)
+}
+
+fn release_starting_device(state: &ScrcpyState, device: &str) {
+    state
+        .starting_devices
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(device);
+}
+
+/// Atomically publishes a new session unless stop_scrcpy cancelled the start
+/// while it was preparing.
+fn try_register_session(
+    state: &ScrcpyState,
+    device: &str,
+    token: &AtomicBool,
+    handle: SessionHandle,
+) -> bool {
+    let mut starting = state
+        .starting_devices
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if start_is_cancelled(token) {
+        starting.remove(device);
+        return false;
+    }
+    let mut sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+    sessions.insert(device.to_string(), handle);
+    starting.remove(device);
+    true
+}
+
+/// Marks a pending start for `device` as cancelled (if any) and removes the
+/// current session handle (if any).
+fn cancel_start_and_take_session(state: &ScrcpyState, device: &str) -> Option<SessionHandle> {
+    let starting = state
+        .starting_devices
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(token) = starting.get(device) {
+        token.store(true, Ordering::SeqCst);
+    }
+    let mut sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+    sessions.remove(device)
+}
+
+fn stop_request_for(
+    track_position: bool,
+    pid: u32,
+    capture: impl FnOnce(u32) -> Option<(i32, i32)>,
+) -> StopRequest {
+    let position = if track_position && pid != 0 {
+        capture(pid)
+    } else {
+        None
+    };
+    StopRequest { position }
+}
+
+fn retry_gate(
+    state: &ScrcpyState,
+    device: &str,
+    generation: u64,
+    stop_rx: &mut oneshot::Receiver<StopRequest>,
+) -> RetryGate {
+    let current = {
+        let generations = state
+            .session_generations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        session_generation_is_current(&generations, device, generation)
+    };
+    check_retry_gate(current, stop_rx)
+}
+
+struct SpawnStreams {
+    child: tokio::process::Child,
+    audio_state: AudioErrorState,
+}
+
+async fn spawn_scrcpy_streams(
+    events: &EventBus,
+    exe_path: &str,
+    adb_exe_path: &str,
+    server_path: Option<&str>,
+    args: &[String],
+    vsync: bool,
+    pulse_sink: Option<&str>,
+) -> Result<SpawnStreams, String> {
+    events.log(format!("> scrcpy {}", args.join(" ")));
+    let mut command = create_command(exe_path);
+    command.args(args);
+    command.env("ADB", adb_exe_path);
+    #[cfg(target_os = "linux")]
+    {
+        command.env("SDL_APP_ID", "openscrcpy");
+        command.env("SDL_VIDEO_WAYLAND_WMCLASS", "openscrcpy");
+        command.env("SDL_VIDEO_X11_WMCLASS", "openscrcpy");
+    }
+    command.env("SDL_APP_NAME", "OpenScrcpy");
+    if let Some(sink) = pulse_sink {
+        command.env("PULSE_SINK", sink);
+    }
+    if let Some(sp) = server_path
+        && Path::new(sp).exists()
+    {
+        command.env("SCRCPY_SERVER_PATH", sp);
+    }
+    command.env("SDL_RENDER_VSYNC", if vsync { "1" } else { "0" });
+    command.stdout(Stdio::piped());
+    command.stderr(Stdio::piped());
+
+    let mut child = command.spawn().map_err(|e| e.to_string())?;
+    let stdout = child.stdout.take().ok_or("Failed to capture stdout")?;
+    let stderr = child.stderr.take().ok_or("Failed to capture stderr")?;
+    let audio_state = AudioErrorState::default();
+    spawn_log_reader(stdout, events.clone(), None);
+    spawn_log_reader(stderr, events.clone(), Some(audio_state.clone()));
+    Ok(SpawnStreams { child, audio_state })
+}
+
+/// Buffers scrcpy's output for 100 ms so a burst of lines reaches the GUI as
+/// one log event. The stderr reader also watches for audio failures.
+fn spawn_log_reader<R>(reader: R, events: EventBus, audio_state: Option<AudioErrorState>)
+where
+    R: tokio::io::AsyncRead + Unpin + Send + 'static,
+{
+    tokio::spawn(async move {
+        let mut lines = BufReader::new(reader).lines();
+        let mut buffer = Vec::new();
+        let mut interval = tokio::time::interval(Duration::from_millis(100));
+        loop {
+            tokio::select! {
+                line_res = lines.next_line() => {
+                    match line_res {
+                        Ok(Some(line)) => {
+                            if let Some(state) = &audio_state {
+                                if is_audio_capture_error(&line) {
+                                    state.note_capture();
+                                } else if is_audio_codec_error(&line) {
+                                    state.note_codec();
+                                }
+                            }
+                            if let Some(filtered) =
+                                openscrcpy_core::logs::filter_scrcpy_output_line(&line)
+                            {
+                                buffer.push(filtered);
+                            }
+                        }
+                        Ok(None) => break,
+                        Err(_) => break,
+                    }
+                }
+                _ = interval.tick() => {
+                    if !buffer.is_empty() {
+                        events.log(buffer.join("\n"));
+                        buffer.clear();
+                    }
+                }
+            }
+        }
+        if !buffer.is_empty() {
+            events.log(buffer.join("\n"));
+        }
+    });
+}
+
+struct SessionRuntime {
+    child: tokio::process::Child,
+    audio_state: AudioErrorState,
+    pid: Arc<AtomicU32>,
+    first_window_pos: Option<(i32, i32)>,
+    last_window_pos: Option<(i32, i32)>,
+    chain_index: usize,
+    capture_reported: bool,
+    codec_terminal_reported: bool,
+}
+
+struct RetryContext<'a> {
+    state: &'a Arc<ScrcpyState>,
+    device: &'a str,
+    exe_path: &'a str,
+    adb_exe_path: &'a str,
+    server_path: Option<&'a str>,
+    config: &'a ScrcpyConfig,
+    video_dir: &'a Option<String>,
+    pulse_sink: Option<&'a str>,
+    capabilities: Arc<Capabilities>,
+    generation: u64,
+    #[cfg(target_os = "linux")]
+    track_position: bool,
+}
+
+async fn retry_audio_codec(
+    runtime: &mut SessionRuntime,
+    ctx: &RetryContext<'_>,
+    origin: RetryOrigin,
+    next_codec: &'static str,
+    stop_rx: &mut oneshot::Receiver<StopRequest>,
+) -> RetryOutcome {
+    if let Some(outcome) =
+        retry_gate_outcome(retry_gate(ctx.state, ctx.device, ctx.generation, stop_rx))
+    {
+        return outcome;
+    }
+
+    ctx.state.events.log(format!(
+        "[SYSTEM] Default audio codec failed, retrying with {}...",
+        next_codec.to_uppercase()
+    ));
+    emit_audio_status(ctx.state, ctx.device, ctx.generation, "warning");
+
+    #[cfg(target_os = "linux")]
+    let old_pid = match origin {
+        RetryOrigin::Running => runtime.child.id().unwrap_or(0),
+        RetryOrigin::Exited => runtime.pid.load(Ordering::Relaxed),
+    };
+    if matches!(origin, RetryOrigin::Running) {
+        tokio::select! {
+            biased;
+            request = &mut *stop_rx => {
+                let position = match request {
+                    Ok(request) => request.position,
+                    Err(_) => None,
+                };
+                return RetryOutcome::StopRequested(position);
+            }
+            _ = window::terminate_child(&mut runtime.child, Duration::from_secs(2)) => {}
+        }
+        runtime.pid.store(0, Ordering::Relaxed);
+    }
+
+    if let Some(outcome) =
+        retry_gate_outcome(retry_gate(ctx.state, ctx.device, ctx.generation, stop_rx))
+    {
+        return outcome;
+    }
+
+    let new_args = build_scrcpy_args(ctx.config, ctx.video_dir.clone(), Some(next_codec));
+    let (new_args, _) = capabilities::filter_args(new_args, &ctx.capabilities);
+
+    if let Some(outcome) =
+        retry_gate_outcome(retry_gate(ctx.state, ctx.device, ctx.generation, stop_rx))
+    {
+        return outcome;
+    }
+
+    let spawned = spawn_scrcpy_streams(
+        &ctx.state.events,
+        ctx.exe_path,
+        ctx.adb_exe_path,
+        ctx.server_path,
+        &new_args,
+        ctx.config.vsync.unwrap_or(true),
+        ctx.pulse_sink,
+    )
+    .await;
+    let SpawnStreams {
+        child: mut new_child,
+        audio_state: new_state,
+    } = match spawned {
+        Ok(spawned) => spawned,
+        Err(error) => {
+            return match retry_gate(ctx.state, ctx.device, ctx.generation, stop_rx) {
+                RetryGate::Proceed => RetryOutcome::Failed(error),
+                RetryGate::Stale => RetryOutcome::Stale,
+                RetryGate::Stop(position) => RetryOutcome::StopRequested(position),
+            };
+        }
+    };
+
+    if let Some(outcome) =
+        retry_gate_outcome(retry_gate(ctx.state, ctx.device, ctx.generation, stop_rx))
+    {
+        let _ = window::terminate_child(&mut new_child, Duration::from_secs(2)).await;
+        return outcome;
+    }
+
+    let new_pid = new_child.id().unwrap_or(0);
+    #[cfg(target_os = "linux")]
+    if ctx.track_position {
+        if old_pid != 0 {
+            kwin::stop_tracking(old_pid);
+        }
+        kwin::track_window(new_pid, ctx.config.window_x.zip(ctx.config.window_y));
+    }
+    runtime.child = new_child;
+    runtime.pid.store(new_pid, Ordering::Relaxed);
+    runtime.audio_state = new_state;
+    runtime.first_window_pos = None;
+    runtime.last_window_pos = None;
+    runtime.capture_reported = false;
+    runtime.chain_index += 1;
+    emit_audio_status(ctx.state, ctx.device, ctx.generation, "ok");
+    RetryOutcome::Retried
+}
+
+async fn stop_session_runtime(
+    runtime: &mut SessionRuntime,
+    state: &ScrcpyState,
+    device: &str,
+    generation: u64,
+    requested_pos: Option<(i32, i32)>,
+    position: Option<(i32, i32)>,
+) {
+    emit_audio_status(state, device, generation, "off");
+    let graceful = window::terminate_child(&mut runtime.child, Duration::from_secs(2)).await;
+    runtime.pid.store(0, Ordering::Relaxed);
+    let samples = stop_window_position_samples(
+        requested_pos,
+        runtime.first_window_pos,
+        runtime.last_window_pos,
+        position,
+    );
+    emit_window_pos_and_stop(
+        state,
+        device,
+        generation,
+        samples,
+        SessionEndReason::Stopped,
+    );
+    let message = format!(
+        "[SYSTEM] Session stopped ({}).",
+        if graceful { "graceful" } else { "forced" }
+    );
+    with_current_session_generation(state, device, generation, || {
+        state.events.log(message);
+    });
+}
+
+pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> Result<(), String> {
+    validate_scrcpy_config(&config)?;
+
+    // Reserve the device before any await so two concurrent invocations cannot
+    // both spawn children, and download_scrcpy can refuse a swap mid-start.
+    let start_token = {
+        let _swap_guard = state.binary_swap.lock().await;
+        let mut starting = state
+            .starting_devices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if starting.contains_key(&config.device) {
+            return Err("A session for this device is already starting".to_string());
+        }
+        let token = Arc::new(AtomicBool::new(false));
+        starting.insert(config.device.clone(), token.clone());
+        token
+    };
+
+    let video_dir = Some(state.paths.video_dir.to_string_lossy().to_string());
+    let exe_path = get_binary_path("scrcpy", config.scrcpy_path.clone());
+    let adb_exe_path = get_binary_path("adb", config.scrcpy_path.clone());
+
+    let capabilities = capabilities::detect(&exe_path).await;
+    if start_is_cancelled(&start_token) {
+        release_starting_device(state, &config.device);
+        return Ok(());
+    }
+
+    let needs_android_sdk = !config.device.is_empty()
+        && (session_audio_enabled(&config)
+            || matches!(config.session_mode.as_str(), "camera" | "desktop" | "mic"));
+    let android_sdk = if needs_android_sdk {
+        window::detect_android_sdk(&adb_exe_path, &config.device).await
+    } else {
+        None
+    };
+    if start_is_cancelled(&start_token) {
+        release_starting_device(state, &config.device);
+        return Ok(());
+    }
+    if let Err(error) = apply_android_mode_gate(&config, android_sdk) {
+        release_starting_device(state, &config.device);
+        return Err(error);
+    }
+    match apply_android_audio_gate(&mut config, android_sdk) {
+        Ok(Some(message)) => state.events.log(message),
+        Ok(None) => {}
+        Err(error) => {
+            release_starting_device(state, &config.device);
+            return Err(error);
+        }
+    }
+    if let Err(error) = ensure_mode_supported(&config, &capabilities) {
+        release_starting_device(state, &config.device);
+        return Err(error);
+    }
+    if let Some(message) = normalize_mic_source(&mut config, &capabilities) {
+        state.events.log(message);
+    }
+    if let Some(message) = normalize_mirror_audio(&mut config, &capabilities) {
+        state.events.log(message);
+    }
+    let capabilities = Arc::new(capabilities);
+
+    let mode_label = match config.session_mode.as_str() {
+        "camera" => "Camera Mode",
+        "desktop" => "Desktop Mode",
+        "mic" => "Microphone Bridge",
+        _ => "Screen Mirroring",
+    };
+    state.events.log(format!(
+        "[SYSTEM] Starting {} session for {}...",
+        mode_label, config.device
+    ));
+    if config.session_mode == "mic" {
+        let source = config.mic_source.as_deref().unwrap_or("").trim();
+        let source = if source.is_empty() { "mic" } else { source };
+        let source = validate::normalize_mic_source(source);
+        state
+            .events
+            .log(format!("[SYSTEM] Audio-only bridge (source: {}).", source));
+    } else {
+        let res_label = config
+            .res
+            .as_ref()
+            .map(|r| if r == "0" { "Original" } else { r.as_str() })
+            .unwrap_or("Original");
+        let bitrate_label = format!("{}Mbps", config.bitrate.unwrap_or(8));
+        let fps_label = format!("{}fps", config.fps.unwrap_or(60));
+        state.events.log(format!(
+            "[SYSTEM] Config: {} @ {}, {}",
+            res_label, bitrate_label, fps_label
+        ));
+        if config.session_mode == "mirror" && session_audio_enabled(&config) {
+            let source = config
+                .mirror_audio_source
+                .as_deref()
+                .unwrap_or("output")
+                .trim();
+            let dup = source == "playback" && config.audio_dup.unwrap_or(false);
+            state.events.log(format!(
+                "[SYSTEM] Audio source: {}{}.",
+                source,
+                if dup { " (kept on device)" } else { "" }
+            ));
+        }
+    }
+    if config.record.unwrap_or(false) {
+        let path = config
+            .record_path
+            .as_ref()
+            .map(|p| if p.is_empty() { "Videos" } else { p.as_str() })
+            .unwrap_or("Videos");
+        state
+            .events
+            .log(format!("[SYSTEM] Recording enabled -> output to {}", path));
+    }
+
+    let server_path = if !exe_path.is_empty() && exe_path != "scrcpy" {
+        Path::new(&exe_path)
+            .parent()
+            .map(|p| p.join("scrcpy-server").to_string_lossy().to_string())
+    } else {
+        None
+    };
+    state.events.log(format!(
+        "[SYSTEM] Binaries: scrcpy={} | adb={}",
+        exe_path, adb_exe_path
+    ));
+
+    if start_is_cancelled(&start_token) {
+        release_starting_device(state, &config.device);
+        return Ok(());
+    }
+
+    let existing_to_replace = state
+        .sessions
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&config.device);
+    if let Some(existing) = existing_to_replace {
+        state
+            .events
+            .log("[SYSTEM] Replacing the previous session for this device.");
+        // Supersede the old generation before asking it to stop, so a slow
+        // monitor cannot keep publishing events or spawn an audio retry while
+        // the replacement is being prepared.
+        {
+            let mut generations = state
+                .session_generations
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            bump_session_generation(&mut generations, &config.device);
+        }
+        let notified = existing.done.notified();
+        let pid = existing.pid.load(Ordering::Relaxed);
+        let stop_request =
+            stop_request_for(existing.track_position, pid, window::try_capture_window_pos);
+        let _ = existing.stop.send(stop_request);
+        if timeout(Duration::from_secs(5), notified).await.is_err() {
+            let remaining_pid = existing.pid.load(Ordering::Relaxed);
+            if remaining_pid != 0 {
+                window::force_kill_pid(remaining_pid);
+            }
+            if timeout(Duration::from_secs(2), existing.done.notified())
+                .await
+                .is_err()
+            {
+                release_starting_device(state, &config.device);
+                return Err(
+                    "The previous session did not stop in time; refusing to start a duplicate."
+                        .to_string(),
+                );
+            }
+        }
+    }
+
+    if start_is_cancelled(&start_token) {
+        release_starting_device(state, &config.device);
+        return Ok(());
+    }
+
+    let session_generation = {
+        let mut generations = state
+            .session_generations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        bump_session_generation(&mut generations, &config.device)
+    };
+
+    if wakes_before_screen_off(&config) {
+        window::wake_display_before_screen_off(&state.events, &adb_exe_path, &config.device).await;
+    }
+    if start_is_cancelled(&start_token) {
+        release_starting_device(state, &config.device);
+        return Ok(());
+    }
+
+    let audio_enabled = session_audio_enabled(&config);
+    let wants_virtual_mic = wants_virtual_mic(&config);
+
+    #[cfg(target_os = "linux")]
+    let (pulse_sink, uses_mic_sink, uses_mic_default_source): (Option<String>, bool, bool) =
+        if wants_virtual_mic {
+            let _sink_guard = state.mic_sink_lock.lock().await;
+            if state.mic_sink_users.load(Ordering::Relaxed) == 0 {
+                mic::unload_mic_sink(&state.events).await;
+            }
+            let denoise = config.session_mode == "mic" && config.mic_denoise.unwrap_or(false);
+            if mic::ensure_mic_sink(state, denoise).await {
+                openscrcpy_core::session::reserve_mic_sink_user(&state.mic_sink_users);
+                let uses_default = config.session_mode == "mic"
+                    && config.mic_set_default_source.unwrap_or(false)
+                    && mic::ensure_default_mic_source(state).await;
+                (Some("openscrcpy_mic".to_string()), true, uses_default)
+            } else {
+                (None, false, false)
+            }
+        } else {
+            (None, false, false)
+        };
+
+    #[cfg(not(target_os = "linux"))]
+    let pulse_sink: Option<String> = {
+        if wants_virtual_mic {
+            state.events.log(
+                "[MIC] Virtual-microphone routing requires Linux; audio goes to the default output.",
+            );
+        }
+        None
+    };
+
+    if start_is_cancelled(&start_token) {
+        #[cfg(target_os = "linux")]
+        if uses_mic_default_source {
+            mic::release_default_mic_source(state).await;
+        }
+        #[cfg(target_os = "linux")]
+        if uses_mic_sink {
+            mic::release_mic_sink(state).await;
+        }
+        release_starting_device(state, &config.device);
+        return Ok(());
+    }
+
+    let (initial_args, skipped) = capabilities::filter_args(
+        build_scrcpy_args(&config, video_dir.clone(), None),
+        &capabilities,
+    );
+    if let Some(message) = capabilities::skipped_message(&capabilities, &skipped) {
+        state.events.log(message);
+    }
+
+    let spawned = spawn_scrcpy_streams(
+        &state.events,
+        &exe_path,
+        &adb_exe_path,
+        server_path.as_deref(),
+        &initial_args,
+        config.vsync.unwrap_or(true),
+        pulse_sink.as_deref(),
+    )
+    .await;
+    let SpawnStreams {
+        mut child,
+        audio_state,
+    } = match spawned {
+        Ok(spawned) => spawned,
+        Err(error) => {
+            #[cfg(target_os = "linux")]
+            if uses_mic_default_source {
+                mic::release_default_mic_source(state).await;
+            }
+            #[cfg(target_os = "linux")]
+            if uses_mic_sink {
+                mic::release_mic_sink(state).await;
+            }
+            if start_is_cancelled(&start_token) {
+                release_starting_device(state, &config.device);
+                return Ok(());
+            }
+            with_current_session_generation(state, &config.device, session_generation, || {
+                for (event_name, payload) in start_failure_payloads(&config.device, &error) {
+                    match event_name {
+                        "scrcpy-audio-status" => {
+                            if let Some(status) = payload.get("status").and_then(|v| v.as_str()) {
+                                state.events.audio_status(&config.device, status);
+                            }
+                        }
+                        "scrcpy-status" => {
+                            if let Some(status) = status_from_payload(payload) {
+                                state.events.status(status);
+                            }
+                        }
+                        "scrcpy-log" => {
+                            if let Some(line) = payload.as_str() {
+                                state.events.log(line.to_string());
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            });
+            release_starting_device(state, &config.device);
+            return Err(error);
+        }
+    };
+
+    let should_auto_fallback = should_auto_fallback(&config);
+    let initial_scrcpy_pid = child.id().unwrap_or(0);
+    let track_position = tracks_window_position(&config);
+    let session_pid = Arc::new(AtomicU32::new(initial_scrcpy_pid));
+    let session_done = Arc::new(Notify::new());
+    let (stop_tx, stop_rx) = oneshot::channel();
+    let handle = SessionHandle {
+        generation: session_generation,
+        track_position,
+        pid: session_pid.clone(),
+        stop: stop_tx,
+        done: session_done.clone(),
+    };
+    if !try_register_session(state, &config.device, &start_token, handle) {
+        let _ = window::terminate_child(&mut child, Duration::from_secs(2)).await;
+        #[cfg(target_os = "linux")]
+        if uses_mic_default_source {
+            mic::release_default_mic_source(state).await;
+        }
+        #[cfg(target_os = "linux")]
+        if uses_mic_sink {
+            mic::release_mic_sink(state).await;
+        }
+        state
+            .events
+            .log("[SYSTEM] Session start cancelled.".to_string());
+        return Ok(());
+    }
+    #[cfg(target_os = "linux")]
+    if track_position {
+        kwin::track_window(initial_scrcpy_pid, config.window_x.zip(config.window_y));
+    }
+    with_current_session_generation(state, &config.device, session_generation, || {
+        state.events.status(SessionStatusEvent {
+            device: Some(config.device.clone()),
+            running: Some(true),
+            ..SessionStatusEvent::default()
+        });
+        state
+            .events
+            .audio_status(&config.device, if audio_enabled { "ok" } else { "off" });
+    });
+
+    #[cfg(target_os = "linux")]
+    if uses_mic_sink {
+        mic::spawn_mic_route_watcher(
+            Arc::clone(state),
+            config.device.clone(),
+            session_pid.clone(),
+            session_generation,
+            if config.session_mode == "camera" {
+                Duration::from_secs(5)
+            } else {
+                Duration::from_secs(2)
+            },
+            config.session_mode == "mic",
+        );
+        if config.session_mode == "mic" {
+            mic::spawn_mic_level_meter(
+                Arc::clone(state),
+                config.device.clone(),
+                session_generation,
+            );
+        }
+    }
+    let device_mon = config.device.clone();
+    let video_dir_mon = video_dir;
+    let exe_path_mon = exe_path;
+    let adb_exe_path_mon = adb_exe_path;
+    let server_path_mon = server_path;
+    let config_mon = config.clone();
+    let pulse_sink_mon = pulse_sink;
+    let capabilities_mon = Arc::clone(&capabilities);
+    let state_mon = Arc::clone(state);
+
+    let requested_pos: Option<(i32, i32)> = match (config_mon.window_x, config_mon.window_y) {
+        (Some(x), Some(y)) => Some((x, y)),
+        _ => None,
+    };
+
+    tokio::spawn(async move {
+        let mut runtime = SessionRuntime {
+            child,
+            audio_state,
+            pid: session_pid.clone(),
+            first_window_pos: None,
+            last_window_pos: None,
+            chain_index: 0,
+            capture_reported: false,
+            codec_terminal_reported: false,
+        };
+        let retry_ctx = RetryContext {
+            state: &state_mon,
+            device: &device_mon,
+            exe_path: &exe_path_mon,
+            adb_exe_path: &adb_exe_path_mon,
+            server_path: server_path_mon.as_deref(),
+            config: &config_mon,
+            video_dir: &video_dir_mon,
+            pulse_sink: pulse_sink_mon.as_deref(),
+            capabilities: capabilities_mon,
+            generation: session_generation,
+            #[cfg(target_os = "linux")]
+            track_position,
+        };
+        let mut stop_rx = stop_rx;
+
+        let capture_message = || {
+            if config_mon.require_audio.unwrap_or(false) {
+                "[AUDIO] Audio capture failed and \"require audio\" is enabled: the session stops. Unlock the device (Android 11) and use Android 12+; some apps block audio capture."
+            } else {
+                "[AUDIO] Audio capture failed on the device; video keeps running without sound. Android 11+ is required, unlock the device on Android 11, and some apps block audio capture."
+            }
+        };
+
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_millis(2000)) => {}
+                request = &mut stop_rx => {
+                    let position = match request {
+                        Ok(request) => request.position,
+                        Err(_) => None,
+                    };
+                    stop_session_runtime(
+                        &mut runtime,
+                        &state_mon,
+                        &device_mon,
+                        session_generation,
+                        requested_pos,
+                        position,
+                    )
+                    .await;
+                    break;
+                }
+            }
+
+            if runtime.audio_state.capture_failed() {
+                if !runtime.capture_reported {
+                    runtime.capture_reported = true;
+                    state_mon.events.log(capture_message().to_string());
+                    emit_audio_status(
+                        &state_mon,
+                        &device_mon,
+                        session_generation,
+                        if config_mon.require_audio.unwrap_or(false) {
+                            "error"
+                        } else {
+                            "warning"
+                        },
+                    );
+                }
+            } else if runtime.audio_state.codec_failed() {
+                if !codec_failure_is_terminal(should_auto_fallback, runtime.chain_index) {
+                    let next_codec = AUDIO_FALLBACK_CHAIN[runtime.chain_index];
+                    match retry_audio_codec(
+                        &mut runtime,
+                        &retry_ctx,
+                        RetryOrigin::Running,
+                        next_codec,
+                        &mut stop_rx,
+                    )
+                    .await
+                    {
+                        RetryOutcome::Retried => continue,
+                        RetryOutcome::Stale => {
+                            let _ =
+                                window::terminate_child(&mut runtime.child, Duration::from_secs(2))
+                                    .await;
+                            break;
+                        }
+                        RetryOutcome::StopRequested(position) => {
+                            stop_session_runtime(
+                                &mut runtime,
+                                &state_mon,
+                                &device_mon,
+                                session_generation,
+                                requested_pos,
+                                position,
+                            )
+                            .await;
+                            break;
+                        }
+                        RetryOutcome::Failed(error) => {
+                            state_mon
+                                .events
+                                .log(format!("[SYSTEM] Failed to spawn audio retry: {}", error));
+                            emit_audio_status(&state_mon, &device_mon, session_generation, "error");
+                            emit_window_pos_and_stop(
+                                &state_mon,
+                                &device_mon,
+                                session_generation,
+                                WindowPositionSamples {
+                                    requested: requested_pos,
+                                    first: runtime.first_window_pos,
+                                    last: runtime.last_window_pos,
+                                },
+                                SessionEndReason::Error,
+                            );
+                            break;
+                        }
+                    }
+                } else if !runtime.codec_terminal_reported {
+                    runtime.codec_terminal_reported = true;
+                    state_mon
+                        .events
+                        .log(codec_failure_message(should_auto_fallback).to_string());
+                    emit_audio_status(&state_mon, &device_mon, session_generation, "error");
+                }
+            }
+
+            if track_position
+                && let Some(pid) = runtime.child.id()
+                && let Some(pos) = window::try_capture_window_pos(pid)
+            {
+                if runtime.first_window_pos.is_none() {
+                    runtime.first_window_pos = Some(pos);
+                }
+                runtime.last_window_pos = Some(pos);
+            }
+
+            let outcome = match runtime.child.try_wait() {
+                Ok(Some(status)) => {
+                    runtime.pid.store(0, Ordering::Relaxed);
+                    AttemptOutcome::Exited {
+                        description: status.to_string(),
+                        success: status.success(),
+                    }
+                }
+                Ok(None) => continue,
+                Err(error) => {
+                    runtime.pid.store(0, Ordering::Relaxed);
+                    AttemptOutcome::WaitError(error.to_string())
+                }
+            };
+
+            match outcome {
+                AttemptOutcome::WaitError(error) => {
+                    state_mon
+                        .events
+                        .log(format!("[SYSTEM] Error waiting for scrcpy: {}", error));
+                    emit_audio_status(&state_mon, &device_mon, session_generation, "off");
+                    emit_window_pos_and_stop(
+                        &state_mon,
+                        &device_mon,
+                        session_generation,
+                        WindowPositionSamples {
+                            requested: requested_pos,
+                            first: runtime.first_window_pos,
+                            last: runtime.last_window_pos,
+                        },
+                        SessionEndReason::Error,
+                    );
+                    break;
+                }
+                AttemptOutcome::Exited {
+                    description,
+                    success,
+                } => {
+                    state_mon.events.log(format!(
+                        "[SYSTEM] Scrcpy process exited with status: {}",
+                        description
+                    ));
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+
+                    let capture_failed = runtime.audio_state.capture_failed();
+                    let codec_failed = runtime.audio_state.codec_failed();
+
+                    if capture_failed {
+                        if !runtime.capture_reported {
+                            state_mon.events.log(capture_message().to_string());
+                        }
+                        emit_audio_status(
+                            &state_mon,
+                            &device_mon,
+                            session_generation,
+                            if config_mon.require_audio.unwrap_or(false) {
+                                "error"
+                            } else {
+                                "warning"
+                            },
+                        );
+                        emit_window_pos_and_stop(
+                            &state_mon,
+                            &device_mon,
+                            session_generation,
+                            WindowPositionSamples {
+                                requested: requested_pos,
+                                first: runtime.first_window_pos,
+                                last: runtime.last_window_pos,
+                            },
+                            SessionEndReason::Error,
+                        );
+                        break;
+                    }
+
+                    if codec_failed {
+                        if !codec_failure_is_terminal(should_auto_fallback, runtime.chain_index) {
+                            let next_codec = AUDIO_FALLBACK_CHAIN[runtime.chain_index];
+                            match retry_audio_codec(
+                                &mut runtime,
+                                &retry_ctx,
+                                RetryOrigin::Exited,
+                                next_codec,
+                                &mut stop_rx,
+                            )
+                            .await
+                            {
+                                RetryOutcome::Retried => continue,
+                                RetryOutcome::Stale => {
+                                    let _ = window::terminate_child(
+                                        &mut runtime.child,
+                                        Duration::from_secs(2),
+                                    )
+                                    .await;
+                                    break;
+                                }
+                                RetryOutcome::StopRequested(position) => {
+                                    stop_session_runtime(
+                                        &mut runtime,
+                                        &state_mon,
+                                        &device_mon,
+                                        session_generation,
+                                        requested_pos,
+                                        position,
+                                    )
+                                    .await;
+                                    break;
+                                }
+                                RetryOutcome::Failed(error) => {
+                                    state_mon.events.log(format!(
+                                        "[SYSTEM] Failed to spawn audio retry: {}",
+                                        error
+                                    ));
+                                    emit_audio_status(
+                                        &state_mon,
+                                        &device_mon,
+                                        session_generation,
+                                        "error",
+                                    );
+                                    emit_window_pos_and_stop(
+                                        &state_mon,
+                                        &device_mon,
+                                        session_generation,
+                                        WindowPositionSamples {
+                                            requested: requested_pos,
+                                            first: runtime.first_window_pos,
+                                            last: runtime.last_window_pos,
+                                        },
+                                        SessionEndReason::Error,
+                                    );
+                                    break;
+                                }
+                            }
+                        }
+
+                        if !runtime.codec_terminal_reported {
+                            state_mon
+                                .events
+                                .log(codec_failure_message(should_auto_fallback).to_string());
+                        }
+                        emit_audio_status(&state_mon, &device_mon, session_generation, "error");
+                    } else {
+                        emit_audio_status(&state_mon, &device_mon, session_generation, "off");
+                    }
+                    let reason = if codec_failed {
+                        SessionEndReason::Error
+                    } else {
+                        SessionEndReason::Exited { success }
+                    };
+                    emit_window_pos_and_stop(
+                        &state_mon,
+                        &device_mon,
+                        session_generation,
+                        WindowPositionSamples {
+                            requested: requested_pos,
+                            first: runtime.first_window_pos,
+                            last: runtime.last_window_pos,
+                        },
+                        reason,
+                    );
+                    break;
+                }
+            }
+        }
+
+        {
+            let mut sessions = state_mon.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            if sessions.get(&device_mon).map(|s| s.generation) == Some(session_generation) {
+                sessions.remove(&device_mon);
+            }
+        }
+        #[cfg(target_os = "linux")]
+        if uses_mic_default_source {
+            mic::release_default_mic_source(&state_mon).await;
+        }
+        #[cfg(target_os = "linux")]
+        if uses_mic_sink {
+            mic::release_mic_sink(&state_mon).await;
+        }
+        let final_pid = runtime.pid.swap(0, Ordering::Relaxed);
+        // Publish completion before best-effort compositor cleanup. KWin
+        // D-Bus calls are synchronous and can stall for seconds; waiting for
+        // them here made `stop_scrcpy` report a false 3s timeout after the
+        // child had already exited gracefully.
+        session_done.notify_one();
+        #[cfg(target_os = "linux")]
+        if track_position && final_pid != 0 {
+            drop(tokio::task::spawn_blocking(move || {
+                kwin::stop_tracking(final_pid);
+            }));
+        }
+        let _ = final_pid;
+    });
+
+    Ok(())
+}
+
+enum AttemptOutcome {
+    Exited { description: String, success: bool },
+    WaitError(String),
+}
+
+pub async fn stop_scrcpy(state: &ScrcpyState, device: &str) -> Result<(), String> {
+    let handle = cancel_start_and_take_session(state, device);
+    let Some(handle) = handle else {
+        return Ok(());
+    };
+    let SessionHandle {
+        pid,
+        stop,
+        done,
+        track_position,
+        ..
+    } = handle;
+    let pid_value = pid.load(Ordering::Relaxed);
+    let stop_request = stop_request_for(track_position, pid_value, window::try_capture_window_pos);
+    let notified = done.notified();
+    let _ = stop.send(stop_request);
+    match timeout(Duration::from_secs(5), notified).await {
+        Ok(_) => Ok(()),
+        Err(_) => {
+            if pid_value != 0 {
+                window::force_kill_pid(pid_value);
+            }
+            Err("session did not stop within 5s".to_string())
+        }
+    }
+}
+
+/// App exit teardown: kill every registered child and unload the mic sink, so
+/// closing the app cannot leave audio or a mirror running in the background.
+pub fn teardown_sessions(state: &ScrcpyState) {
+    // Cancel any start task still preparing a child before draining active
+    // sessions, so it aborts at its next checkpoint instead of registering a
+    // new session after teardown.
+    {
+        let mut starting = state
+            .starting_devices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        for token in starting.values() {
+            token.store(true, Ordering::SeqCst);
+        }
+        starting.clear();
+    }
+    let handles: Vec<SessionHandle> = {
+        let mut sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        sessions.drain().map(|(_, handle)| handle).collect()
+    };
+    for handle in handles {
+        let pid = handle.pid.load(Ordering::Relaxed);
+        #[cfg(target_os = "linux")]
+        if handle.track_position && pid != 0 {
+            kwin::stop_tracking(pid);
+        }
+        let _ = handle.stop.send(StopRequest { position: None });
+        if pid != 0 {
+            window::force_kill_pid(pid);
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        mic::restore_default_source_sync(state);
+        mic::teardown_mic_sink();
+    }
+}
+
+/// Test helper, mirroring `empty_scrcpy_state` in the Tauri backend.
+#[cfg(test)]
+pub(crate) fn empty_state() -> ScrcpyState {
+    ScrcpyState::new(crate::paths::HostPaths::resolve())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn base_config(session_mode: &str) -> ScrcpyConfig {
+        ScrcpyConfig {
+            device: "device1".to_string(),
+            session_mode: session_mode.to_string(),
+            ..ScrcpyConfig::default()
+        }
+    }
+
+    #[test]
+    fn cancelling_start_marks_token_and_takes_existing_session_atomically() {
+        let state = empty_state();
+        let token = Arc::new(AtomicBool::new(false));
+        state
+            .starting_devices
+            .lock()
+            .unwrap()
+            .insert("device1".to_string(), token.clone());
+        let (stop, _rx) = oneshot::channel();
+        let handle = SessionHandle {
+            generation: 1,
+            track_position: false,
+            pid: Arc::new(AtomicU32::new(0)),
+            stop,
+            done: Arc::new(Notify::new()),
+        };
+        state
+            .sessions
+            .lock()
+            .unwrap()
+            .insert("device1".to_string(), handle);
+
+        let taken = cancel_start_and_take_session(&state, "device1");
+        assert!(taken.is_some());
+        assert!(token.load(Ordering::SeqCst));
+        assert!(state.sessions.lock().unwrap().get("device1").is_none());
+    }
+
+    #[test]
+    fn registering_a_cancelled_start_drops_it() {
+        let state = empty_state();
+        let token = Arc::new(AtomicBool::new(true));
+        state
+            .starting_devices
+            .lock()
+            .unwrap()
+            .insert("device1".to_string(), token.clone());
+        let (stop, _rx) = oneshot::channel();
+        let handle = SessionHandle {
+            generation: 1,
+            track_position: false,
+            pid: Arc::new(AtomicU32::new(0)),
+            stop,
+            done: Arc::new(Notify::new()),
+        };
+        assert!(!try_register_session(&state, "device1", &token, handle));
+        assert!(state.sessions.lock().unwrap().get("device1").is_none());
+        assert!(
+            state
+                .starting_devices
+                .lock()
+                .unwrap()
+                .get("device1")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn stop_position_prefers_fresh_capture_and_skips_untracked_sessions() {
+        let captured = stop_request_for(true, 42, |_| Some((10, 20)));
+        assert_eq!(captured.position, Some((10, 20)));
+        let skipped = stop_request_for(false, 42, |_| panic!("must not capture"));
+        assert_eq!(skipped.position, None);
+        let zero = stop_request_for(true, 0, |_| panic!("must not capture"));
+        assert_eq!(zero.position, None);
+    }
+
+    #[test]
+    fn live_session_requires_registration_and_current_generation() {
+        let state = empty_state();
+        let mut generations = HashMap::new();
+        let generation = bump_session_generation(&mut generations, "device1");
+        *state.session_generations.lock().unwrap() = generations;
+        assert!(!session_alive(&state, "device1", generation));
+
+        let (stop, _rx) = oneshot::channel();
+        state.sessions.lock().unwrap().insert(
+            "device1".to_string(),
+            SessionHandle {
+                generation,
+                track_position: false,
+                pid: Arc::new(AtomicU32::new(1)),
+                stop,
+                done: Arc::new(Notify::new()),
+            },
+        );
+        assert!(session_alive(&state, "device1", generation));
+        assert!(!session_alive(&state, "device1", generation + 1));
+    }
+
+    #[tokio::test]
+    async fn run_scrcpy_rejects_invalid_config_before_reserving() {
+        let state = Arc::new(empty_state());
+        let mut config = base_config("mirror");
+        config.device = "-s".to_string();
+        assert!(run_scrcpy(&state, config).await.is_err());
+        assert!(state.starting_devices.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn stop_scrcpy_is_a_noop_without_a_session() {
+        let state = empty_state();
+        assert!(stop_scrcpy(&state, "missing").await.is_ok());
+    }
+}

@@ -33,6 +33,17 @@ describe('SettingsStore background mode', () => {
         expect(settings.backgroundMode).toBe(false);
     });
 
+    it('falls back to system when the stored color mode is invalid', () => {
+        localStorage.setItem('scrcpy_color_mode', 'neon');
+        const settings = new SettingsStore();
+        settings.load();
+        expect(settings.colorMode).toBe('system');
+
+        localStorage.setItem('scrcpy_color_mode', 'dark');
+        settings.load();
+        expect(settings.colorMode).toBe('dark');
+    });
+
     it('persists notification preferences separately', () => {
         const settings = new SettingsStore();
         settings.setNotificationsEnabled(true);

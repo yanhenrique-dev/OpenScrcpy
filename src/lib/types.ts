@@ -25,6 +25,12 @@ export function isMdnsDeviceConnected(dev: MdnsDevice, devices: string[]): boole
     return devices.includes(dev.address) || devices.some(d => serials.includes(d));
 }
 
+/** ADB reports wireless devices either as mDNS names (containing dots) or as
+ *  `ip:port` serials (containing a colon). */
+export function isWirelessSerial(serial: string): boolean {
+    return serial.includes('.') || serial.includes(':');
+}
+
 export interface CommandResult {
     success: boolean;
     message?: string;
@@ -143,6 +149,8 @@ export interface ScrcpyConfig {
     vdWidth?: number;
     vdHeight?: number;
     vdDpi?: number;
+    /** Optional virtual display name (Desktop mode, scrcpy 5.1+). */
+    vdName?: string;
     rotation?: Rotation;
     res?: string;
     aspectRatioLock?: boolean;
@@ -166,6 +174,9 @@ export interface ScrcpyConfig {
     micCodec?: MicCodec;
     micBitrate?: number;
     micDenoise?: boolean;
+    /** Linux: make Monitor of OpenScrcpy Mic the system default input while
+     *  the bridge runs, restoring the previous default when it stops. */
+    micSetDefaultSource?: boolean;
 }
 
 export type ConfigFieldSetter = <K extends keyof ScrcpyConfig>(

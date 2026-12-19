@@ -26,18 +26,22 @@
         listen<number>('mic-level', event => {
             const db = event.payload;
             level = typeof db === 'number' && Number.isFinite(db) ? Math.round(db) : null;
-        }).then(unlisten => {
-            if (disposed) unlisten();
-            else unlisteners.push(unlisten);
-        });
+        })
+            .then(unlisten => {
+                if (disposed) unlisten();
+                else unlisteners.push(unlisten);
+            })
+            .catch(error => console.error('Failed to subscribe to mic-level events', error));
 
         listen<[string, boolean]>('mic-route', event => {
             const [sink, ok] = event.payload;
             route = { sink, ok };
-        }).then(unlisten => {
-            if (disposed) unlisten();
-            else unlisteners.push(unlisten);
-        });
+        })
+            .then(unlisten => {
+                if (disposed) unlisten();
+                else unlisteners.push(unlisten);
+            })
+            .catch(error => console.error('Failed to subscribe to mic-route events', error));
 
         return () => {
             disposed = true;

@@ -55,16 +55,24 @@ jobs:
 
       - name: Update Cargo.toml
         run: |
-          # Use sed to update version in Cargo.toml [package] section
+          # Keep both the legacy Tauri package and the GPUI workspace aligned.
           sed -i "s/^version = \".*\"/version = \"${{ env.NEW_VERSION }}\"/" src-tauri/Cargo.toml
+          sed -i "s/^version = \"[^\"]*\"/version = \"${{ env.NEW_VERSION }}\"/" Cargo.toml
+          grep -q "^version = \"${{ env.NEW_VERSION }}\"$" src-tauri/Cargo.toml
+          grep -q "^version = \"${{ env.NEW_VERSION }}\"$" Cargo.toml
 
       - name: Update Cargo.lock
         run: |
-          # Keep the committed lock in sync with the bumped [package] version,
+          # Keep the committed lockfiles in sync with the bumped versions,
           # otherwise every local build dirties the tree right after the merge.
           sed -i '/^name = "openscrcpy"$/ { n; s/^version = ".*"/version = "${{ env.NEW_VERSION }}"/ }' src-tauri/Cargo.lock
           grep -A1 '^name = "openscrcpy"$' src-tauri/Cargo.lock | grep -q "version = \"${{ env.NEW_VERSION }}\"" \
-            || { echo "Cargo.lock version not updated"; exit 1; }
+            || { echo "src-tauri/Cargo.lock version not updated"; exit 1; }
+          for pkg in openscrcpy-core openscrcpy-gpui openscrcpy-platform; do
+            sed -i "/^name = \"$pkg\"$/ { n; s/^version = \".*\"/version = \"${{ env.NEW_VERSION }}\"/ }" Cargo.lock
+            grep -A1 "^name = \"$pkg\"$" Cargo.lock | grep -q "version = \"${{ env.NEW_VERSION }}\"" \
+              || { echo "Cargo.lock version for $pkg not updated"; exit 1; }
+          done
 
       - name: Create Pull Request
         env:
@@ -74,7 +82,7 @@ jobs:
         run: |
           BRANCH="chore/version-bump-v${NEW_VERSION}"
           git checkout -b "$BRANCH"
-          git add package.json package-lock.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
+          git add package.json package-lock.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock Cargo.toml Cargo.lock
           git commit -m "chore: bump version to v${NEW_VERSION}"
           git push origin "$BRANCH"
 
@@ -82,7 +90,7 @@ jobs:
           # POST /repos/{owner}/{repo}/pulls route. The body is built with
           # printf on a single line: a multi-line shell string would put
           # unindented lines inside `run: |` and break the YAML block scalar.
-          BODY=$(printf 'Bumping version to v%s\n- Bump type: %s\n- Updated: package.json, src-tauri/tauri.conf.json, src-tauri/Cargo.toml, src-tauri/Cargo.lock' "$NEW_VERSION" "$BUMP_TYPE")
+          BODY=$(printf 'Bumping version to v%s\n- Bump type: %s\n- Updated: package.json, package-lock.json, src-tauri/tauri.conf.json, src-tauri/Cargo.toml, src-tauri/Cargo.lock, Cargo.toml, Cargo.lock' "$NEW_VERSION" "$BUMP_TYPE")
           PAYLOAD=$(jq -n \
             --arg title "chore: bump version to v${NEW_VERSION}" \
             --arg head "$BRANCH" \

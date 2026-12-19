@@ -37,6 +37,54 @@ export function diffIpcContract(registered, invoked) {
   };
 }
 
+/**
+ * Event names emitted from Rust sources with `.emit("name", ...)` or through
+ * the generation-gated `emit_with_session_alive` helper.
+ */
+export function emittedEvents(sources) {
+  const events = new Set();
+  for (const source of sources) {
+    for (const match of source.matchAll(/\.emit\(\s*['"]([a-z][a-z0-9-]*)['"]/g)) {
+      events.add(match[1]);
+    }
+    for (const match of source.matchAll(
+      /\bemit_with_session_alive\(\s*[^;]*?,\s*['"]([a-z][a-z0-9-]*)['"]/g,
+    )) {
+      events.add(match[1]);
+    }
+  }
+  return [...events].sort();
+}
+
+/** Event names subscribed in frontend sources with `listen("name", ...)`. */
+export function listenedEvents(sources) {
+  const events = new Set();
+  for (const source of sources) {
+    for (const match of source.matchAll(
+      /\blisten(?:<[^()]*>)?\s*\(\s*['"`]([a-z][a-z0-9-]*)['"`]/g,
+    )) {
+      events.add(match[1]);
+    }
+  }
+  return [...events].sort();
+}
+
+/** Raw source of every .rs file under src-tauri/src. */
+export function rustSources(root = process.cwd()) {
+  const files = [];
+
+  function walk(dir) {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith('.rs')) files.push(readFileSync(full, 'utf8'));
+    }
+  }
+
+  walk(path.join(root, 'src-tauri', 'src'));
+  return files;
+}
+
 /** Raw source of every non-test .ts/.tsx/.svelte file under src/. */
 export function appSources(root = process.cwd()) {
   const files = [];

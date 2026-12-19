@@ -1,0 +1,187 @@
+name: GPUI CI
+
+on:
+  push:
+    branches: [ main, feat/gpui-native ]
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/**'
+      - 'src/i18n/locales/**'
+      - 'scripts/**'
+      - 'packaging/**'
+      - '.github/workflows/gpui-ci.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/**'
+      - 'src/i18n/locales/**'
+      - 'scripts/**'
+      - 'packaging/**'
+      - '.github/workflows/gpui-ci.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: gpui-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux workspace
+    runs-on: ubuntu-22.04
+    env:
+      PKG_CONFIG_ALLOW_CROSS: 1
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache Rust
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: gpui-ci-linux-${{ hashFiles('Cargo.lock') }}
+          restore-keys: gpui-ci-linux-
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential pkg-config libssl-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xkb-dev \
+            libx11-dev libvulkan-dev \
+            libayatana-appindicator3-dev libasound2-dev
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - name: Check generated locale files
+        run: node scripts/extract-locales.mjs --check
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Frontend and version-parity tests
+        run: npm test
+
+      - name: Check Rust formatting
+        run: cargo fmt --all --check
+
+      - name: Lint workspace
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test workspace
+        run: cargo test --workspace
+
+      - name: Build check GPUI shell
+        run: cargo check -p openscrcpy-gpui
+
+  windows:
+    name: Windows workspace
+    runs-on: windows-latest
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache Rust
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: gpui-ci-windows-${{ hashFiles('Cargo.lock') }}
+          restore-keys: gpui-ci-windows-
+
+      - name: Check Rust formatting
+        run: cargo fmt --all --check
+
+      - name: Lint workspace
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test workspace
+        run: cargo test --workspace
+
+      - name: Build release GPUI shell
+        run: cargo build --release --locked -p openscrcpy-gpui
+
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
+            choco install nsis --no-progress -y
+          }
+
+      - name: Package Windows zip and installer
+        shell: bash
+        run: bash scripts/package-windows.sh
+
+      - name: Verify Windows artifacts
+        shell: bash
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test -s "dist/OpenScrcpy_${VERSION}_windows-x64.zip"
+          test -s "dist/OpenScrcpy_${VERSION}_windows-x64-setup.exe"
+
+  macos:
+    name: macOS workspace
+    runs-on: macos-latest
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache Rust
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: gpui-ci-macos-${{ hashFiles('Cargo.lock') }}
+          restore-keys: gpui-ci-macos-
+
+      - name: Check Rust formatting
+        run: cargo fmt --all --check
+
+      - name: Lint workspace
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test workspace
+        run: cargo test --workspace
+
+      - name: Package macOS universal app
+        run: bash scripts/package-macos.sh
+
+      - name: Verify macOS artifacts
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test -s "dist/OpenScrcpy_${VERSION}_macos-universal.dmg"
+          test -s "dist/OpenScrcpy_${VERSION}_macos-universal.zip"
+          file "dist/macos-stage/OpenScrcpy.app/Contents/MacOS/openscrcpy" | grep -q "Mach-O universal binary"

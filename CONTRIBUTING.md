@@ -40,6 +40,10 @@ Run the same gates as CI:
 ```bash
 npm run lint
 npm test
+npm run check:locales
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 (cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test)
 npm run tauri build -- --no-bundle
 ```
@@ -52,10 +56,11 @@ npm run tauri build -- --no-bundle
 | Check | Command | Notes |
 | --- | --- | --- |
 | TypeScript + Svelte | `npm run lint` | `tsc --noEmit` and `svelte-check` |
-| Frontend tests | `npm test` | Vitest + Testing Library |
-| Rust formatting | `cargo fmt --check` | run inside `src-tauri/` |
+| Frontend + parity tests | `npm test` | Vitest + Testing Library, locale/config/updater/IPC parity guards |
+| Locale extraction | `npm run check:locales` | generated Rust JSON matches `src/i18n/locales/*.ts` |
+| Rust formatting | `cargo fmt --check` | run in the repository root and in `src-tauri/` |
 | Rust lints | `cargo clippy --all-targets -- -D warnings` | warnings are errors |
-| Rust tests | `cargo test` | run inside `src-tauri/` |
+| Rust tests | `cargo test` | GPUI workspace tests (including fake adb/scrcpy integration) plus `src-tauri/` reference tests |
 | IPC contract | `npm test` | every `invoke()` must be registered and every registered command used |
 
 ## Code conventions

@@ -55,7 +55,7 @@ impl Capabilities {
     #[cfg(test)]
     pub(crate) fn for_test(options: &[&str], audio_sources: &[&str]) -> Self {
         Self {
-            version: Some("5.0.1".to_string()),
+            version: Some("5.1".to_string()),
             options: options.iter().map(|option| (*option).to_string()).collect(),
             audio_sources: audio_sources
                 .iter()
@@ -174,7 +174,12 @@ fn option_name(line: &str) -> Option<&str> {
     }
     let rest = rest.split_once(", ").map_or(rest, |(_, long)| long);
     let long = rest.strip_prefix("--")?;
-    let name = long.split(|c: char| c == '=' || c.is_whitespace()).next()?;
+    // Optional-argument options print as `--flag[=value]` in scrcpy 5.1
+    // help (`--new-display[=[<width>x<height>][/<dpi>]]`), so stop at `[`
+    // as well as `=`/whitespace.
+    let name = long
+        .split(|c: char| c == '=' || c == '[' || c.is_whitespace())
+        .next()?;
     (!name.is_empty()).then_some(name)
 }
 
@@ -227,7 +232,7 @@ mod tests {
     use super::*;
 
     const HELP: &str = concat!(
-        "scrcpy 5.0.1 <https://github.com/Genymobile/scrcpy>\r\n",
+        "scrcpy 5.1 <https://github.com/Genymobile/scrcpy>\r\n",
         "\r\n",
         "    -f, --fullscreen\r\n",
         "        Make scrcpy window fullscreen.\r\n",
@@ -235,16 +240,19 @@ mod tests {
         "        Possible values: \"output\", \"mic\", \"mic-voice-communication\".\r\n",
         "    --camera-size=<width>x<height>\r\n",
         "        Select the camera size.\r\n",
+        "    --vd-name=name\r\n",
+        "        Set the name of the virtual display created by scrcpy.\r\n",
         "    -G\r\n",
     );
 
     #[test]
     fn parses_version_options_and_audio_sources() {
         let (options, version) = parse_help(HELP);
-        assert_eq!(version.as_deref(), Some("5.0.1"));
+        assert_eq!(version.as_deref(), Some("5.1"));
         assert!(options.contains("fullscreen"));
         assert!(options.contains("audio-source"));
         assert!(options.contains("camera-size"));
+        assert!(options.contains("vd-name"));
         // A short-only option and a description mention are not long options.
         assert!(!options.contains("G"));
         assert!(!options.contains("output"));
@@ -253,6 +261,39 @@ mod tests {
         assert!(sources.contains("output"));
         assert!(sources.contains("mic"));
         assert!(sources.contains("mic-voice-communication"));
+    }
+
+    #[test]
+    fn parses_optional_argument_option_headers() {
+        let help = concat!(
+            "scrcpy 5.1 <https://github.com/Genymobile/scrcpy>\n",
+            "    --new-display[=[<width>x<height>][/<dpi>]]\n",
+            "        Create a new display.\n",
+            "    --tcpip[=[+]ip[:port]]\n",
+            "        Configure TCP/IP.\n",
+            "    --vd-name=name\n",
+            "        Set the virtual display name.\n",
+        );
+        let (options, _version) = parse_help(help);
+        assert!(options.contains("new-display"), "{options:?}");
+        assert!(options.contains("tcpip"), "{options:?}");
+        assert!(options.contains("vd-name"), "{options:?}");
+        assert!(!options.contains("new-display["), "{options:?}");
+
+        let caps = Capabilities {
+            version: Some("5.1".to_string()),
+            options,
+            audio_sources: HashSet::new(),
+            reliable: true,
+        };
+        assert!(caps.supports("new-display"));
+        let args = vec![
+            "--new-display=1920x1080/420".to_string(),
+            "--vd-name=Desktop".to_string(),
+        ];
+        let (kept, skipped) = filter_args(args.clone(), &caps);
+        assert_eq!(kept, args);
+        assert!(skipped.is_empty());
     }
 
     #[test]
@@ -289,9 +330,10 @@ mod tests {
             "8M".to_string(),
             "--background-color=#fff".to_string(),
             "--new-display=100x200".to_string(),
+            "--vd-name=My Display".to_string(),
         ];
         let (kept, skipped) = filter_args(args, &caps);
         assert_eq!(kept, vec!["-s", "device", "--video-bit-rate", "8M"]);
-        assert_eq!(skipped, vec!["background-color", "new-display"]);
+        assert_eq!(skipped, vec!["background-color", "new-display", "vd-name"]);
     }
 }

@@ -39,6 +39,20 @@ describe('Sidebar', () => {
         expect(screen.getByText('Authorize on the device')).toBeInTheDocument();
     });
 
+    it('explains devices without USB permissions', () => {
+        scrcpy.unavailableDevices = [
+            { serial: 'usb3', state: 'no permissions', model: 'Galaxy A10' }
+        ];
+        render(Sidebar);
+
+        const badge = screen.getByText('USB permission denied');
+        expect(badge).toBeInTheDocument();
+        expect(badge.closest('[title]')).toHaveAttribute(
+            'title',
+            expect.stringContaining('plugdev')
+        );
+    });
+
     it('hints the pairing inputs for IPs and one-time numeric codes', async () => {
         render(Sidebar);
         await fireEvent.click(screen.getByRole('tab', { name: 'Wireless' }));

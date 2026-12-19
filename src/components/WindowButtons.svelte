@@ -10,13 +10,18 @@
         if (!isTauri()) return;
         const win = getCurrentWindow();
         let unlisten: (() => void) | undefined;
+        let disposed = false;
         win.isMaximized().then(v => (maximized = v)).catch(() => {});
         win.onResized(() => {
             win.isMaximized().then(v => (maximized = v)).catch(() => {});
         }).then(fn => {
-            unlisten = fn;
+            if (disposed) fn();
+            else unlisten = fn;
         }).catch(() => {});
-        return () => unlisten?.();
+        return () => {
+            disposed = true;
+            unlisten?.();
+        };
     });
 
     const BTN =
@@ -25,8 +30,9 @@
 
 <div
     class="flex items-stretch flex-shrink-0"
-    style="margin: -8px -16px -8px 8px"
-    aria-label="window controls"
+    role="group"
+    style="margin-block: -8px; margin-inline-start: 8px; margin-inline-end: -16px"
+    aria-label={t('common.windowControls')}
 >
     <button
         class="win-chrome-btn"

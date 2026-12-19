@@ -18,7 +18,7 @@ This guide provides everything you need to know to get started with OpenScrcpy, 
 
 Before using OpenScrcpy, ensure you have the following:
 
-- **Android Device**: Running Android 5.0 or higher (Android 12+ required for Camera Mode, Android 11+ for Desktop Mode).
+- **Android Device**: Running Android 5.0 or higher (Android 12+ required for Camera Mode, Android 10+ for Desktop Mode, Android 11+ for Audio and Microphone Bridge).
 - **USB Cable**: A high-quality data cable (avoid charging-only cables).
 - **PC**: Windows, macOS, or Linux.
 - **Core Binaries**: The app can download these for you automatically, but you can also provide your own.
@@ -117,9 +117,10 @@ Turn your phone into a professional, hardware-controlled webcam.
 ### 🖥️ Desktop Mode (Virtual Display)
 Turn your Android device into a secondary workspace or virtual monitor.
 1. Change **Capture Source** to **Desktop**.
-2. **Flex Display**: Toggle ON **Flex Display**. Dragging and resizing the mirror window borders on your computer will dynamically scale the resolution and aspect ratio of your phone's virtual display on the fly to fit your window perfectly with no black bars.
-3. **Background Color**: Customize the window borders or letterbox border colors by typing in a hex value (e.g., `#2b2d42`) with a live preview swatch.
-4. **Keep Active**: Enable **Keep Active** to simulate activity and prevent the virtual display from turning off or sleeping during mirroring sessions.
+2. **Display name**: Optional name shown for the virtual display (requires scrcpy 5.1+; older builds ignore it with a console warning). Leave blank to keep scrcpy's default name.
+3. **Flex Display**: Toggle ON **Flex Display**. Dragging and resizing the mirror window borders on your computer will dynamically scale the resolution and aspect ratio of your phone's virtual display on the fly to fit your window perfectly with no black bars.
+4. **Background Color**: Customize the window borders or letterbox border colors by typing in a hex value (e.g., `#2b2d42`) with a live preview swatch.
+5. **Keep Active**: Enable **Keep Active** to simulate activity and prevent the virtual display from turning off or sleeping during mirroring sessions.
 
 ### 🔊 Audio Forwarding
 The phone's audio is forwarded to the PC by default (scrcpy enables it since v2.0). In **Session Behavior** you can:
@@ -131,13 +132,24 @@ The phone's audio is forwarded to the PC by default (scrcpy enables it since v2.
 
 Audio capture has device-side requirements that the app cannot override:
 
-- **Android 11+** only; on Android 10 or older, capture is automatically disabled.
+- **Android 11+** only; on Android 10 or older, OpenScrcpy detects the SDK version and automatically starts the session without audio (the microphone bridge is rejected with a clear message).
 - On **Android 11**, unlock the device before starting the session.
+- On Wi-Fi/mDNS connections OpenScrcpy requests a larger audio buffer (`--audio-buffer=200`) to absorb network jitter; USB keeps scrcpy's low-latency default.
 - Some apps (streaming services, DRM-protected content) opt out of capture, so their sound is not forwarded.
 - The default source captures the whole device output and mutes the phone while mirroring.
 - In **Camera** mode the source is the phone **microphone**. On **Linux**, enable **Forward audio** first (the **Virtual microphone** switch is hidden while it is off), then enable **Virtual microphone** in the camera panel to route that audio into the `Monitor of OpenScrcpy Mic` input (some apps label it just `OpenScrcpy Mic`), so OBS or Discord can select it as a recording device while the camera video stays in its own window. The audio then leaves the default output; this is one camera session, not a second microphone bridge. If `pactl` is missing or the sink cannot be created, routing is skipped, the audio stays on the default output, and the console logs an `[MIC]` warning. If a microphone bridge also runs on another device, both share the same sink, so their audio is mixed and noise suppression applies only when the bridge creates the sink. On Windows/macOS, capture the default output or use a system-provided virtual audio device.
 
 When capture fails, the console logs an `[AUDIO]` warning and the **audio badge** next to the session state shows `Audio unavailable`. If every audio codec fails, it shows `Audio failed` while the video keeps running. When the session stops (for example with **Require audio** enabled), the error remains in the console.
+
+### 🎙 Microphone Bridge
+**Microphone** mode turns the phone microphone into a virtual **recording input** on the PC. It does not change the PC's default output or input by itself; choose `Monitor of OpenScrcpy Mic` in Discord, OBS or your recorder (some apps show `OpenScrcpy Mic`).
+
+- Requires Android 11+; on Android 11 unlock the device before starting, and Android 12+ works out of the box. Allow microphone permission on the phone.
+- Linux needs `pactl`/`parec` (usually `pulseaudio-utils` or the PipeWire equivalent). The sink is created when the bridge starts and removed when the last session using it stops.
+- **Set as default microphone** (Linux, off by default): while the bridge runs, OpenScrcpy sets `Monitor of OpenScrcpy Mic` as the system default input and restores the previous default when it stops. Some apps keep their own selected device. A manual default change during the session wins over the restore. The setting applies to new sessions.
+- If the app is force-killed, the system default may stay on the virtual source; select your normal microphone again or restart the app.
+- If `pactl` is missing or the sink cannot be created, the bridge still starts but audio plays on the default output; the console logs an `[MIC]` warning.
+- A camera virtual-mic session and a microphone bridge on different devices share the same sink, so their audio is mixed and the level meter shows the combined level.
 
 ### 🖥 Graphics Renderer (Render API)
 You can choose which graphics renderer the core engine should request for video display.

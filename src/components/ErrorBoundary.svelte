@@ -3,7 +3,7 @@
     import { AlertCircle, Download, RefreshCcw } from '@lucide/svelte';
     import { invoke } from '@tauri-apps/api/core';
     import { t } from '../i18n';
-    import { storageSnapshot } from '../lib/storage';
+    import { redactDiagnosticText, storageSnapshot } from '../lib/storage';
 
     interface Props {
         children: Snippet;
@@ -22,8 +22,8 @@
                 'scrcpy_onboarding_done',
                 'scrcpy_locale'
             ]),
-            error: err.message || 'Unknown error',
-            stack: err.stack || 'No stack trace available'
+            error: redactDiagnosticText(err.message || 'Unknown error'),
+            stack: redactDiagnosticText(err.stack || 'No stack trace available')
         };
         try {
             const fileName = `openscrcpy-diagnostics-${Date.now()}.json`;

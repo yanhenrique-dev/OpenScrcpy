@@ -10,6 +10,7 @@
     import type { ConfigFieldSetter, ScrcpyConfig } from '../../lib/types';
     import type { RendererOption } from './rendererOptions';
     import { isLinux } from '../../lib/tauri';
+    import { externalLinkHandler } from '../../lib/externalLinks';
     import { t } from '../../i18n';
 
     interface Props {
@@ -37,7 +38,7 @@
         <div class="min-w-0">
             <div class="flex items-center justify-between gap-2">
                 <h3 class="ds-label ds-strong">{t('controlPanel.webcamProTip')}</h3>
-                <a href="https://obsproject.com/" target="_blank" rel="noopener noreferrer" class="ds-link flex items-center gap-1 shrink-0">
+                <a href="https://obsproject.com/" target="_blank" rel="noopener noreferrer" onclick={externalLinkHandler} class="ds-link flex items-center gap-1 shrink-0">
                     {t('controlPanel.getObs')} <ExternalLink size={10} />
                 </a>
             </div>

@@ -108,7 +108,7 @@
                     tooltip={t('sessionBehavior.forwardAudioTooltip')}
                 />
                 {#if config.audioEnabled}
-                    <div class="pe-2 pb-1" style="margin-top: 2px; padding-left: 28px">
+                    <div class="pe-2 pb-1" style="margin-top: 2px; padding-inline-start: 28px">
                         <div class="flex items-center gap-1.5">
                             <span class="ds-caption" style="color: var(--text-muted)">
                                 {t('sessionBehavior.audioCodec')}
@@ -131,7 +131,7 @@
                         </div>
                     </div>
                     {#if config.sessionMode === 'mirror'}
-                        <div class="pe-2 pb-1" style="margin-top: 2px; padding-left: 28px">
+                        <div class="pe-2 pb-1" style="margin-top: 2px; padding-inline-start: 28px">
                             <div class="flex items-center gap-1.5">
                                 <span class="ds-caption" style="color: var(--text-muted)">
                                     {t('sessionBehavior.audioSource')}

@@ -74,6 +74,9 @@ describe('ControlPanel', () => {
         });
 
         expect(screen.getByText('Microphone Bridge')).toBeInTheDocument();
+        expect(
+            screen.getByRole('switch', { name: 'Set as default microphone' })
+        ).toBeInTheDocument();
     });
 
     it('switches the capture source from the tabs', async () => {
@@ -101,5 +104,15 @@ describe('ControlPanel', () => {
         render(ControlPanel, { props: { ...props(), audioStatus: 'error' } });
 
         expect(screen.queryByText('Audio failed')).not.toBeInTheDocument();
+    });
+
+    it('lets desktop mode name the virtual display', async () => {
+        const p = props({ ...DEFAULT_CONFIG, sessionMode: 'desktop' });
+        render(ControlPanel, { props: p });
+
+        const input = screen.getByLabelText('Display name');
+        expect(input).toHaveAttribute('maxlength', '64');
+        await fireEvent.input(input, { target: { value: 'Work' } });
+        expect(p.setConfig).toHaveBeenCalledWith(expect.objectContaining({ vdName: 'Work' }));
     });
 });
