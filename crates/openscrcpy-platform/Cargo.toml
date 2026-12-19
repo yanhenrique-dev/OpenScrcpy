@@ -24,7 +24,7 @@ sha2 = "0.10"
 tar = "0.4"
 thiserror = { workspace = true }
 tokio = { workspace = true }
-zbus = "5"
+zbus = "6"
 zip = { version = "9.5.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
