@@ -8,6 +8,8 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -21,7 +23,12 @@ pub const RELEASES_LATEST_URL: &str =
     "https://github.com/yanhenrique-dev/OpenScrcpy/releases/latest";
 const RELEASES_API_URL: &str =
     "https://api.github.com/repos/yanhenrique-dev/OpenScrcpy/releases/latest";
-const RELEASE_ASSET_PREFIX: &str = "https://github.com/yanhenrique-dev/OpenScrcpy/releases/";
+const RELEASES_PAGE_PREFIX: &str = "https://github.com/yanhenrique-dev/OpenScrcpy/releases/";
+const RELEASE_ASSET_PREFIX: &str =
+    "https://github.com/yanhenrique-dev/OpenScrcpy/releases/download/";
+const GITHUB_API_ACCEPT: &str = "application/vnd.github+json";
+const GITHUB_API_VERSION: &str = "2022-11-28";
+const MAX_SIGNATURE_BYTES: usize = 16 * 1024;
 /// Same Tauri-compatible Minisign public key configured in
 /// `src-tauri/tauri.conf.json` (base64 of the `minisign.pub` text).
 const APP_UPDATE_PUBKEY_B64: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk1RTJBQjgzQjIyMDBCMUMKUldRY0N5Q3lnNnZpbFo5SjIvM3BZKytLanVSTmdLcjhES3RMb3NNWGZoZjBpQ0FnaUhwTUh4aHYK";
@@ -62,7 +69,39 @@ fn asset_name_and_url(asset: &serde_json::Value) -> Option<(String, String)> {
     let url = asset
         .get("browser_download_url")
         .and_then(serde_json::Value::as_str)?;
+    let matches_name = url
+        .rsplit('/')
+        .next()
+        .is_some_and(|segment| segment == name);
+    if !matches_name || !trusted_release_asset_url(url) {
+        return None;
+    }
     Some((name.to_string(), url.to_string()))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SelectedAsset {
+    name: String,
+    url: String,
+    /// Only the Linux AppImage is replaced in place; other platforms open the
+    /// direct package download for the user to install manually.
+    installable: bool,
+}
+
+fn find_named_asset(assets: &[serde_json::Value], suffixes: &[&str]) -> Option<(String, String)> {
+    for suffix in suffixes {
+        if let Some(found) = assets.iter().find_map(|asset| {
+            let (name, url) = asset_name_and_url(asset)?;
+            if name.starts_with("OpenScrcpy_") && name.to_ascii_lowercase().ends_with(suffix) {
+                Some((name, url))
+            } else {
+                None
+            }
+        }) {
+            return Some(found);
+        }
+    }
+    None
 }
 
 fn find_appimage_asset(
@@ -80,18 +119,65 @@ fn find_appimage_asset(
     };
     assets.iter().find_map(|asset| {
         let (name, url) = asset_name_and_url(asset)?;
-        if !name.ends_with(".AppImage") {
+        if !name.starts_with("OpenScrcpy_") || !name.ends_with(".AppImage") {
             return None;
         }
         let lower = name.to_ascii_lowercase();
         if !markers.iter().any(|marker| lower.contains(marker)) {
             return None;
         }
-        if !trusted_release_asset_url(&url) {
-            return None;
-        }
         Some((name, url))
     })
+}
+
+fn select_release_asset(
+    assets: &[serde_json::Value],
+    os: &str,
+    arch: &str,
+) -> Option<SelectedAsset> {
+    match os {
+        "linux" => find_appimage_asset(assets, os, arch).map(|(name, url)| SelectedAsset {
+            name,
+            url,
+            installable: true,
+        }),
+        "macos" => find_named_asset(assets, &["_macos-universal.dmg", "_macos-universal.zip"]).map(
+            |(name, url)| SelectedAsset {
+                name,
+                url,
+                installable: false,
+            },
+        ),
+        "windows" if matches!(arch, "x86_64" | "amd64" | "x64") => {
+            find_named_asset(assets, &["_windows-x64-setup.exe", "_windows-x64.zip"]).map(
+                |(name, url)| SelectedAsset {
+                    name,
+                    url,
+                    installable: false,
+                },
+            )
+        }
+        _ => None,
+    }
+}
+
+fn normalize_release_version(tag: &str) -> Result<String, String> {
+    let trimmed = tag.trim();
+    let version = trimmed
+        .strip_prefix('v')
+        .or_else(|| trimmed.strip_prefix('V'))
+        .unwrap_or(trimmed);
+    let valid = !version.is_empty()
+        && version.chars().next().is_some_and(|c| c.is_ascii_digit())
+        && version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'));
+    if !valid {
+        return Err(format!(
+            "Release feed returned an invalid version tag: {tag:?}"
+        ));
+    }
+    Ok(version.to_string())
 }
 
 async fn fetch_release_signature(
@@ -102,7 +188,7 @@ async fn fetch_release_signature(
     let sig_name = format!("{asset_name}.sig");
     let (_, sig_url) = assets.iter().find_map(|asset| {
         let (name, url) = asset_name_and_url(asset)?;
-        if name == sig_name && trusted_release_asset_url(&url) {
+        if name == sig_name {
             Some((name, url))
         } else {
             None
@@ -114,49 +200,93 @@ async fn fetch_release_signature(
         .send()
         .await
         .ok()?;
-    if !response.status().is_success() {
+    if !response.status().is_success()
+        || response
+            .content_length()
+            .is_some_and(|length| length > MAX_SIGNATURE_BYTES as u64)
+    {
         return None;
     }
-    let text = response.text().await.ok()?.trim().to_string();
+    let bytes = response.bytes().await.ok()?;
+    if bytes.len() > MAX_SIGNATURE_BYTES {
+        return None;
+    }
+    let text = String::from_utf8(bytes.to_vec()).ok()?.trim().to_string();
     if text.is_empty() { None } else { Some(text) }
+}
+
+fn release_api_error(status: u16) -> (bool, String) {
+    let retryable = status >= 500 || status == 429;
+    let message = if status == 403 || status == 429 {
+        format!("GitHub release API rate limit or access denied (HTTP {status})")
+    } else {
+        format!("Release API returned HTTP {status}")
+    };
+    (retryable, message)
+}
+
+async fn fetch_latest_release(client: &reqwest::Client) -> Result<serde_json::Value, String> {
+    const ATTEMPTS: usize = 2;
+    let mut last_error = String::new();
+    for attempt in 0..ATTEMPTS {
+        match client
+            .get(RELEASES_API_URL)
+            .header(reqwest::header::ACCEPT, GITHUB_API_ACCEPT)
+            .header("X-GitHub-Api-Version", GITHUB_API_VERSION)
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await
+        {
+            Ok(response) => {
+                let status = response.status();
+                if status.is_success() {
+                    return response.json().await.map_err(|error| error.to_string());
+                }
+                let (retryable, message) = release_api_error(status.as_u16());
+                last_error = message;
+                if !retryable {
+                    break;
+                }
+            }
+            Err(error) => last_error = error.to_string(),
+        }
+        if attempt + 1 < ATTEMPTS {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    }
+    Err(last_error)
 }
 
 /// Returns `Some(update)` when the latest published release is newer than
 /// `current_version`, or `None` when the app is up to date.
 pub async fn check_app_update(current_version: &str) -> Result<Option<AppUpdate>, String> {
     let client = http_client("OpenScrcpy-Updater")?;
-    let response = client
-        .get(RELEASES_API_URL)
-        .timeout(Duration::from_secs(15))
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
-    if !response.status().is_success() {
-        return Err(format!("Release API returned HTTP {}", response.status()));
-    }
-    let json: serde_json::Value = response.json().await.map_err(|error| error.to_string())?;
+    let json = fetch_latest_release(&client).await?;
     let tag = json["tag_name"]
         .as_str()
         .ok_or_else(|| "Release feed did not include a tag".to_string())?;
-    let latest = tag.trim_start_matches('v').to_string();
+    let latest = normalize_release_version(tag)?;
     if !compare_versions(current_version, &latest) {
         return Ok(None);
     }
     let notes = json["body"].as_str().unwrap_or("").to_string();
     let url = json["html_url"]
         .as_str()
+        .filter(|url| url.starts_with(RELEASES_PAGE_PREFIX))
         .map(str::to_string)
         .unwrap_or_else(|| RELEASES_LATEST_URL.to_string());
     let assets = json["assets"].as_array().cloned().unwrap_or_default();
     let mut download_url = None;
     let mut signature = None;
     let mut asset_name = None;
-    if let Some((name, asset_url)) =
-        find_appimage_asset(&assets, std::env::consts::OS, std::env::consts::ARCH)
+    if let Some(selected) =
+        select_release_asset(&assets, std::env::consts::OS, std::env::consts::ARCH)
     {
-        signature = fetch_release_signature(&client, &assets, &name).await;
-        download_url = Some(asset_url);
-        asset_name = Some(name);
+        if selected.installable {
+            signature = fetch_release_signature(&client, &assets, &selected.name).await;
+        }
+        download_url = Some(selected.url);
+        asset_name = Some(selected.name);
     }
     Ok(Some(AppUpdate {
         latest,
@@ -294,12 +424,55 @@ fn replace_file_atomically(target: &Path, bytes: &[u8]) -> Result<(), String> {
     result
 }
 
+/// Limits progress callbacks to one per percent when the total size is known,
+/// or one every 256 KiB for chunked responses without `Content-Length`.
+struct ProgressThrottle {
+    last_percent: Option<u32>,
+    last_bytes: u64,
+}
+
+impl ProgressThrottle {
+    fn new() -> Self {
+        Self {
+            last_percent: None,
+            last_bytes: 0,
+        }
+    }
+
+    fn should_emit(&mut self, downloaded: u64, total: Option<u64>) -> bool {
+        if let Some(total) = total.filter(|total| *total > 0) {
+            let percent = ((downloaded as u128 * 100) / total as u128).min(100) as u32;
+            if self.last_percent != Some(percent) {
+                self.last_percent = Some(percent);
+                self.last_bytes = downloaded;
+                return true;
+            }
+            return false;
+        }
+        const STEP: u64 = 256 * 1024;
+        if downloaded > 0
+            && (self.last_bytes == 0 || downloaded.saturating_sub(self.last_bytes) >= STEP)
+        {
+            self.last_bytes = downloaded;
+            return true;
+        }
+        false
+    }
+}
+
 /// Downloads the signed Linux AppImage for `update`, verifies its Minisign
 /// signature and atomically replaces the running AppImage/executable.
+///
+/// Returns `Ok(None)` when `cancel` is set before installation, or
+/// `Ok(Some(path))` with the replaced target path.
 pub async fn download_and_install_app_update(
     update: &AppUpdate,
+    cancel: Arc<AtomicBool>,
     mut on_progress: impl FnMut(u64, Option<u64>),
-) -> Result<String, String> {
+) -> Result<Option<String>, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
     let download_url = update
         .download_url
         .as_deref()
@@ -333,7 +506,11 @@ pub async fn download_and_install_app_update(
             .unwrap_or(0),
     );
     let mut downloaded: u64 = 0;
+    let mut progress = ProgressThrottle::new();
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
         let chunk = tokio::time::timeout(Duration::from_secs(30), response.chunk())
             .await
             .map_err(|_| "Update download stalled for 30 seconds".to_string())?
@@ -346,21 +523,50 @@ pub async fn download_and_install_app_update(
             return Err("Downloaded update exceeded the maximum allowed size".to_string());
         }
         bytes.extend_from_slice(&chunk);
-        on_progress(downloaded, total);
+        if progress.should_emit(downloaded, total) {
+            on_progress(downloaded, total);
+        }
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Ok(None);
     }
     if cfg!(target_os = "linux") && !bytes.starts_with(b"\x7fELF") {
         return Err("Downloaded update is not a valid Linux AppImage/ELF binary".to_string());
     }
     verify_app_update_signature(&bytes, signature, &update.latest)?;
+    if cancel.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
     replace_file_atomically(&target, &bytes)?;
-    Ok(target.to_string_lossy().to_string())
+    Ok(Some(target.to_string_lossy().to_string()))
 }
 
-/// Cleans release notes for display in the update modal (strips Markdown
-/// markers the same way the Svelte engine store did).
+fn strip_markdown_links(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(start) = rest.find('[') {
+        let Some(label_end) = rest[start + 1..]
+            .find("](")
+            .map(|offset| start + 1 + offset)
+        else {
+            break;
+        };
+        let url_start = label_end + 2;
+        let Some(url_end) = rest[url_start..].find(')').map(|offset| url_start + offset) else {
+            break;
+        };
+        out.push_str(&rest[..start]);
+        out.push_str(&rest[start + 1..label_end]);
+        rest = &rest[url_end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Cleans GitHub release notes for display, matching the Svelte
 /// `openAppUpdateModal` pipeline:
 /// - strips 1–4 leading `#` headings and one leading `>` quote per line,
+/// - removes Markdown links (keeping their label) and horizontal rules,
 /// - removes `*` and backticks,
 /// - drops empty lines, "What's changed" and any "Full changelog: …" line.
 pub fn clean_release_notes(notes: &str) -> String {
@@ -387,13 +593,17 @@ pub fn clean_release_notes(notes: &str) -> String {
                     .strip_prefix(|c: char| c.is_whitespace())
                     .unwrap_or(after);
             }
-            rest.replace(['*', '`'], "").trim().to_string()
+            strip_markdown_links(rest)
+                .replace(['*', '`'], "")
+                .trim()
+                .to_string()
         })
         .filter(|line| !line.is_empty())
         .filter(|line| {
             let lower = line.to_lowercase();
             let whats_changed = lower == "what's changed" || lower == "whats changed";
-            !whats_changed && !lower.starts_with("full changelog:")
+            let horizontal_rule = line.chars().all(|c| c == '-' || c == '_');
+            !whats_changed && !horizontal_rule && !lower.starts_with("full changelog:")
         })
         .collect();
     let joined = stripped.join("\n");
@@ -413,10 +623,10 @@ mod tests {
 
     #[test]
     fn cleans_release_notes() {
-        let notes = "# What's changed\n- **Fix** `audio`\n> note\n\nFull changelog: https://example.test/x\n#### Heading\n##### Keep one hash";
+        let notes = "# What's changed\n- **Fix** `audio` [docs](https://example.test/docs)\n> note\n---\n\nFull changelog: https://example.test/x\n#### Heading\n##### Keep one hash";
         assert_eq!(
             clean_release_notes(notes),
-            "- Fix audio\nnote\nHeading\n# Keep one hash"
+            "- Fix audio docs\nnote\nHeading\n# Keep one hash"
         );
         assert_eq!(
             clean_release_notes("See the assets below for the release."),
@@ -426,6 +636,117 @@ mod tests {
             clean_release_notes("see the assets below for the release"),
             ""
         );
+    }
+
+    #[test]
+    fn normalizes_release_version_tags() {
+        assert_eq!(normalize_release_version("v2.3.0").unwrap(), "2.3.0");
+        assert_eq!(normalize_release_version("2.3.0").unwrap(), "2.3.0");
+        assert_eq!(
+            normalize_release_version("V2.3.0-rc.1").unwrap(),
+            "2.3.0-rc.1"
+        );
+        assert!(normalize_release_version("").is_err());
+        assert!(normalize_release_version("v").is_err());
+        assert!(normalize_release_version("nightly").is_err());
+        assert!(normalize_release_version("v2.3.0\nmalicious").is_err());
+    }
+
+    #[test]
+    fn classifies_retryable_release_api_errors() {
+        let (retry, message) = release_api_error(503);
+        assert!(retry);
+        assert!(message.contains("503"));
+        let (retry, message) = release_api_error(403);
+        assert!(!retry);
+        assert!(message.contains("rate limit"));
+        let (retry, _) = release_api_error(404);
+        assert!(!retry);
+    }
+
+    #[test]
+    fn selects_platform_release_assets_by_os_and_arch() {
+        let assets = vec![
+            serde_json::json!({
+                "name": "OpenScrcpy_2.3.0_amd64.AppImage",
+                "browser_download_url": "https://github.com/yanhenrique-dev/OpenScrcpy/releases/download/v2.3.0/OpenScrcpy_2.3.0_amd64.AppImage"
+            }),
+            serde_json::json!({
+                "name": "OpenScrcpy_2.3.0_amd64.AppImage.sig",
+                "browser_download_url": "https://github.com/yanhenrique-dev/OpenScrcpy/releases/download/v2.3.0/OpenScrcpy_2.3.0_amd64.AppImage.sig"
+            }),
+            serde_json::json!({
+                "name": "OpenScrcpy_2.3.0_macos-universal.dmg",
+                "browser_download_url": "https://github.com/yanhenrique-dev/OpenScrcpy/releases/download/v2.3.0/OpenScrcpy_2.3.0_macos-universal.dmg"
+            }),
+            serde_json::json!({
+                "name": "OpenScrcpy_2.3.0_macos-universal.zip",
+                "browser_download_url": "https://github.com/yanhenrique-dev/OpenScrcpy/releases/download/v2.3.0/OpenScrcpy_2.3.0_macos-universal.zip"
+            }),
+            serde_json::json!({
+                "name": "OpenScrcpy_2.3.0_windows-x64-setup.exe",
+                "browser_download_url": "https://github.com/yanhenrique-dev/OpenScrcpy/releases/download/v2.3.0/OpenScrcpy_2.3.0_windows-x64-setup.exe"
+            }),
+            serde_json::json!({
+                "name": "OpenScrcpy_2.3.0_windows-x64.zip",
+                "browser_download_url": "https://github.com/yanhenrique-dev/OpenScrcpy/releases/download/v2.3.0/OpenScrcpy_2.3.0_windows-x64.zip"
+            }),
+            serde_json::json!({
+                "name": "OpenScrcpy_2.3.0_windows-x64.zip",
+                "browser_download_url": "https://github.com/yanhenrique-dev/OpenScrcpy/releases/download/v2.3.0/other-name.zip"
+            }),
+        ];
+
+        let linux = select_release_asset(&assets, "linux", "x86_64").unwrap();
+        assert!(linux.installable);
+        assert_eq!(linux.name, "OpenScrcpy_2.3.0_amd64.AppImage");
+
+        let mac = select_release_asset(&assets, "macos", "aarch64").unwrap();
+        assert!(!mac.installable);
+        assert_eq!(mac.name, "OpenScrcpy_2.3.0_macos-universal.dmg");
+
+        let windows = select_release_asset(&assets, "windows", "x86_64").unwrap();
+        assert!(!windows.installable);
+        assert_eq!(windows.name, "OpenScrcpy_2.3.0_windows-x64-setup.exe");
+
+        assert!(select_release_asset(&assets, "windows", "aarch64").is_none());
+        assert!(select_release_asset(&assets, "linux", "armv7").is_none());
+    }
+
+    #[test]
+    fn progress_throttle_emits_once_per_percent_or_chunk_step() {
+        let mut throttle = ProgressThrottle::new();
+        assert!(throttle.should_emit(0, Some(1000)));
+        assert!(!throttle.should_emit(5, Some(1000)));
+        assert!(throttle.should_emit(10, Some(1000)));
+        assert!(!throttle.should_emit(15, Some(1000)));
+        assert!(throttle.should_emit(1000, Some(1000)));
+
+        let mut chunked = ProgressThrottle::new();
+        assert!(!chunked.should_emit(0, None));
+        assert!(chunked.should_emit(64 * 1024, None));
+        assert!(!chunked.should_emit(128 * 1024, None));
+        assert!(chunked.should_emit(64 * 1024 + 256 * 1024, None));
+    }
+
+    #[tokio::test]
+    async fn cancelled_update_returns_none_without_network_access() {
+        let update = AppUpdate {
+            latest: "9.9.9".into(),
+            notes: String::new(),
+            url: RELEASES_LATEST_URL.into(),
+            download_url: Some(
+                "https://github.com/yanhenrique-dev/OpenScrcpy/releases/download/v9.9.9/OpenScrcpy_9.9.9_amd64.AppImage"
+                    .into(),
+            ),
+            signature: Some("c2ln".into()),
+            asset_name: Some("OpenScrcpy_9.9.9_amd64.AppImage".into()),
+        };
+        let cancel = Arc::new(AtomicBool::new(true));
+        let result = download_and_install_app_update(&update, cancel, |_, _| {})
+            .await
+            .expect("cancelled update should not error");
+        assert!(result.is_none());
     }
 
     #[test]
@@ -453,6 +774,10 @@ mod tests {
                 "name": "OpenScrcpy_2.0.0_x86_64.AppImage",
                 "browser_download_url": "https://evil.example/OpenScrcpy_2.0.0_x86_64.AppImage"
             }),
+            serde_json::json!({
+                "name": "OpenScrcpy_2.0.0_amd64.AppImage",
+                "browser_download_url": "https://github.com/yanhenrique-dev/OpenScrcpy/releases/download/v2.0.0/different.AppImage"
+            }),
         ];
         let (name, url) = find_appimage_asset(&assets, "linux", "x86_64").unwrap();
         assert_eq!(name, "OpenScrcpy_2.0.0_amd64.AppImage");
@@ -462,6 +787,9 @@ mod tests {
         assert!(find_appimage_asset(&assets, "windows", "x86_64").is_none());
         assert!(!trusted_release_asset_url(
             "https://evil.example/OpenScrcpy_2.0.0_amd64.AppImage"
+        ));
+        assert!(!trusted_release_asset_url(
+            "https://github.com/yanhenrique-dev/OpenScrcpy/releases/latest"
         ));
     }
 

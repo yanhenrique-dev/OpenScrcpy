@@ -168,7 +168,8 @@ manual path below.
   with platform certificates (macOS is ad-hoc signed only); users may see
   SmartScreen or Gatekeeper warnings. The README documents the override.
 - Automatic in-app update replacement is implemented for the Linux AppImage.
-  macOS and Windows users download new releases manually for now.
+  On macOS and Windows the update dialog opens the direct release download for
+  the matching `.dmg`/installer/`.zip`, and users install it manually for now.
 - The AppImage is built with `NO_STRIP=1` and excludes the bundled Wayland
   client libraries (see the `build:linux` script) so linuxdeploy can package it
   on current runners.

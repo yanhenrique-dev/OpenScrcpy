@@ -40,6 +40,7 @@ export const en = {
     header: {
         updateBadge: 'New version v{v} available',
         checkAppUpdate: 'Check for Updates',
+        checkingAppUpdate: 'Checking…',
         colorModes: {
             label: 'Color mode',
             light: 'Light',
@@ -80,6 +81,7 @@ export const en = {
         autoDownloading: 'Downloading…',
         autoProgress: 'Downloading update… {p}%',
         autoProgressDetail: '{done}/{total} MB',
+        autoProgressUnknown: 'Downloading update… {done} MB',
         autoInstalled: 'Installed — restarting the app…',
         autoFailTitle: 'Update Failed',
         autoFailMsg: 'Could not install right now. Download manually from the release page.',
@@ -396,6 +398,7 @@ export const en = {
         newAppVersionTitle: 'New Version Available',
         newAppVersionMsg: 'Check out the changelog and download the new version from the GitHub releases page.',
         updateOpenBtn: 'See on GitHub',
+        updateDownloadBtn: 'Download update',
         updateInstallBtn: 'Download and install',
         updateDownloadingMsg: 'Downloading and verifying the update…',
         updateInstallFailedTitle: 'Update Failed',

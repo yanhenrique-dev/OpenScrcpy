@@ -622,6 +622,12 @@ fn add_about_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
     if view.show_about {
         let mut panel =
             modal_panel("about-panel", t, 460.).aria_label(view.tr("header.aboutTitle"));
+        let checking_update = view.app_update_checking;
+        let check_label = if checking_update {
+            view.tr("header.checkingAppUpdate")
+        } else {
+            view.tr("header.checkAppUpdate")
+        };
         panel = panel
             .child(modal_title(view.tr("header.aboutTitle"), t))
             .child(
@@ -635,7 +641,8 @@ fn add_about_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                         Button::new("about-check-update")
                             .ghost()
                             .compact()
-                            .label(view.tr("header.checkAppUpdate"))
+                            .label(check_label)
+                            .disabled(checking_update)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.check_app_update(cx, false);
                             })),
@@ -762,7 +769,7 @@ fn add_alert_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
         if let Some(detail) = &alert.progress_detail {
             panel = panel.child(caption_text(detail.clone(), t));
         }
-        if alert.progress.is_none() {
+        if alert.progress.is_none() || alert.show_cancel {
             let mut buttons = div()
                 .flex_row_dir(cx)
                 .items_center()
@@ -773,64 +780,74 @@ fn add_alert_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                     .cancel_label
                     .clone()
                     .unwrap_or_else(|| view.tr("common.cancel"));
+                let cancel_action = alert.cancel_action.clone();
                 buttons = buttons.child(
                     Button::new("alert-cancel")
                         .secondary()
                         .label(label)
-                        .on_click(cx.listener(|this, _, _, _cx| this.close_alert())),
-                );
-            }
-            if let Some(label) = &alert.secondary_label
-                && let Some(action) = &alert.secondary_action
-            {
-                let action = action.clone();
-                buttons = buttons.child(
-                    Button::new("alert-secondary")
-                        .secondary()
-                        .label(label.clone())
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.run_alert_action(action.clone(), cx);
+                            if let Some(action) = cancel_action.clone() {
+                                this.run_alert_action(action, cx);
+                            } else {
+                                this.close_alert();
+                                cx.notify();
+                            }
                         })),
                 );
             }
-            match (&alert.action_label, &alert.action) {
-                (Some(label), Some(action)) => {
+            if alert.progress.is_none() {
+                if let Some(label) = &alert.secondary_label
+                    && let Some(action) = &alert.secondary_action
+                {
                     let action = action.clone();
                     buttons = buttons.child(
-                        Button::new("alert-action")
-                            .primary()
+                        Button::new("alert-secondary")
+                            .secondary()
                             .label(label.clone())
-                            .track_focus(&view.alert_action_focus)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.run_alert_action(action.clone(), cx);
                             })),
                     );
                 }
-                (Some(label), None) => {
-                    buttons = buttons.child(
-                        Button::new("alert-action")
-                            .primary()
-                            .label(label.clone())
-                            .track_focus(&view.alert_action_focus)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.close_alert();
-                                cx.notify();
-                            })),
-                    );
-                }
-                (None, _) => {
-                    // Legacy ThemedModal always resolves an action label to OK
-                    // when none was supplied.
-                    buttons = buttons.child(
-                        Button::new("alert-action")
-                            .primary()
-                            .label(view.tr("common.ok"))
-                            .track_focus(&view.alert_action_focus)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.close_alert();
-                                cx.notify();
-                            })),
-                    );
+                match (&alert.action_label, &alert.action) {
+                    (Some(label), Some(action)) => {
+                        let action = action.clone();
+                        buttons = buttons.child(
+                            Button::new("alert-action")
+                                .primary()
+                                .label(label.clone())
+                                .track_focus(&view.alert_action_focus)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.run_alert_action(action.clone(), cx);
+                                })),
+                        );
+                    }
+                    (Some(label), None) => {
+                        buttons = buttons.child(
+                            Button::new("alert-action")
+                                .primary()
+                                .label(label.clone())
+                                .track_focus(&view.alert_action_focus)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.close_alert();
+                                    cx.notify();
+                                })),
+                        );
+                    }
+                    (None, _) => {
+                        // Legacy ThemedModal always resolves an action label to OK
+                        // when none was supplied.
+                        buttons = buttons.child(
+                            Button::new("alert-action")
+                                .primary()
+                                .label(view.tr("common.ok"))
+                                .track_focus(&view.alert_action_focus)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.close_alert();
+                                    cx.notify();
+                                })),
+                        );
+                    }
                 }
             }
             panel = panel.child(buttons);

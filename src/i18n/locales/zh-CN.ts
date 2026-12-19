@@ -39,6 +39,7 @@ export const zhCN: Translations = {
     header: {
         updateBadge: '有新版本 v{v}',
         checkAppUpdate: '检查更新',
+        checkingAppUpdate: '正在检查…',
         colorModes: {
             label: '颜色模式',
             light: '浅色',
@@ -79,6 +80,7 @@ export const zhCN: Translations = {
         autoDownloading: '下载中…',
         autoProgress: '正在下载更新… {p}%',
         autoProgressDetail: '{done}/{total} MB',
+        autoProgressUnknown: '正在下载更新… {done} MB',
         autoInstalled: '已安装——正在重启应用…',
         autoFailTitle: '更新失败',
         autoFailMsg: '暂时无法安装。请到发布页手动下载。',
@@ -395,6 +397,7 @@ export const zhCN: Translations = {
         newAppVersionTitle: '有新版本',
         newAppVersionMsg: '查看更新内容并从 GitHub 发布页下载新版本。',
         updateOpenBtn: '前往 GitHub',
+        updateDownloadBtn: '下载更新',
         updateInstallBtn: '下载并安装',
         updateDownloadingMsg: '正在下载并验证更新…',
         updateInstallFailedTitle: '更新失败',

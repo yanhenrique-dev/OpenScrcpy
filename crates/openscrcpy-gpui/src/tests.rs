@@ -700,6 +700,131 @@ fn render_panic_shows_error_boundary_and_exports_diagnostics(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn stale_update_check_results_are_ignored(cx: &mut TestAppContext) {
+    let (_handle, view) = test_view(cx);
+    let update = openscrcpy_platform::updater::AppUpdate {
+        latest: "2.4.0".into(),
+        notes: "- Notes".into(),
+        url: "https://github.com/yanhenrique-dev/OpenScrcpy/releases/tag/v2.4.0".into(),
+        download_url: None,
+        signature: None,
+        asset_name: None,
+    };
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.app_update_checking = true;
+            view.app_update_check_generation = 2;
+            view.check_app_update(cx, false);
+            assert_eq!(view.app_update_check_generation, 2);
+            view.handle_app_update(Ok(Some(update.clone())), true, 1, cx);
+            assert!(view.app_update.is_none());
+            assert!(view.app_update_checking);
+            view.handle_app_update(Ok(Some(update)), true, 2, cx);
+            assert_eq!(
+                view.app_update.as_ref().map(|info| info.latest.as_str()),
+                Some("2.4.0")
+            );
+            assert!(!view.app_update_checking);
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn manual_platform_update_uses_direct_download_and_checking_button_state(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    let download_url =
+        "https://github.com/yanhenrique-dev/OpenScrcpy/releases/download/v2.4.0/OpenScrcpy_2.4.0_macos-universal.dmg"
+            .to_string();
+    let update = openscrcpy_platform::updater::AppUpdate {
+        latest: "2.4.0".into(),
+        notes: "- Notes".into(),
+        url: "https://github.com/yanhenrique-dev/OpenScrcpy/releases/tag/v2.4.0".into(),
+        download_url: Some(download_url.clone()),
+        signature: None,
+        asset_name: Some("OpenScrcpy_2.4.0_macos-universal.dmg".into()),
+    };
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.open_app_update_modal(update);
+            assert_eq!(
+                view.alert.action,
+                Some(AlertAction::OpenUrl(download_url.clone()))
+            );
+            assert_eq!(
+                view.alert.action_label.as_deref(),
+                Some(view.tr("alerts.updateDownloadBtn").as_str())
+            );
+            view.alert = AlertState::default();
+            view.show_about = true;
+            view.app_update_checking = true;
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let button = window.find("about-check-update");
+        assert_eq!(button.disabled(), Some(true));
+        assert_eq!(
+            button.label(),
+            Some(view.read(cx).tr("header.checkingAppUpdate").as_str())
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn update_progress_handles_unknown_size_and_cancel_action(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.is_updating_app = true;
+            view.app_update_install_generation = 4;
+            view.app_update_cancel = Some(cancel.clone());
+            view.alert = AlertState {
+                open: true,
+                title: "Downloading".into(),
+                message: "Starting".into(),
+                progress: Some(0.0),
+                show_cancel: true,
+                cancel_label: Some("Cancel".into()),
+                cancel_action: Some(AlertAction::CancelAppUpdate),
+                ..AlertState::default()
+            };
+            view.handle_app_update_progress(2 * 1024 * 1024, None, 4, cx);
+            assert!(view.alert.message.contains("2.0"));
+            assert_eq!(view.alert.progress, Some(0.0));
+            view.handle_app_update_progress(1024 * 1024, Some(4 * 1024 * 1024), 4, cx);
+            assert_eq!(view.alert.progress, Some(0.25));
+            assert!(view.alert.message.contains("25"));
+            // Stale generations are ignored.
+            view.alert.message = "Kept".into();
+            view.handle_app_update_progress(3 * 1024 * 1024, None, 3, cx);
+            assert_eq!(view.alert.message, "Kept");
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("alert-cancel").is_some());
+        window.click("alert-cancel", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
+            assert!(!view.is_updating_app);
+            assert!(!view.alert.open);
+            assert!(view.app_update_cancel.is_none());
+            view.handle_app_update_installed(Ok(Some("/tmp/ignored".into())), 4, cx);
+            assert!(view.pending_restart_at.is_none());
+            assert!(!view.alert.open);
+        });
+    });
+}
+
+#[gpui_kit::test]
 fn installable_update_modal_offers_signed_install_action(cx: &mut TestAppContext) {
     let (handle, view) = test_view(cx);
     let release_url =

@@ -39,6 +39,7 @@ languages: {
     header: {
         updateBadge: 'Versi baru v{v} tersedia',
         checkAppUpdate: 'Periksa Pembaruan',
+        checkingAppUpdate: 'Memeriksa…',
         colorModes: {
             label: 'Mode warna',
             light: 'Terang',
@@ -79,6 +80,7 @@ languages: {
         autoDownloading: 'Mengunduh…',
         autoProgress: 'Mengunduh pembaruan… {p}%',
         autoProgressDetail: '{done}/{total} MB',
+        autoProgressUnknown: 'Mengunduh pembaruan… {done} MB',
         autoInstalled: 'Terpasang — aplikasi dimulai ulang…',
         autoFailTitle: 'Pembaruan Gagal',
         autoFailMsg: 'Tidak bisa memasang sekarang. Unduh manual dari halaman rilis.',
@@ -395,6 +397,7 @@ languages: {
         newAppVersionTitle: 'Versi Baru Tersedia',
         newAppVersionMsg: 'Lihat perubahan dan unduh versi baru dari halaman rilis GitHub.',
         updateOpenBtn: 'Buka di GitHub',
+        updateDownloadBtn: 'Unduh pembaruan',
         updateInstallBtn: 'Unduh dan pasang',
         updateDownloadingMsg: 'Mengunduh dan memverifikasi pembaruan…',
         updateInstallFailedTitle: 'Pembaruan Gagal',

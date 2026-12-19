@@ -39,6 +39,7 @@ export const ptBR: Translations = {
     header: {
         updateBadge: 'Nova versão v{v} disponível',
         checkAppUpdate: 'Verificar Atualização',
+        checkingAppUpdate: 'Verificando…',
         colorModes: {
             label: 'Modo de cor',
             light: 'Claro',
@@ -79,6 +80,7 @@ export const ptBR: Translations = {
         autoDownloading: 'Baixando…',
         autoProgress: 'Baixando atualização… {p}%',
         autoProgressDetail: '{done}/{total} MB',
+        autoProgressUnknown: 'Baixando atualização… {done} MB',
         autoInstalled: 'Instalado — reiniciando o app…',
         autoFailTitle: 'Falha na Atualização',
         autoFailMsg: 'Não deu para instalar agora. Baixe manualmente na página da release.',
@@ -395,6 +397,7 @@ export const ptBR: Translations = {
         newAppVersionTitle: 'Nova Versão Disponível',
         newAppVersionMsg: 'Confira as novidades e baixe a nova versão na página de releases no GitHub.',
         updateOpenBtn: 'Ver no GitHub',
+        updateDownloadBtn: 'Baixar atualização',
         updateInstallBtn: 'Baixar e instalar',
         updateDownloadingMsg: 'Baixando e verificando a atualização…',
         updateInstallFailedTitle: 'Falha na Atualização',

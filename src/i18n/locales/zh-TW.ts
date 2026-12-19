@@ -39,6 +39,7 @@ export const zhTW: Translations = {
     header: {
         updateBadge: '有新版本 v{v}',
         checkAppUpdate: '檢查更新',
+        checkingAppUpdate: '正在檢查…',
         colorModes: {
             label: '色彩模式',
             light: '淺色',
@@ -79,6 +80,7 @@ export const zhTW: Translations = {
         autoDownloading: '下載中…',
         autoProgress: '正在下載更新… {p}%',
         autoProgressDetail: '{done}/{total} MB',
+        autoProgressUnknown: '正在下載更新… {done} MB',
         autoInstalled: '已安裝——正在重新啟動應用…',
         autoFailTitle: '更新失敗',
         autoFailMsg: '暫時無法安裝。請到發布頁手動下載。',
@@ -395,6 +397,7 @@ export const zhTW: Translations = {
         newAppVersionTitle: '有新版本',
         newAppVersionMsg: '查看更新內容並從 GitHub 發布頁下載新版本。',
         updateOpenBtn: '前往 GitHub',
+        updateDownloadBtn: '下載更新',
         updateInstallBtn: '下載並安裝',
         updateDownloadingMsg: '正在下載並驗證更新…',
         updateInstallFailedTitle: '更新失敗',
