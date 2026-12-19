@@ -214,12 +214,17 @@ impl TrayController {
             }
             let show = openscrcpy_core::validate::tray_label(&labels.show)?;
             let quit = openscrcpy_core::validate::tray_label(&labels.quit)?;
-            if let Some(handle) = &self.handle {
+            if let Some(handle) = &self.handle
+                && !handle.is_closed()
+            {
                 handle.update(|tray| {
                     tray.show_label = show;
                     tray.quit_label = quit;
                 });
                 return Ok(());
+            }
+            if let Some(handle) = self.handle.take() {
+                let _ = handle.shutdown();
             }
             let tray = linux::OpenScrcpyTray {
                 show_label: show,

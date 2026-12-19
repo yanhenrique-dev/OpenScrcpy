@@ -193,7 +193,7 @@ async fn fetch_release_signature(
             None
         }
     })?;
-    let response = client
+    let mut response = client
         .get(sig_url)
         .timeout(Duration::from_secs(15))
         .send()
@@ -206,11 +206,16 @@ async fn fetch_release_signature(
     {
         return None;
     }
-    let bytes = response.bytes().await.ok()?;
-    if bytes.len() > MAX_SIGNATURE_BYTES {
-        return None;
+    let mut bytes = Vec::new();
+    loop {
+        let chunk = response.chunk().await.ok()?;
+        let Some(chunk) = chunk else { break };
+        if bytes.len().saturating_add(chunk.len()) > MAX_SIGNATURE_BYTES {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
     }
-    let text = String::from_utf8(bytes.to_vec()).ok()?.trim().to_string();
+    let text = String::from_utf8(bytes).ok()?.trim().to_string();
     if text.is_empty() { None } else { Some(text) }
 }
 
@@ -372,10 +377,16 @@ pub fn current_update_target() -> Result<PathBuf, String> {
     Ok(exe)
 }
 
-fn replace_file_atomically(target: &Path, bytes: &[u8]) -> Result<(), String> {
+fn replace_file_atomically(
+    target: &Path,
+    bytes: &[u8],
+    cancel: &AtomicBool,
+) -> Result<bool, String> {
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::AtomicU64;
 
+    static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
     let parent = target
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -384,7 +395,11 @@ fn replace_file_atomically(target: &Path, bytes: &[u8]) -> Result<(), String> {
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("openscrcpy");
-    let temp = parent.join(format!(".{file_name}.update-{}.tmp", std::process::id()));
+    let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let temp = parent.join(format!(
+        ".{file_name}.update-{}-{sequence}.tmp",
+        std::process::id()
+    ));
     let existing_mode = std::fs::metadata(target)
         .ok()
         .map(|metadata| {
@@ -399,25 +414,38 @@ fn replace_file_atomically(target: &Path, bytes: &[u8]) -> Result<(), String> {
             }
         })
         .unwrap_or(0o755);
-    let result = (|| -> Result<(), String> {
+    let result = (|| -> Result<bool, String> {
         let mut file = std::fs::File::create(&temp).map_err(|error| {
             format!(
                 "Could not write the update next to {}: {error}",
                 target.display()
             )
         })?;
-        file.write_all(bytes).map_err(|error| error.to_string())?;
+        const WRITE_CHUNK: usize = 1024 * 1024;
+        for chunk in bytes.chunks(WRITE_CHUNK) {
+            if cancel.load(Ordering::Relaxed) {
+                return Ok(false);
+            }
+            file.write_all(chunk).map_err(|error| error.to_string())?;
+        }
         file.sync_all().map_err(|error| error.to_string())?;
         drop(file);
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
         #[cfg(unix)]
         std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(existing_mode))
             .map_err(|error| error.to_string())?;
         #[cfg(not(unix))]
         let _ = existing_mode;
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
         std::fs::rename(&temp, target)
-            .map_err(|error| format!("Could not replace {}: {error}", target.display()))
+            .map_err(|error| format!("Could not replace {}: {error}", target.display()))?;
+        Ok(true)
     })();
-    if result.is_err() {
+    if !matches!(result, Ok(true)) {
         let _ = std::fs::remove_file(&temp);
     }
     result
@@ -536,7 +564,16 @@ pub async fn download_and_install_app_update(
     if cancel.load(Ordering::Relaxed) {
         return Ok(None);
     }
-    replace_file_atomically(&target, &bytes)?;
+    let replace_target = target.clone();
+    let replace_cancel = Arc::clone(&cancel);
+    let replaced = tokio::task::spawn_blocking(move || {
+        replace_file_atomically(&replace_target, &bytes, replace_cancel.as_ref())
+    })
+    .await
+    .map_err(|error| format!("Update installation task failed: {error}"))??;
+    if !replaced {
+        return Ok(None);
+    }
     Ok(Some(target.to_string_lossy().to_string()))
 }
 
@@ -844,7 +881,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        replace_file_atomically(&target, b"new-binary").unwrap();
+        assert!(replace_file_atomically(&target, b"new-binary", &AtomicBool::new(false)).unwrap());
         assert_eq!(std::fs::read(&target).unwrap(), b"new-binary");
         #[cfg(unix)]
         {
@@ -860,6 +897,8 @@ mod tests {
             .filter(|entry| entry.file_name().to_string_lossy().contains(".update-"))
             .collect();
         assert!(leftovers.is_empty());
+        assert!(!replace_file_atomically(&target, b"cancelled", &AtomicBool::new(true)).unwrap());
+        assert_eq!(std::fs::read(&target).unwrap(), b"new-binary");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
