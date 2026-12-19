@@ -539,19 +539,14 @@ fn fallback_app_update_target(update: &AppUpdate) -> Result<PathBuf, String> {
 }
 
 fn resolve_update_target(update: &AppUpdate) -> Result<PathBuf, String> {
-    match current_update_target() {
-        Ok(target) => Ok(target),
-        Err(error) => {
-            #[cfg(target_os = "linux")]
-            {
-                let _ = error;
-                fallback_app_update_target(update)
-            }
-            #[cfg(not(target_os = "linux"))]
-            {
-                Err(error)
-            }
-        }
+    #[cfg(target_os = "linux")]
+    {
+        current_update_target().or_else(|_| fallback_app_update_target(update))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = update;
+        current_update_target()
     }
 }
 
