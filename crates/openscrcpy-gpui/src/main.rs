@@ -239,9 +239,9 @@ fn main() {
                         let _ = handle.update(cx, |_, window, _| window.zoom_window());
                     }
 
-                    // Background mode: closing the window minimizes it instead of exiting;
-                    // otherwise closing saves the geometry/config and runs the quit teardown
-                    // (`on_app_quit`).
+                    // Background mode: closing the window hides it to the tray instead of
+                    // exiting; otherwise closing saves the geometry/config and runs the quit
+                    // teardown (`on_app_quit`).
                     let view_for_close = view.clone();
                     let _ = handle.update(cx, |_, window, cx| {
                         window.on_window_should_close(cx, move |window, cx| {
@@ -250,6 +250,8 @@ fn main() {
                                 let store = view_for_close.read(cx).store.clone();
                                 save_main_window_geometry(store.as_ref(), window);
                                 window.minimize_window();
+                                #[cfg(target_os = "linux")]
+                                openscrcpy_platform::main_window::hide(std::process::id());
                                 return false;
                             }
                             let store = view_for_close.read(cx).store.clone();
