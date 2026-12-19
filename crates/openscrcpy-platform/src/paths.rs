@@ -90,22 +90,28 @@ fn xdg_user_dir(key: &str, home: &Path) -> Option<PathBuf> {
 }
 
 fn video_dir() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        return home_dir()
+            .map(|home| home.join("Movies"))
+            .unwrap_or_else(std::env::temp_dir);
+    }
     #[cfg(target_os = "windows")]
-    if let Some(home) = home_dir() {
-        return home.join("Videos");
+    {
+        return home_dir()
+            .map(|home| home.join("Videos"))
+            .unwrap_or_else(std::env::temp_dir);
     }
-    if let Some(home) = home_dir() {
-        #[cfg(target_os = "macos")]
-        {
-            return home.join("Movies");
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        if let Some(home) = home_dir() {
+            if let Some(dir) = xdg_user_dir("XDG_VIDEOS_DIR", &home) {
+                return dir;
+            }
+            return home.join("Videos");
         }
-        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-        if let Some(dir) = xdg_user_dir("XDG_VIDEOS_DIR", &home) {
-            return dir;
-        }
-        return home.join("Videos");
+        std::env::temp_dir()
     }
-    std::env::temp_dir()
 }
 
 fn download_dir() -> PathBuf {

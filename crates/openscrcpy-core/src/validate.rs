@@ -574,9 +574,11 @@ mod tests {
         assert!(scrcpy_path(None).is_ok());
         assert!(scrcpy_path(Some("")).is_ok());
         assert!(scrcpy_path(Some("   ")).is_ok());
-        assert!(scrcpy_path(Some("/opt/scrcpy")).is_ok());
+        let absolute = std::env::temp_dir().join("scrcpy");
+        assert!(scrcpy_path(Some(absolute.to_str().unwrap())).is_ok());
         assert!(scrcpy_path(Some("relative/scrcpy")).is_err());
-        assert!(scrcpy_path(Some("/tmp/bad\npath")).is_err());
+        let control = absolute.join("bad\npath");
+        assert!(scrcpy_path(Some(control.to_str().unwrap())).is_err());
     }
 
     #[test]
