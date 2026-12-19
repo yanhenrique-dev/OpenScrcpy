@@ -26,4 +26,4 @@ default = []
 test-support = ["gpui-kit/test-support"]
 
 [dev-dependencies]
-gpui-kit = { version = "=0.10.0", features = ["component", "test-support"] }
+gpui-kit = { version = "=1.0.0", features = ["component", "test-support"] }
