@@ -7,15 +7,16 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "2.3.0"
+version = "2.4.0"
 authors = ["yanhenrique-dev"]
 edition = "2024"
+rust-version = "1.100"
 license = "MIT"
 repository = "https://github.com/yanhenrique-dev/OpenScrcpy"
 homepage = "https://github.com/yanhenrique-dev/OpenScrcpy"
 
 [workspace.dependencies]
-gpui-kit = { version = "=0.10.0", features = ["component"] }
+gpui-kit = { version = "=1.0.0", features = ["component"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1.49.0", features = ["full"] }
