@@ -20,7 +20,7 @@ openscrcpy-core = { path = "../openscrcpy-core" }
 reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-sha2 = "0.10"
+sha2 = "0.11"
 tar = "0.4"
 thiserror = { workspace = true }
 tokio = { workspace = true }
