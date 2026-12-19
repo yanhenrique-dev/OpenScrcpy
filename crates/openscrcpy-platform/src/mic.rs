@@ -27,6 +27,18 @@ const MIC_SINK_LABEL: &str = "OpenScrcpy Mic";
 const MIC_SINK_DESCRIPTION: &str = "OpenScrcpy\u{a0}Mic";
 const MIC_SINK_MONITOR: &str = "openscrcpy_mic.monitor";
 
+/// Requested server latency for the live level meter. Without an explicit
+/// value PulseAudio/PipeWire pick a power-saving buffer (often hundreds of
+/// milliseconds to seconds), so the meter lags noticeably behind the audio.
+const MIC_METER_LATENCY_MS: u32 = 50;
+/// PCM window per RMS update (20 ms at 44.1 kHz mono s16le). The UI loop
+/// drains events every 40 ms, so this gives a responsive ~25 Hz meter instead
+/// of the previous 100 ms chunks.
+const MIC_METER_PROCESS_MS: u32 = 20;
+const MIC_METER_SAMPLE_RATE: u32 = 44_100;
+const MIC_METER_CHUNK_BYTES: usize =
+    (MIC_METER_SAMPLE_RATE as usize * MIC_METER_PROCESS_MS as usize / 1_000) * 2;
+
 struct PactlOut {
     ok: bool,
     stdout: String,
@@ -514,20 +526,28 @@ async fn poll_mic_route(
     ))
 }
 
-/// Live level feedback: parec taps the virtual sink's monitor and the RMS of
-/// each 100 ms chunk is emitted to the GUI as dB.
+fn mic_meter_args(monitor: &str) -> Vec<String> {
+    vec![
+        "-d".into(),
+        monitor.into(),
+        "--format=s16le".into(),
+        "--channels=1".into(),
+        format!("--rate={MIC_METER_SAMPLE_RATE}"),
+        format!("--latency-msec={MIC_METER_LATENCY_MS}"),
+        format!("--process-time-msec={MIC_METER_PROCESS_MS}"),
+    ]
+}
+
+/// Live level feedback: parec taps the virtual sink's monitor with a small
+/// explicit latency and the RMS of each 20 ms chunk is emitted to the GUI as
+/// dB.
 pub fn spawn_mic_level_meter(state: Arc<ScrcpyState>, device: String, generation: u64) {
     tokio::spawn(async move {
         use tokio::io::AsyncReadExt;
         let monitor = format!("{}.monitor", MIC_SINK_NAME);
+        let args = mic_meter_args(&monitor);
         let Some(mut child) = create_command("parec")
-            .args([
-                "-d",
-                &monitor,
-                "--format=s16le",
-                "--channels=1",
-                "--rate=44100",
-            ])
+            .args(&args)
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
@@ -551,7 +571,7 @@ pub fn spawn_mic_level_meter(state: Arc<ScrcpyState>, device: String, generation
             );
             return;
         };
-        let mut buf = vec![0u8; 8820];
+        let mut buf = vec![0u8; MIC_METER_CHUNK_BYTES];
         loop {
             if !session_alive(&state, &device, generation) {
                 break;
@@ -610,6 +630,16 @@ mod tests {
     fn sink_description_avoids_ascii_spaces_in_pactl_module_args() {
         assert!(!MIC_SINK_DESCRIPTION.contains(' '));
         assert_eq!(MIC_SINK_DESCRIPTION, "OpenScrcpy\u{a0}Mic");
+    }
+
+    #[test]
+    fn mic_meter_requests_low_latency_small_chunks() {
+        let args = mic_meter_args(MIC_SINK_MONITOR);
+        assert!(args.contains(&"--rate=44100".to_string()));
+        assert!(args.contains(&"--latency-msec=50".to_string()));
+        assert!(args.contains(&"--process-time-msec=20".to_string()));
+        // 20 ms at 44.1 kHz mono s16le = 882 samples = 1764 bytes.
+        assert_eq!(MIC_METER_CHUNK_BYTES, 1764);
     }
 
     #[test]
