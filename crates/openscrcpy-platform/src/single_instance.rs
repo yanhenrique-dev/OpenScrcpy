@@ -52,18 +52,32 @@ mod unix {
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::PathBuf;
 
-    fn socket_path() -> PathBuf {
-        if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
-            return PathBuf::from(dir).join("openscrcpy.sock");
-        }
-        // Fall back to a per-user name in the temp dir derived from HOME.
-        let home = std::env::var("HOME").unwrap_or_default();
+    fn hash_path(path: &std::path::Path) -> u64 {
         let mut hash: u64 = 0xcbf29ce484222325;
-        for byte in home.as_bytes() {
+        for byte in path.to_string_lossy().as_bytes() {
             hash ^= *byte as u64;
             hash = hash.wrapping_mul(0x100000001b3);
         }
-        std::env::temp_dir().join(format!("openscrcpy-{hash:016x}.sock"))
+        hash
+    }
+
+    fn socket_path() -> PathBuf {
+        let candidate = if let Some(dir) =
+            std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty())
+        {
+            PathBuf::from(dir).join("openscrcpy.sock")
+        } else {
+            // Fall back to a per-user name in the temp dir derived from HOME.
+            let home = std::env::var("HOME").unwrap_or_default();
+            std::env::temp_dir().join(format!("openscrcpy-{:016x}.sock", hash_path(home.as_ref())))
+        };
+        // Unix domain socket paths are limited to ~104 bytes on macOS; keep
+        // long XDG/temp directories from silently failing to bind.
+        if candidate.as_os_str().len() > 90 {
+            std::env::temp_dir().join(format!("openscrcpy-{:016x}.sock", hash_path(&candidate)))
+        } else {
+            candidate
+        }
     }
 
     pub(super) fn acquire() -> Result<SingleInstance, AlreadyRunning> {

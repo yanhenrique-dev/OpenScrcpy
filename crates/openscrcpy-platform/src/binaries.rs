@@ -658,7 +658,8 @@ mod tests {
         let binary = dir.join(binary_name("adb"));
         std::fs::write(&binary, b"#!/bin/sh\n").unwrap();
         let resolved = get_binary_path("adb", Some(dir.to_string_lossy().to_string()));
-        assert_eq!(resolved, binary.to_string_lossy());
+        let expected = dir.canonicalize().unwrap().join(binary_name("adb"));
+        assert_eq!(resolved, expected.to_string_lossy());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
