@@ -92,15 +92,15 @@ fn xdg_user_dir(key: &str, home: &Path) -> Option<PathBuf> {
 fn video_dir() -> PathBuf {
     #[cfg(target_os = "macos")]
     {
-        return home_dir()
+        home_dir()
             .map(|home| home.join("Movies"))
-            .unwrap_or_else(std::env::temp_dir);
+            .unwrap_or_else(std::env::temp_dir)
     }
     #[cfg(target_os = "windows")]
     {
-        return home_dir()
+        home_dir()
             .map(|home| home.join("Videos"))
-            .unwrap_or_else(std::env::temp_dir);
+            .unwrap_or_else(std::env::temp_dir)
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
