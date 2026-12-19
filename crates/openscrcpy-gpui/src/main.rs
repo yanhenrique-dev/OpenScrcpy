@@ -7,6 +7,7 @@ mod capability_policy;
 mod combos;
 mod root;
 mod theme;
+mod theme_switch;
 mod views;
 mod widgets;
 

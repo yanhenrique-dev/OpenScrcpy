@@ -9,22 +9,34 @@ cd "$ROOT"
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 test -n "$VERSION"
 
+STAGE="$ROOT/dist/macos-stage"
+APP="$STAGE/OpenScrcpy.app"
+mkdir -p "$ROOT/dist"
+rm -rf "$STAGE"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+
+# The CI runner first builds debug/test artifacts and then two release slices.
+# Free everything before packaging and remove each slice's target directory as
+# soon as its binary is copied, so DMG creation has room left on disk.
+cargo clean
+
+SLICES="$STAGE/slices"
+mkdir -p "$SLICES"
 for target in x86_64-apple-darwin aarch64-apple-darwin; do
     rustup target add "$target" >/dev/null 2>&1 || true
     cargo build --release --locked --target "$target" -p openscrcpy-gpui
+    cp "target/$target/release/openscrcpy" "$SLICES/openscrcpy-$target"
+    rm -rf "target/$target"
 done
 
-STAGE="$ROOT/dist/macos-stage"
-APP="$STAGE/OpenScrcpy.app"
-rm -rf "$STAGE"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-mkdir -p "$ROOT/dist"
-
 lipo -create \
-    "target/x86_64-apple-darwin/release/openscrcpy" \
-    "target/aarch64-apple-darwin/release/openscrcpy" \
+    "$SLICES/openscrcpy-x86_64-apple-darwin" \
+    "$SLICES/openscrcpy-aarch64-apple-darwin" \
     -output "$APP/Contents/MacOS/openscrcpy"
 chmod +x "$APP/Contents/MacOS/openscrcpy"
+rm -rf "$SLICES"
+# Host build scripts/proc macros left in target/release are not needed anymore.
+rm -rf "$ROOT/target/release"
 cp src-tauri/icons/icon.icns "$APP/Contents/Resources/AppIcon.icns"
 sed "s/__VERSION__/$VERSION/g" packaging/macos/Info.plist > "$APP/Contents/Info.plist"
 cp README.md LICENSE "$APP/Contents/Resources/"

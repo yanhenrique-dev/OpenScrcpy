@@ -33,6 +33,10 @@ updates manually from this page.
   the active UI locale; USB→Wi-Fi handoff is logged as an expected transition
   without a false disconnect warning/notification; routine meter chatter is
   hidden.
+- **Animated theme switch**: the settings color mode control now uses a native
+  GPUI port of the Uiverse switch by mamyapro123 (MIT) — light/dark sun-moon
+  transition, clouds, stars, meteors, aurora, comets and sketchy outline scaled
+  to the compact toolbar size — while keeping the System mode button available.
 - **Cross-platform fixes**: Windows/macOS compilation warnings and unsafe
   blocks, non-Linux microphone routing fallback, macOS Unix-socket path length
   handling, canonical custom binary paths, and platform-correct tests.
@@ -55,6 +59,6 @@ updates manually from this page.
 
 - `cargo fmt --all -- --check`
 - `cargo clippy --workspace --all-targets -- -D warnings`
-- `cargo test --workspace` — **206 tests** (127 core + 39 platform + 40 GPUI)
+- `cargo test --workspace` — **209 tests** (127 core + 39 platform + 43 GPUI)
 - `npm run lint`, `npm test` (**209 tests**), `npm run check:locales`
 - `GPUI CI` Linux, Windows and macOS jobs + multi-platform `GPUI Release CI`

@@ -3,18 +3,19 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::LogicalStyledExt as _;
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Icon;
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
-use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{Selectable as _, Sizable as _, Size as ComponentSize};
 use gpui_kit::*;
 use openscrcpy_core::ColorMode;
 
 use crate::app::{AppView, ModalKind};
 use crate::theme::Tokens;
+use crate::theme_switch::ThemeSwitch;
 use crate::views::header::localized_status_message;
 use crate::views::sidebar::render_pairing_modal;
 use crate::widgets::{caption_text, label_text, modal_title};
@@ -146,40 +147,59 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
             .role(Role::Dialog)
             .aria_label(view.tr("header.settings"));
 
-        // Theme / color mode tabs.
-        let color_modes = [ColorMode::Light, ColorMode::Dark, ColorMode::System];
-        let selected_color = color_modes
-            .iter()
-            .position(|mode| *mode == view.color_mode)
-            .unwrap_or(2);
-        let color_tabs = TabBar::new("color-tabs")
-            .pill()
-            .selected_index(selected_color)
-            .children(color_modes.into_iter().map(|mode| {
-                let label = view.tr(color_mode_key(mode));
-                Tab::new()
-                    .prefix(Icon::new(color_mode_icon(mode)).size(px(14.)))
-                    .label(label.clone())
-                    .aria_label(label)
-            }))
-            .on_click(cx.listener(|this, index: &usize, _, cx| {
-                let mode = match *index {
-                    0 => ColorMode::Light,
-                    1 => ColorMode::Dark,
-                    _ => ColorMode::System,
-                };
-                this.set_color_mode(mode, cx);
+        // Theme / color mode: animated light/dark switch plus System mode.
+        let effective_dark = cx.theme().mode.is_dark();
+        let mode_label = view.tr(color_mode_key(view.color_mode));
+        let switch_label = format!("{}: {mode_label}", view.tr("header.colorModes.label"));
+        let system_label = view.tr(color_mode_key(ColorMode::System));
+        let system_active = view.color_mode == ColorMode::System;
+        let mut system_button = Button::new("color-mode-system")
+            .small()
+            .compact()
+            .icon(Icon::new(color_mode_icon(ColorMode::System)).size(px(13.)))
+            .label(system_label.clone())
+            .accessibility_label(system_label)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.set_color_mode(ColorMode::System, cx);
             }));
+        system_button = if system_active {
+            system_button.primary().selected(true)
+        } else {
+            system_button.ghost()
+        };
+        let theme_switch = {
+            let view_handle = cx.entity().downgrade();
+            ThemeSwitch::new("theme-switch", effective_dark, switch_label).on_toggle(
+                move |next_dark, _window, cx| {
+                    let mode = if next_dark {
+                        ColorMode::Dark
+                    } else {
+                        ColorMode::Light
+                    };
+                    let _ = view_handle.update(cx, |this, cx| {
+                        this.set_color_mode(mode, cx);
+                    });
+                },
+            )
+        };
         panel = panel.child(
             div()
-                .flex()
-                .flex_col()
+                .flex_row_dir(cx)
+                .items_center()
+                .justify_between()
                 .gap_2()
                 .child(settings_section_label(
                     view.tr("header.colorModes.label"),
                     t,
                 ))
-                .child(color_tabs),
+                .child(
+                    div()
+                        .flex_row_dir(cx)
+                        .items_center()
+                        .gap_2()
+                        .child(theme_switch)
+                        .child(system_button),
+                ),
         );
 
         // scrcpy engine status + actions.
