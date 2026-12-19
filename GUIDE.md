@@ -172,9 +172,10 @@ Renderer choices are **capability-aware**:
 > unavailable and leaves the setting off; closing the window quits the app.
 
 Enable **Keep running in the background** in the **Application** card. Closing the
-window then hides OpenScrcpy to the system tray and leaves mirror, camera,
-desktop and microphone sessions running. Use the tray menu to show the window
-again or to quit.
+window then hides OpenScrcpy to the system tray (removing it from the taskbar),
+leaving mirror, camera, desktop and microphone sessions running. Use the tray
+menu to show the window again or to quit. On KDE Plasma this uses KWin
+directly; on other X11 desktops it uses `xdotool` to hide/show the window.
 
 - **Quit always stops the sessions.** Hiding the window does not.
 - The tray icon is present while the setting is enabled; turning the setting off
