@@ -12,7 +12,7 @@ homepage.workspace = true
 base64 = "0.22"
 chrono = { workspace = true }
 flate2 = "1.0"
-libloading = "0.8"
+libloading = "0.9"
 minisign-verify = "0.2.5"
 notify-rust = "4.19"
 open = "5"
