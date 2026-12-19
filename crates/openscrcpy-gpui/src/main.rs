@@ -211,7 +211,8 @@ fn main() {
                 let rt_for_window = rt.clone();
                 let tx_for_window = ui_tx.clone();
                 let single_instance = single_instance;
-                let (handle, view) = gpui_kit::open_window(options, cx, move |window, cx| {
+                let start_maximized = saved_window.as_ref().is_some_and(|state| state.maximized);
+                let open = gpui_kit::open_window(options, cx, move |window, cx| {
                     window.set_window_title("OpenScrcpy");
 
                     cx.new(|cx| {
@@ -226,37 +227,41 @@ fn main() {
                             cx,
                         )
                     })
-                })
-                .expect("failed to open main window");
-
-                view.update(cx, |view, cx| {
-                    view.window_handle = Some(handle);
-                    view.initialize(cx);
                 });
-                if saved_window.as_ref().is_some_and(|state| state.maximized) {
-                    let _ = handle.update(cx, |_, window, _| window.zoom_window());
-                }
 
-                // Background mode: closing the window minimizes it instead of exiting;
-                // otherwise closing saves the geometry/config and runs the quit teardown
-                // (`on_app_quit`).
-                let view_for_close = view.clone();
-                let _ = handle.update(cx, |_, window, cx| {
-                    window.on_window_should_close(cx, move |window, cx| {
-                        let background = view_for_close.read(cx).background_active();
-                        if background {
+                cx.spawn(async move |cx| -> gpui_kit::Result<()> {
+                    let (handle, view) = open.await?;
+                    view.update(cx, |view, cx| {
+                        view.window_handle = Some(handle);
+                        view.initialize(cx);
+                    });
+                    if start_maximized {
+                        let _ = handle.update(cx, |_, window, _| window.zoom_window());
+                    }
+
+                    // Background mode: closing the window minimizes it instead of exiting;
+                    // otherwise closing saves the geometry/config and runs the quit teardown
+                    // (`on_app_quit`).
+                    let view_for_close = view.clone();
+                    let _ = handle.update(cx, |_, window, cx| {
+                        window.on_window_should_close(cx, move |window, cx| {
+                            let background = view_for_close.read(cx).background_active();
+                            if background {
+                                let store = view_for_close.read(cx).store.clone();
+                                save_main_window_geometry(store.as_ref(), window);
+                                window.minimize_window();
+                                return false;
+                            }
                             let store = view_for_close.read(cx).store.clone();
                             save_main_window_geometry(store.as_ref(), window);
-                            window.minimize_window();
-                            return false;
-                        }
-                        let store = view_for_close.read(cx).store.clone();
-                        save_main_window_geometry(store.as_ref(), window);
-                        view_for_close.update(cx, |view, _| view.persist_config());
-                        cx.quit();
-                        true
+                            view_for_close.update(cx, |view, _| view.persist_config());
+                            cx.quit();
+                            true
+                        });
                     });
-                });
+                    Ok(())
+                })
+                .detach_and_log_err(cx);
             });
     }));
     if let Err(payload) = run_result {
