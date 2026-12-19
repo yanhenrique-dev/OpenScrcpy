@@ -6,8 +6,8 @@ with improvements applied on branch `feat/gpui-native`. Legacy `src/` Svelte and
 
 ## Method
 
-Four read-only agents audited independent coverage units in parallel, while the
-orchestrator reviewed the visual shell, implemented fixes and validated the
+Four independent read-only review passes covered separate units, while the
+implementation reviewed the visual shell, applied fixes and validated the
 result:
 
 1. **UI / front-end** — `views/*`, `root.rs`, `widgets.rs`, `theme.rs`,
@@ -26,12 +26,9 @@ Findings were verified against callers and tests; every fix below is covered by
 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D
 warnings`, `npm run lint`, `npm test` and `npm run check:locales`.
 
-## UI refinement standard (always active)
+## UI refinement standard
 
-- Skill: `.opencode/skills/ui-refinement/SKILL.md`
-- Always loaded as an instruction via `.opencode/opencode.json`; repository
-  briefing in `AGENTS.md`.
-- Rules: reorganize before redesigning; preserve the classic compact GPUI
+- Reorganize before redesigning; preserve the classic compact GPUI
   layout/palette/typography; prefer one-line rows over two-line stacks; remove
   nested chrome/dividers/decorative tiles; keep IDs, accessibility, capability
   gating, locale keys and keyboard/focus behavior intact.

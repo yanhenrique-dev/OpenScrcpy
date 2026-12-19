@@ -42,9 +42,6 @@ result-*
 # Test coverage
 coverage/
 
-# AI tooling
-.kernelcode/
-
 # Scrcpy Binaries (Don't upload binaries to GitHub)
 scrcpy-bin/
 scrcpy_temp.zip
@@ -53,9 +50,6 @@ scrcpy_temp.tar.gz
 # Env
 .env
 .env.*
-
-# AI Handoff
-history/
 
 # Cargo workspace artifacts
 /target

@@ -172,7 +172,7 @@ For the legacy Tauri reference shell only:
 
 ### UI refinement guidelines
 
-UI changes follow the always-loaded skill in `.opencode/skills/ui-refinement/SKILL.md` (also referenced by `.opencode/opencode.json` and `AGENTS.md`): keep the classic compact layout and palette, prefer one-line rows, remove redundant chrome, and preserve capability gating, accessibility and tests.
+Keep the classic compact layout and palette: prefer one-line rows, remove redundant chrome, and preserve capability gating, accessibility and tests.
 
 ### Documentation
 
