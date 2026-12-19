@@ -383,6 +383,38 @@ fn sidebar_lists_devices_and_markup_switches_mode(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn transport_button_group_switches_between_usb_and_wireless(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    let usb = "R5CT1234ABCD".to_string();
+    let wireless = "adb-PhoneXYZ._adb-tls-connect._tcp".to_string();
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.devices = vec![usb.clone(), wireless.clone()];
+            view.device_models.insert(usb.clone(), "Pixel 7".into());
+            view.device_models
+                .insert(wireless.clone(), "Pixel 7".into());
+            view.active_device = usb.clone();
+            view.config.device = usb.clone();
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let wireless_id = gpui_kit::ElementId::Name(format!("transport-{wireless}").into());
+        window.click(wireless_id, cx);
+        assert_eq!(view.read(cx).active_device, wireless);
+        assert_eq!(view.read(cx).config.device, wireless);
+        window.render_frame(cx);
+        window.click(
+            gpui_kit::ElementId::Name(format!("transport-{usb}").into()),
+            cx,
+        );
+        assert_eq!(view.read(cx).active_device, usb);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn timer_tick_schedules_battery_poll_and_prunes_removed_devices(cx: &mut TestAppContext) {
     use openscrcpy_core::models::DeviceListResult;
 
@@ -1160,6 +1192,8 @@ fn original_theme_palette_is_preserved(cx: &mut TestAppContext) {
             gpui_kit::Hsla::from(gpui_kit::rgb(0x1E7F3C))
         );
         assert_eq!(cx.theme().colors.border, light.border_base);
+        assert_eq!(cx.theme().colors.input, light.border_base);
+        assert_eq!(cx.theme().colors.link, light.accent_text);
         assert_eq!(cx.theme().colors.primary, light.primary);
 
         crate::theme::apply_color_mode(ColorMode::Dark, cx);
@@ -1171,6 +1205,8 @@ fn original_theme_palette_is_preserved(cx: &mut TestAppContext) {
             gpui_kit::Hsla::from(gpui_kit::rgb(0x8FA6FF))
         );
         assert_eq!(cx.theme().colors.border, dark.border_base);
+        assert_eq!(cx.theme().colors.input, dark.border_base);
+        assert_eq!(cx.theme().colors.link, dark.accent_text);
         assert_eq!(cx.theme().colors.info, dark.status_info);
     });
 }

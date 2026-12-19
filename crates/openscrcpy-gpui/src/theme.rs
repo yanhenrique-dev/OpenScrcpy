@@ -133,6 +133,20 @@ pub fn apply_color_mode(mode: ColorMode, cx: &mut App) {
             ..t.bg_input
         }
     };
+    let (link_hover, link_active) = if theme_mode.is_dark() {
+        (
+            Hsla {
+                l: (t.accent_text.l + 0.08).min(1.0),
+                ..t.accent_text
+            },
+            Hsla {
+                l: (t.accent_text.l + 0.14).min(1.0),
+                ..t.accent_text
+            },
+        )
+    } else {
+        (primary_hover, primary_active)
+    };
     Theme::update(cx, |theme| {
         theme.colors.primary = t.primary;
         theme.colors.primary_foreground = t.on_primary;
@@ -142,7 +156,12 @@ pub fn apply_color_mode(mode: ColorMode, cx: &mut App) {
         theme.colors.foreground = t.text_base;
         theme.colors.border = t.border_base;
         theme.colors.info = t.status_info;
-        theme.colors.input = t.bg_input;
+        // `input` is the GPUI Kit border token for inputs and default/outlined
+        // buttons; keeping it at the border palette makes those edges visible.
+        theme.colors.input = t.border_base;
+        theme.colors.link = t.accent_text;
+        theme.colors.link_hover = link_hover;
+        theme.colors.link_active = link_active;
         theme.colors.ring = if theme_mode.is_dark() {
             t.accent_text
         } else {

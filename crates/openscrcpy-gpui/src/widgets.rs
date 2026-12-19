@@ -66,16 +66,11 @@ pub fn help_button(id: impl Into<ElementId>, tooltip: impl Into<SharedString>) -
     let tooltip: SharedString = tooltip.into();
     Button::new(id)
         .ghost()
-        .compact()
-        .icon(Icon::new(IconName::CircleQuestionMark).size(px(12.)))
+        .small()
+        .icon(IconName::CircleQuestionMark)
         .tooltip(tooltip.clone())
         .tooltip_show_delay(Duration::from_millis(350))
         .accessibility_label(tooltip)
-        .w(px(24.))
-        .h(px(24.))
-        .px_0()
-        .py_0()
-        .justify_center()
 }
 
 /// Inline validation/action error built on the GPUI Kit `Alert` component,
