@@ -37,8 +37,9 @@ updates manually from this page.
   “Quit” still stops sessions and exits.
 - **CI reliability**: GPUI CI's macOS job now verifies the universal app and
   zip without creating the disk-heavy DMG (the tag release workflow still
-  builds and verifies the DMG); release packaging also frees the build tree and
-  Cargo caches before `hdiutil create` on CI runners, resolving the
+  builds and verifies the DMG). Release packaging gives `hdiutil create` an
+  explicit image size with headroom over the payload (and frees the build tree
+  and Cargo caches first on CI), resolving the
   `hdiutil: create failed - No space left on device` failures.
 
 ### Validation
