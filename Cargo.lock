@@ -5166,7 +5166,7 @@ dependencies = [
  "tar",
  "thiserror 2.0.21",
  "tokio",
- "windows 0.61.3",
+ "windows 0.62.2",
  "zbus 5.19.0",
  "zip",
 ]
