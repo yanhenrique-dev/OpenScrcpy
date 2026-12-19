@@ -48,6 +48,19 @@ ZIP="$ROOT/dist/OpenScrcpy_${VERSION}_macos-universal.zip"
 rm -f "$ZIP"
 (cd "$STAGE" && ditto -c -k --sequesterRsrc --keepParent OpenScrcpy.app "$ZIP")
 
+if [ "${SKIP_DMG:-0}" = "1" ]; then
+    echo "macOS packages (DMG skipped):"
+    ls -lh "$ZIP"
+    exit 0
+fi
+
+# Release builds have all binaries ready at this point. On disk-constrained
+# CI runners (macOS hdiutil needs room for the temporary image), drop the
+# build tree and Cargo caches before creating the DMG.
+if [ "${CI:-}" = "true" ]; then
+    rm -rf "$ROOT/target" "$HOME/.cargo/registry/cache" "$HOME/.cargo/registry/src" "$HOME/.cargo/git" 2>/dev/null || true
+fi
+
 DMG_STAGE="$ROOT/dist/dmg-stage"
 rm -rf "$DMG_STAGE"
 mkdir -p "$DMG_STAGE"
