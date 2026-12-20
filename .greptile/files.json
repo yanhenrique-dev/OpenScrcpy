@@ -1,0 +1,30 @@
+{
+  "files": [
+    {
+      "path": "CONTRIBUTING.md",
+      "description": "Build and test gates, code conventions and pull request checklist."
+    },
+    {
+      "path": "README.md",
+      "description": "Product features, supported platforms, workspace layout and security model."
+    },
+    {
+      "path": "docs/GPUI-MIGRATION.md",
+      "description": "Architecture overview, crate responsibilities and invariants for the Rust/GPUI app."
+    },
+    {
+      "path": "Cargo.toml",
+      "description": "Workspace members, Rust edition/version and pinned dependencies."
+    },
+    {
+      "path": "crates/openscrcpy-core/src/validate.rs",
+      "description": "Allowlists, ranges and validators for values that become process arguments.",
+      "scope": ["crates/openscrcpy-core/**", "crates/openscrcpy-platform/**"]
+    },
+    {
+      "path": "crates/openscrcpy-core/src/config.rs",
+      "description": "Persisted ScrcpyConfig camelCase schema, defaults and lenient normalization.",
+      "scope": ["crates/openscrcpy-core/**", "crates/openscrcpy-gpui/src/**"]
+    }
+  ]
+}
