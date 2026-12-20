@@ -20,6 +20,7 @@ use openscrcpy_core::adb::BatteryInfo;
 use openscrcpy_core::capabilities::Capabilities;
 use openscrcpy_core::config::{SESSION_MODES, ScrcpyConfig, normalize_config};
 use openscrcpy_core::device_caps::{DeviceCapabilities, parse_camera_list};
+use openscrcpy_core::device_tools::DeviceToolState;
 use openscrcpy_core::i18n::{I18n, Locale, detect_locale};
 use openscrcpy_core::logs::LogStore;
 use openscrcpy_core::models::{
@@ -49,6 +50,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::combos::{self, Combos, SelectChoice, SelectField};
 use crate::theme;
+use crate::views::test_lab::TestLabUi;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -72,13 +74,14 @@ enum LogLocalization {
 }
 
 /// Top-most modal surface, used to route focus trapping and focus restore.
-/// Ordered by overlay render stacking (about > help > pairing > onboarding >
-/// alert).
+/// Ordered by overlay render stacking (alert > about > help > test lab >
+/// pairing > onboarding).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModalKind {
     Alert,
     Onboarding,
     Pairing,
+    TestLab,
     Help,
     About,
 }
@@ -87,6 +90,7 @@ pub struct ModalFocus {
     alert: FocusHandle,
     onboarding: FocusHandle,
     pairing: FocusHandle,
+    test_lab: FocusHandle,
     help: FocusHandle,
     about: FocusHandle,
 }
@@ -97,6 +101,7 @@ impl ModalFocus {
             alert: cx.focus_handle(),
             onboarding: cx.focus_handle(),
             pairing: cx.focus_handle(),
+            test_lab: cx.focus_handle(),
             help: cx.focus_handle(),
             about: cx.focus_handle(),
         }
@@ -107,6 +112,7 @@ impl ModalFocus {
             ModalKind::Alert => &self.alert,
             ModalKind::Onboarding => &self.onboarding,
             ModalKind::Pairing => &self.pairing,
+            ModalKind::TestLab => &self.test_lab,
             ModalKind::Help => &self.help,
             ModalKind::About => &self.about,
         }
@@ -193,6 +199,24 @@ pub enum UiMessage {
         generation: u64,
     },
     TerminalResult(CommandResult),
+    TestLabState {
+        device: String,
+        result: Result<DeviceToolState, String>,
+    },
+    TestLabDone {
+        device: String,
+        action: String,
+        result: Result<String, String>,
+        refresh: bool,
+    },
+    TestLabScreenshot {
+        device: String,
+        result: Result<PathBuf, String>,
+    },
+    TestLabAudit {
+        device: String,
+        result: Result<String, String>,
+    },
     Reconnect {
         ip: String,
         success: bool,
@@ -324,6 +348,7 @@ pub struct AppView {
     pub show_help: bool,
     pub show_about: bool,
     pub show_settings_menu: bool,
+    pub test_lab: TestLabUi,
     pub pairing_target: Option<MdnsDevice>,
     pub modal_pair_request: Option<String>,
     pub modal_code_error: bool,
@@ -555,6 +580,7 @@ impl AppView {
             });
         }
 
+        let test_lab = TestLabUi::new(window, cx, &i18n);
         let notifications = NotificationService::new(Arc::new(DesktopNotifications));
         let focus_handle = cx.focus_handle();
         let settings_focus = cx.focus_handle();
@@ -651,6 +677,7 @@ impl AppView {
             show_help: false,
             show_about: false,
             show_settings_menu: false,
+            test_lab,
             pairing_target: None,
             modal_pair_request: None,
             modal_code_error: false,
@@ -1359,13 +1386,15 @@ impl AppView {
 
     pub fn active_modal(&self) -> Option<ModalKind> {
         // Matches overlay render order in views/overlays.rs:
-        // settings, onboarding, pairing, help, about, alert.
+        // settings, onboarding, pairing, test lab, help, about, alert.
         if self.alert.open {
             Some(ModalKind::Alert)
         } else if self.show_about {
             Some(ModalKind::About)
         } else if self.show_help {
             Some(ModalKind::Help)
+        } else if self.test_lab.open {
+            Some(ModalKind::TestLab)
         } else if self.pairing_target.is_some() {
             Some(ModalKind::Pairing)
         } else if self.onboarding_open {
@@ -1909,6 +1938,7 @@ impl AppView {
             self.ensure_device_capabilities();
         }
         self.reconcile_with_capabilities(cx);
+        self.sync_test_lab_device(cx);
         cx.notify();
     }
 
@@ -2125,10 +2155,7 @@ impl AppView {
                 continue;
             }
             self.friendly_name_in_flight.insert(serial.clone());
-            let is_emulator = serial.starts_with("emulator-")
-                && serial.strip_prefix("emulator-").is_some_and(|rest| {
-                    !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit())
-                });
+            let is_emulator = openscrcpy_core::device_tools::is_emulator_serial(serial);
             let command = if is_emulator {
                 "getprop ro.boot.qemu.avd_name; getprop ro.kernel.qemu.avd_name".to_string()
             } else {
@@ -3675,6 +3702,10 @@ impl AppView {
             cx.notify();
             return true;
         }
+        if self.test_lab.open && key == "escape" {
+            self.close_test_lab(cx);
+            return true;
+        }
         if self.show_settings_menu && key == "escape" {
             self.close_settings_menu(window, cx);
             return true;
@@ -4153,6 +4184,21 @@ impl AppView {
                     generation,
                 } => self.handle_list_options(device, arg, result, generation),
                 UiMessage::TerminalResult(result) => self.handle_terminal_result(result),
+                UiMessage::TestLabState { device, result } => {
+                    self.handle_test_lab_state(device, result, cx)
+                }
+                UiMessage::TestLabDone {
+                    device,
+                    action,
+                    result,
+                    refresh,
+                } => self.handle_test_lab_done(device, action, result, refresh, cx),
+                UiMessage::TestLabScreenshot { device, result } => {
+                    self.handle_test_lab_screenshot(device, result, cx)
+                }
+                UiMessage::TestLabAudit { device, result } => {
+                    self.handle_test_lab_audit(device, result, cx)
+                }
                 UiMessage::Reconnect { ip, success } => {
                     self.reconnect_in_flight.remove(&ip);
                     if success {

@@ -16,8 +16,8 @@ use openscrcpy_platform::{HostPaths, ScrcpyState};
 use tokio::sync::mpsc::unbounded_channel;
 
 use crate::app::{
-    AlertAction, AlertState, AppView, device_groups, format_device_label, unique_unconnected_mdns,
-    upgrade_pairing_target,
+    AlertAction, AlertState, AppView, UiMessage, device_groups, format_device_label,
+    unique_unconnected_mdns, upgrade_pairing_target,
 };
 
 fn test_view(cx: &mut TestAppContext) -> (gpui_kit::AnyWindowHandle, Entity<AppView>) {
@@ -1956,4 +1956,147 @@ fn production_open_window_wraps_the_app_view_in_root(cx: &mut TestAppContext) {
         .expect("the production helper wraps the app view in Root");
     let root_view = root.read_with(cx, |root, _| root.view().clone()).unwrap();
     assert_eq!(root_view.entity_id(), view.entity_id());
+}
+
+#[gpui_kit::test]
+fn test_lab_modal_opens_requires_a_device_and_closes(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("test-lab-btn", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("test-lab-panel").is_some());
+        assert!(window.try_find("test-lab-no-device").is_some());
+        assert!(view.read(cx).test_lab.open);
+        assert!(view.read(cx).active_modal().is_some());
+        window.click("test-lab-close", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("test-lab-panel").is_none());
+        assert!(!view.read(cx).test_lab.open);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn test_lab_renders_actions_and_consumes_backend_messages(cx: &mut TestAppContext) {
+    use openscrcpy_core::device_tools::DeviceToolState;
+
+    let (handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, _| {
+            view.devices = vec!["emulator-5554".into()];
+            view.active_device = "emulator-5554".into();
+            view.config.device = "emulator-5554".into();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("test-lab-btn", cx);
+        window.render_frame(cx);
+        assert!(view.read(cx).test_lab.loading);
+
+        view.update(cx, |view, cx| {
+            view.handle_messages(
+                vec![UiMessage::TestLabState {
+                    device: "emulator-5554".into(),
+                    result: Ok(DeviceToolState {
+                        dark_mode: true,
+                        font_scale: 1.3,
+                        ..DeviceToolState::default()
+                    }),
+                }],
+                cx,
+            );
+            assert!(!view.test_lab.loading);
+            assert!(view.test_lab.loaded);
+            assert!(view.test_lab.state.dark_mode);
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("test-lab-toggle-dark").is_some());
+
+        window.click("test-lab-toggle-dark", cx);
+        window.render_frame(cx);
+        assert!(view.read(cx).test_lab.busy);
+
+        view.update(cx, |view, cx| {
+            view.handle_messages(
+                vec![UiMessage::TestLabDone {
+                    device: "emulator-5554".into(),
+                    action: "Dark mode".into(),
+                    result: Ok(String::new()),
+                    refresh: false,
+                }],
+                cx,
+            );
+            assert!(!view.test_lab.busy);
+            assert!(view.test_lab.status.as_ref().is_some_and(|s| s.ok));
+            view.test_lab.tab = crate::views::test_lab::TestLabTab::Emulator;
+        });
+        window.render_frame(cx);
+        for id in [
+            "test-lab-network-lte",
+            "test-lab-rotate",
+            "test-lab-fingerprint",
+            "test-lab-call",
+            "test-lab-gps-input",
+            "test-lab-battery-input",
+            "test-lab-sms-input",
+            "test-lab-snapshot-input",
+        ] {
+            assert!(window.try_find(id).is_some(), "missing {id}");
+        }
+
+        view.update(cx, |view, cx| {
+            view.test_lab.tab = crate::views::test_lab::TestLabTab::Accessibility;
+            view.handle_messages(
+                vec![UiMessage::TestLabAudit {
+                    device: "emulator-5554".into(),
+                    result: Ok(
+                        "Screen 411x914 dp @ 420 dpi: 2 TalkBack stops, 1 with problems.\n1. (silent) [1] 23x23 @ Button\n   ! No label"
+                            .into(),
+                    ),
+                }],
+                cx,
+            );
+            assert!(view.test_lab.report.is_some());
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("test-lab-report").is_some());
+
+        view.update(cx, |view, _| {
+            view.test_lab.tab = crate::views::test_lab::TestLabTab::Input;
+        });
+        window.render_frame(cx);
+        for id in [
+            "test-lab-type-input",
+            "test-lab-deep-link-input",
+            "test-lab-screenshot-btn",
+            "test-lab-nav-back",
+        ] {
+            assert!(window.try_find(id).is_some(), "missing {id}");
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn test_lab_rejects_emulator_actions_on_physical_devices(cx: &mut TestAppContext) {
+    let (_handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.devices = vec!["device1".into()];
+            view.active_device = "device1".into();
+            view.test_lab.open = true;
+            view.test_lab.reset_for_device("device1");
+            view.test_lab_emulator_action(
+                openscrcpy_core::device_tools::EmulatorAction::Fingerprint,
+                "testLab.fingerprint",
+                cx,
+            );
+            assert!(!view.test_lab.busy);
+            let status = view.test_lab.status.as_ref().expect("status");
+            assert!(!status.ok);
+            assert_eq!(status.text, view.tr("testLab.emulatorOnly"));
+        });
+    });
 }

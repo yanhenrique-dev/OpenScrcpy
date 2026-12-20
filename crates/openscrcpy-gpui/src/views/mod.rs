@@ -4,3 +4,4 @@ pub mod header;
 pub mod log_panel;
 pub mod overlays;
 pub mod sidebar;
+pub mod test_lab;

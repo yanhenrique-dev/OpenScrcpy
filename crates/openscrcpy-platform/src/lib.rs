@@ -2,6 +2,7 @@
 //! and system integrations.
 
 pub mod binaries;
+pub mod device_tools;
 pub mod devices;
 pub mod events;
 pub mod http;

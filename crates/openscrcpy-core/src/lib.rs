@@ -9,6 +9,7 @@ pub mod audio;
 pub mod capabilities;
 pub mod config;
 pub mod device_caps;
+pub mod device_tools;
 pub mod download;
 pub mod i18n;
 pub mod logs;
