@@ -54,8 +54,7 @@ if [ "${SKIP_DMG:-0}" = "1" ]; then
     exit 0
 fi
 
-# Release builds have all binaries ready at this point. On disk-constrained
-# CI runners (macOS hdiutil needs room for the temporary image), drop the
+# Release builds have all binaries ready at this point. On CI runners drop the
 # build tree and Cargo caches before creating the DMG.
 if [ "${CI:-}" = "true" ]; then
     rm -rf "$ROOT/target" "$HOME/.cargo/registry/cache" "$HOME/.cargo/registry/src" "$HOME/.cargo/git" 2>/dev/null || true
@@ -68,7 +67,11 @@ cp -R "$APP" "$DMG_STAGE/OpenScrcpy.app"
 ln -s /Applications "$DMG_STAGE/Applications"
 DMG="$ROOT/dist/OpenScrcpy_${VERSION}_macos-universal.dmg"
 rm -f "$DMG"
-hdiutil create -volname "OpenScrcpy ${VERSION}" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG"
+# hdiutil's automatic -srcfolder sizing can underestimate the space needed for
+# the temporary mounted image and fail with "No space left on device" on
+# GitHub Actions runners. Give the image explicit headroom over the payload.
+DMG_SIZE_MB=$(( $(du -sm "$DMG_STAGE" | awk '{print $1}') + 256 ))
+hdiutil create -volname "OpenScrcpy ${VERSION}" -srcfolder "$DMG_STAGE" -size "${DMG_SIZE_MB}m" -fs HFS+ -ov -format UDZO "$DMG"
 rm -rf "$DMG_STAGE"
 
 echo "macOS packages:"
