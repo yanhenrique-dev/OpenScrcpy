@@ -1,0 +1,88 @@
+{
+  "strictness": 2,
+  "commentTypes": ["logic", "syntax"],
+  "autoReview": ["open"],
+  "ignorePatterns": "Cargo.lock\ntarget/**\ndist/**\nartifacts/**\nscrcpy-bin/**\n**/*.png\n**/*.jpg\n**/*.jpeg\n**/*.gif\n**/*.ico\n**/*.icns\n**/*.svg\n**/*.minisign\n**/*.key\n**/*.pem",
+  "summarySection": {
+    "included": true,
+    "collapsible": true,
+    "defaultOpen": true
+  },
+  "instructions": "OpenScrcpy is a Rust-only workspace (edition 2024, Rust 1.100+) with three crates: openscrcpy-core (UI-independent config, validation, parsing, session argument building, i18n), openscrcpy-platform (adb/scrcpy process orchestration, host services, updater), and openscrcpy-gpui (native GPUI Kit 1.0.0 shell). Keep dependency direction strict: core must not depend on GPUI or platform UI; platform must not depend on GPUI widgets; gpui orchestrates both. The app targets Linux, macOS and Windows, so flag unguarded Unix/Linux-only code in shared modules. Treat persisted storage, device output and external input as untrusted; values that become process arguments must be validated in openscrcpy-core. Every user-facing string must be added to all 8 locale JSON files with matching placeholders (a core test enforces parity). Do not suggest reintroducing Tauri, Svelte, Node.js, npm or TypeScript. Focus on real bugs, security boundaries, platform regressions, capability gating, async/lifecycle issues and missing tests; skip rustfmt/clippy-style nits because CI runs fmt and clippy with -D warnings.",
+  "rules": [
+    {
+      "id": "core-no-ui-deps",
+      "rule": "openscrcpy-core must stay UI- and platform-UI-independent: do not import GPUI/GPUI Kit or openscrcpy-platform from openscrcpy-core. Shared config, validation, parsing and session logic belongs in core; OS UI and process orchestration belong in platform/gpui.",
+      "scope": ["crates/openscrcpy-core/**"],
+      "severity": "high"
+    },
+    {
+      "id": "validate-process-args",
+      "rule": "Any value that can become an adb, scrcpy, pactl, xdotool or other process argument must be validated against allowlists/ranges in openscrcpy-core/src/validate.rs (or a pure validator in core) and spawned with argument vectors, never shell interpolation. Flag missing validation on new config fields, device serials, paths, command text or CLI options, and flag unchecked device output or persisted state crossing a trust boundary.",
+      "scope": ["crates/openscrcpy-core/src/**", "crates/openscrcpy-platform/src/**"],
+      "severity": "high"
+    },
+    {
+      "id": "i18n-all-locales",
+      "rule": "Every new or changed user-facing string must use crates/openscrcpy-core/locales/*.json keys and be added to all 8 locale files with identical placeholders. Flag hardcoded user-facing UI text in openscrcpy-gpui or missing/renamed keys in any locale.",
+      "scope": ["crates/openscrcpy-gpui/src/**", "crates/openscrcpy-core/locales/**"],
+      "severity": "high"
+    },
+    {
+      "id": "cross-platform-cfg",
+      "rule": "Keep Windows and macOS compilation possible: Unix/Linux-only APIs, imports and tests must be behind #[cfg(unix)] or #[cfg(target_os = \"linux\")] as appropriate, and must not leak unconditionally into shared crates. Preserve existing platform abstraction boundaries.",
+      "scope": ["crates/**"],
+      "severity": "high"
+    },
+    {
+      "id": "updater-security",
+      "rule": "Updater and download code must preserve signature/checksum verification, strict asset filename and URL matching, host allowlists and path-traversal/symlink protections during extraction. Flag any change that weakens Minisign version binding, SHA-256 verification or safe archive extraction.",
+      "scope": [
+        "crates/openscrcpy-platform/src/updater.rs",
+        "crates/openscrcpy-platform/src/binaries.rs",
+        "crates/openscrcpy-core/src/download.rs",
+        "crates/openscrcpy-core/src/validate.rs"
+      ],
+      "severity": "high"
+    },
+    {
+      "id": "gpui-accessibility",
+      "rule": "New or modified GPUI controls must preserve accessibility: interactive controls need an accessibility/aria label or visible label, icon-only buttons need tooltips and accessibility labels, and modals need focus trapping with Escape/backdrop dismissal. Flag removal of keyboard/focus handling or hardcoded colors that bypass the theme tokens.",
+      "scope": [
+        "crates/openscrcpy-gpui/src/views/**",
+        "crates/openscrcpy-gpui/src/widgets.rs",
+        "crates/openscrcpy-gpui/src/app.rs"
+      ],
+      "severity": "medium"
+    },
+    {
+      "id": "async-timeouts",
+      "rule": "Subprocess and network calls in openscrcpy-platform must use the bounded timeout helpers and propagate failures instead of blocking forever. Avoid unbounded output collection for commands that can emit large output; use the capped helper where appropriate.",
+      "scope": ["crates/openscrcpy-platform/src/**"],
+      "severity": "medium"
+    },
+    {
+      "id": "config-serde-layers",
+      "rule": "Adding or changing a persisted ScrcpyConfig field must update defaults, custom camelCase Deserialize/Serialize, normalization, validation, effective config/argument building and relevant tests. Preserve lenient loading and camelCase storage compatibility.",
+      "scope": [
+        "crates/openscrcpy-core/src/config.rs",
+        "crates/openscrcpy-core/src/session.rs",
+        "crates/openscrcpy-gpui/src/app.rs",
+        "crates/openscrcpy-gpui/src/combos.rs"
+      ],
+      "severity": "medium"
+    },
+    {
+      "id": "tests-hermetic",
+      "rule": "Behavioral changes should include focused unit, integration or headless GPUI tests. Platform tests must use temporary fake adb/scrcpy executables and stay hermetic; do not add tests that require a real Android device, network access or committed binaries.",
+      "scope": ["crates/**"],
+      "severity": "medium"
+    },
+    {
+      "id": "rust-only",
+      "rule": "The repository is Rust-only. Do not suggest or reintroduce Tauri, Svelte, Node.js, npm, TypeScript or a webview toolchain.",
+      "scope": ["**"],
+      "severity": "medium"
+    }
+  ]
+}
