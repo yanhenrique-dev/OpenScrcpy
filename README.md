@@ -40,6 +40,7 @@
 - **Clean system console** — localized session/device/microphone logs, filtered harmless SDL/xkbcommon/adb noise, multi-line log selection/copy, diagnostic report export, and a restricted command input for `adb`/`scrcpy` commands.
 - **Files by drag and drop** — drop an APK to install it or push any file to `/sdcard/Download/`.
 - **Background and notifications** — minimize to the system tray on Linux, keep sessions alive, and receive native notifications for device events, session endings and updates.
+- **Test Lab** — header flask button with ADB developer tools for the active device: display/accessibility toggles, font and display scaling, radios, navigation keys, ASCII text input, deep links, screenshots, emulator console actions (network profiles, rotation, GPS, battery/charging, fingerprint, call/SMS, snapshots) and a TalkBack/48 dp accessibility audit with copyable report.
 - **Eight locales with RTL support** — English, Português (Brasil), Français, Русский, 简体中文, 繁體中文, Bahasa Indonesia, and العربية.
 - **Classic compact GPUI interface** — keyboard shortcuts, focus-trapped modals, accessible controls and a settings popover for theme, engine, language, help and about.
 

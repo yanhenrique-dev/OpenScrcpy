@@ -1,4 +1,4 @@
-# 📖 OpenScrcpy 2.5 - User Guide
+# 📖 OpenScrcpy 2.6 - User Guide
 
 This guide provides everything you need to know to get started with OpenScrcpy, from initial setup to advanced feature usage.
 
@@ -164,6 +164,16 @@ Renderer choices are **capability-aware**:
 ### 📂 File Transfers & APKs
 - **Install Apps**: Just drag an `.apk` file from your PC and drop it anywhere into the OpenScrcpy window.
 - **Transfer Files**: Drag any file into the window to automatically push it to your device's `/sdcard/Download/` folder.
+
+### 🧪 Test Lab
+Click the **flask icon** in the header to open the **Test Lab** for the active device:
+
+- **Display & Debug**: toggle dark mode, TalkBack, bold text, color inversion, animations, layout bounds, show taps, pointer location, airplane mode, Wi-Fi and mobile data; adjust font scale and display scale (density).
+- **Input & Capture**: send Back/Home/Recents/hide-keyboard keys, type single-line ASCII text, open deep links/URIs, and take screenshots saved to `Downloads/Android Captures`.
+- **Emulator**: for `emulator-*` devices, apply network speed/delay profiles, rotate, set GPS coordinates, battery level and charging state, trigger fingerprint, incoming call and SMS, and save/load AVD snapshots.
+- **Accessibility**: run a `uiautomator` audit of the current screen with TalkBack traversal, missing-label/NAF checks and 48 dp touch-target warnings; copy the report from the modal.
+
+Actions run against the device selected in the sidebar and report status inline and in the system console. Emulator console actions are disabled on physical devices.
 
 ### 🪟 Background Mode and Tray
 
