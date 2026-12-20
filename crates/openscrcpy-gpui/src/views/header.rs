@@ -62,6 +62,28 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> TitleBar
 
     row = row.child(div().flex_1());
 
+    // ── Test Lab trigger ────────────────────────────────────────────────
+    let test_lab_label = view.tr("header.testLab");
+    row = row.child(
+        Button::new("test-lab-btn")
+            .ghost()
+            .compact()
+            .icon(IconName::FlaskConical)
+            .selected(view.test_lab.open)
+            .toggled(view.test_lab.open)
+            .tooltip(test_lab_label.clone())
+            .accessibility_label(test_lab_label)
+            .on_click(cx.listener(|this, _, window, cx| {
+                if this.test_lab.open {
+                    this.close_test_lab(cx);
+                    this.focus_handle.focus(window, cx);
+                } else {
+                    this.open_test_lab(cx);
+                }
+                cx.notify();
+            })),
+    );
+
     // ── Settings popover trigger ────────────────────────────────────────
     // Theme, language and the scrcpy engine live inside one settings panel
     // anchored under this button (rendered by `views/overlays.rs`).

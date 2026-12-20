@@ -18,6 +18,7 @@ use crate::theme::Tokens;
 use crate::theme_switch::ThemeSwitch;
 use crate::views::header::localized_status_message;
 use crate::views::sidebar::render_pairing_modal;
+use crate::views::test_lab;
 use crate::widgets::{caption_text, label_text, modal_title};
 
 fn color_mode_key(mode: ColorMode) -> &'static str {
@@ -53,6 +54,7 @@ where
         ModalKind::Alert => "alert-panel",
         ModalKind::Onboarding => "onboarding-panel",
         ModalKind::Pairing => "pairing-panel",
+        ModalKind::TestLab => "test-lab-panel",
         ModalKind::Help => "help-panel",
         ModalKind::About => "about-panel",
     };
@@ -74,7 +76,7 @@ fn backdrop() -> Div {
         .occlude()
 }
 
-fn modal_panel(
+pub(crate) fn modal_panel(
     id: &'static str,
     t: &Tokens,
     width: f32,
@@ -110,6 +112,7 @@ pub fn render(view: &AppView, t: &Tokens, _window: &mut Window, cx: &mut Context
     let layer = add_settings_menu(layer, view, t, cx);
     let layer = add_onboarding_overlay(layer, view, t, cx);
     let layer = add_pairing_overlay(layer, view, t, cx);
+    let layer = add_test_lab_overlay(layer, view, t, cx);
     let layer = add_help_overlay(layer, view, t, cx);
     let layer = add_about_overlay(layer, view, t, cx);
     add_alert_overlay(layer, view, t, cx)
@@ -496,6 +499,25 @@ fn add_pairing_overlay(
         );
     }
 
+    layer
+}
+
+fn add_test_lab_overlay(
+    mut layer: Div,
+    view: &AppView,
+    t: &Tokens,
+    cx: &mut Context<AppView>,
+) -> Div {
+    // ── Test Lab modal ───────────────────────────────────────────────────
+    if view.test_lab.open {
+        let panel = test_lab::render(view, t, cx);
+        let overlay = backdrop()
+            .id("test-lab-backdrop")
+            .on_click(cx.listener(|this, _, _, cx| this.close_test_lab(cx)))
+            .child(trap_modal(view, ModalKind::TestLab, panel))
+            .into_any_element();
+        layer = layer.child(overlay);
+    }
     layer
 }
 
