@@ -21,9 +21,9 @@ updates manually from this page.
 ### Highlights
 
 - **Reliable Wi-Fi handoff**:
-  - `adb tcpip` / `adb connect` results are validated from both stdout and
-    stderr, so authentication failures reported with exit code 0 are no longer
-    treated as success.
+  - `adb connect` results are validated from both stdout and stderr, so
+    authentication failures reported with exit code 0 are no longer treated
+    as success.
   - Wireless handoff retries the connection and waits for the Wi-Fi serial to
     reach the online `device` state before reporting success.
   - After connecting or switching to Wi-Fi, the new Wi-Fi serial is selected
