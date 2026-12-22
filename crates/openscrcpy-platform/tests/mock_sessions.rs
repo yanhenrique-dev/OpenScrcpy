@@ -558,3 +558,69 @@ exit 1"#,
     .await;
     let _ = fs::remove_dir_all(&base);
 }
+
+#[tokio::test]
+async fn mock_server_connection_retry_keeps_audio_fallback_codec() {
+    let base = temp_dir("server-retry-codec");
+    let log_dir = base.join("logs");
+    fs::create_dir_all(&log_dir).unwrap();
+    let adb_log = log_dir.join("adb.log");
+    let scrcpy_log = log_dir.join("scrcpy.log");
+    let first = base.join("first");
+    let second = base.join("second");
+    plant_adb(&base, &adb_log);
+    let body = format!(
+        r#"if [ ! -f "{first}" ]; then
+  : > "{first}"
+  printf 'ERROR: Could not create default audio encoder for opus\n' >&2
+  exit 1
+fi
+if [ ! -f "{second}" ]; then
+  : > "{second}"
+  printf 'ERROR: Server connection failed\n' >&2
+  exit 1
+fi
+printf 'INFO: fake scrcpy started with fallback codec after startup retry\n'
+exec sleep 30"#,
+        first = first.display(),
+        second = second.display()
+    );
+    plant_scrcpy(&base, &scrcpy_log, &body);
+    let state = state_for(&base);
+    let events = collect_events(&state);
+    let config = ScrcpyConfig {
+        device: "device1".into(),
+        scrcpy_path: Some(base.to_string_lossy().to_string()),
+        ..ScrcpyConfig::default()
+    };
+
+    run_scrcpy(&state, config).await.expect("session starts");
+    wait_until(Duration::from_secs(15), || lines(&scrcpy_log).len() >= 3).await;
+    let launches = lines(&scrcpy_log);
+    assert!(
+        !launches[0].contains("--audio-codec=aac"),
+        "first launch uses the automatic codec: {}",
+        launches[0]
+    );
+    assert!(
+        launches[1].contains("--audio-codec=aac"),
+        "codec fallback retries with AAC: {}",
+        launches[1]
+    );
+    assert!(
+        launches[2].contains("--audio-codec=aac"),
+        "startup retry preserves the fallback codec: {}",
+        launches[2]
+    );
+    wait_until(Duration::from_secs(5), || {
+        has_log(
+            &events,
+            "scrcpy could not connect to the device server; retrying (1/2)",
+        )
+    })
+    .await;
+    assert!(state.sessions.lock().unwrap().contains_key("device1"));
+
+    stop_scrcpy(&state, "device1").await.expect("stop succeeds");
+    let _ = fs::remove_dir_all(&base);
+}

@@ -609,6 +609,7 @@ async fn retry_audio_codec(
 async fn retry_startup_session(
     runtime: &mut SessionRuntime,
     ctx: &RetryContext<'_>,
+    current_codec: Option<&'static str>,
     stop_rx: &mut oneshot::Receiver<StopRequest>,
 ) -> RetryOutcome {
     if let Some(outcome) =
@@ -642,7 +643,7 @@ async fn retry_startup_session(
     {
         return outcome;
     }
-    let new_args = build_scrcpy_args(ctx.config, ctx.video_dir.clone(), None);
+    let new_args = build_scrcpy_args(ctx.config, ctx.video_dir.clone(), current_codec);
     let (new_args, _) = capabilities::filter_args(new_args, &ctx.capabilities);
     match respawn_session_child(runtime, ctx, &new_args, stop_rx).await {
         Ok(()) => RetryOutcome::Retried,
@@ -1323,7 +1324,20 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
                         && runtime.startup_retries < MAX_STARTUP_RETRIES;
 
                     if retryable_startup_failure {
-                        match retry_startup_session(&mut runtime, &retry_ctx, &mut stop_rx).await {
+                        // Preserve a codec already selected by audio fallback;
+                        // only a fresh startup uses the automatic codec.
+                        let current_codec = runtime
+                            .chain_index
+                            .checked_sub(1)
+                            .and_then(|index| fallback_chain.get(index).copied());
+                        match retry_startup_session(
+                            &mut runtime,
+                            &retry_ctx,
+                            current_codec,
+                            &mut stop_rx,
+                        )
+                        .await
+                        {
                             RetryOutcome::Retried => continue,
                             RetryOutcome::Stale => {
                                 let _ = window::terminate_child(
