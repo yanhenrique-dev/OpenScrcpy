@@ -109,6 +109,29 @@ pub async fn ensure_default_mic_source(state: &ScrcpyState) -> bool {
     true
 }
 
+/// What to do with the saved default source when the last bridge stops.
+#[derive(Debug, PartialEq, Eq)]
+enum DefaultSourceRestore {
+    /// `pactl` did not return a usable default source; leave it untouched.
+    Unreadable,
+    /// The system is already back on the saved source (for example the
+    /// `@DEFAULT_SOURCE@` alias when PipeWire reverted it); nothing to do.
+    AlreadyPrevious,
+    /// Somebody else selected another source; respect that choice.
+    ChangedByOtherApp,
+    /// The virtual monitor is still the default; restore the saved source.
+    Restore,
+}
+
+fn plan_default_source_restore(current: Option<&str>, previous: &str) -> DefaultSourceRestore {
+    match current {
+        None => DefaultSourceRestore::Unreadable,
+        Some(current) if current == previous => DefaultSourceRestore::AlreadyPrevious,
+        Some(current) if current != MIC_SINK_MONITOR => DefaultSourceRestore::ChangedByOtherApp,
+        Some(_) => DefaultSourceRestore::Restore,
+    }
+}
+
 /// Releases one opt-in default-source user and restores the saved source when
 /// the last one stops. It only restores if the default is still the virtual
 /// source, so a manual change by the user wins.
@@ -134,20 +157,21 @@ pub async fn release_default_mic_source(state: &ScrcpyState) {
     let Some(previous) = previous else {
         return;
     };
-    match pactl_get_default_source().await {
-        None => {
+    match plan_default_source_restore(pactl_get_default_source().await.as_deref(), &previous) {
+        DefaultSourceRestore::Unreadable => {
             events.log(
                 "[MIC] Could not read the current default source; not restoring the previous one.",
             );
             return;
         }
-        Some(current) if current != MIC_SINK_MONITOR => {
+        DefaultSourceRestore::AlreadyPrevious => return,
+        DefaultSourceRestore::ChangedByOtherApp => {
             events.log(
                 "[MIC] Default source changed by another app; not restoring the previous one.",
             );
             return;
         }
-        Some(_) => {}
+        DefaultSourceRestore::Restore => {}
     }
     if pactl_set_default_source(&previous).await {
         events.log(format!(
@@ -639,6 +663,30 @@ mod tests {
     fn sink_description_avoids_ascii_spaces_in_pactl_module_args() {
         assert!(!MIC_SINK_DESCRIPTION.contains(' '));
         assert_eq!(MIC_SINK_DESCRIPTION, "OpenScrcpy\u{a0}Mic");
+    }
+
+    #[test]
+    fn default_source_restore_respects_current_and_alias_state() {
+        assert_eq!(
+            plan_default_source_restore(None, "alsa_input.old"),
+            DefaultSourceRestore::Unreadable
+        );
+        assert_eq!(
+            plan_default_source_restore(Some("alsa_input.old"), "alsa_input.old"),
+            DefaultSourceRestore::AlreadyPrevious
+        );
+        assert_eq!(
+            plan_default_source_restore(Some("@DEFAULT_SOURCE@"), "@DEFAULT_SOURCE@"),
+            DefaultSourceRestore::AlreadyPrevious
+        );
+        assert_eq!(
+            plan_default_source_restore(Some(MIC_SINK_MONITOR), "@DEFAULT_SOURCE@"),
+            DefaultSourceRestore::Restore
+        );
+        assert_eq!(
+            plan_default_source_restore(Some("alsa_input.other"), "alsa_input.old"),
+            DefaultSourceRestore::ChangedByOtherApp
+        );
     }
 
     #[test]

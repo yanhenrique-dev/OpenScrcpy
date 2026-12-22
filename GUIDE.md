@@ -149,6 +149,7 @@ When capture fails, the console logs an `[AUDIO]` warning and the **audio badge*
 - If `pactl` is missing or the sink cannot be created, the bridge still starts but audio plays on the default output; the console logs an `[MIC]` warning.
 - A camera virtual-mic session and a microphone bridge on different devices share the same sink, so their audio is mixed and the level meter shows the combined level.
 - For long Wi-Fi bridges, enable **Anti-idle (v4)** in the microphone panel. scrcpy 5.1 aborts the server when the audio socket cannot be drained for 10 seconds (Wi-Fi sleep/Doze); that appears as `Audio socket send timeout` followed by `Device disconnected` (exit code 2).
+- If the first launch after a wireless connect fails with `ERROR: Server connection failed`, OpenScrcpy retries the scrcpy connection automatically (up to two times) and keeps the session if a later attempt succeeds.
 
 ### 🖥 Graphics Renderer (Render API)
 You can choose which graphics renderer the core engine should request for video display.
