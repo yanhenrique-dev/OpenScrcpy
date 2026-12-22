@@ -2191,3 +2191,18 @@ fn explicit_device_selection_cancels_pending_wireless_selection(cx: &mut TestApp
         });
     });
 }
+
+#[gpui_kit::test]
+fn settings_menu_engine_status_aligns_with_section_title(cx: &mut TestAppContext) {
+    let (handle, _view) = test_view(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("settings-btn", cx);
+        window.render_frame(cx);
+        let title = window.find("settings-engine-title").bounds();
+        let status = window.find("settings-engine-status").bounds();
+        assert_eq!(status.origin.x, title.origin.x);
+        assert_eq!(status.left(), title.left());
+    })
+    .unwrap();
+}
