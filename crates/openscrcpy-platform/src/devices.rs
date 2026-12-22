@@ -3,7 +3,8 @@
 use std::time::Duration;
 
 use openscrcpy_core::adb::{
-    BatteryInfo, find_wlan_ipv4, parse_adb_devices, parse_dumpsys_battery, parse_mdns_services,
+    BatteryInfo, find_wlan_ipv4, parse_adb_connect_result, parse_adb_devices,
+    parse_dumpsys_battery, parse_mdns_services,
 };
 use openscrcpy_core::device_caps::{
     DeviceCapabilities, MIN_CAMERA_ANDROID_SDK, parse_android_props, parse_camera_list,
@@ -109,17 +110,10 @@ pub async fn adb_connect(
                     events.log(format!("[ADB ERROR] {}", err_text));
                 }
             }
-            let success = output.status.success()
-                && !out_text.contains("cannot connect")
-                && !out_text.contains("failed");
-            Ok(result(
-                success,
-                if out_text.is_empty() {
-                    err_text
-                } else {
-                    out_text
-                },
-            ))
+            match parse_adb_connect_result(output.status.success(), &out_text, &err_text) {
+                Ok(detail) => Ok(result(true, detail)),
+                Err(detail) => Ok(result(false, detail)),
+            }
         }
         Err(error) => {
             if !silent {
@@ -444,7 +438,9 @@ pub async fn goto_wireless(
     for probe in ["ip -f inet addr show wlan0", "ip route get 1.1.1.1"] {
         let mut cmd = create_command(&adb_path);
         cmd.args(["-s", &device, "shell", probe]);
-        let output = output_with_timeout(cmd, Duration::from_secs(5)).await?;
+        let Ok(output) = output_with_timeout(cmd, Duration::from_secs(5)).await else {
+            continue;
+        };
         if let Some(found) = find_wlan_ipv4(&String::from_utf8_lossy(&output.stdout)) {
             ip = found;
             break;
@@ -467,7 +463,9 @@ pub async fn goto_wireless(
     cmd.args(["-s", &device, "tcpip", "5555"]);
     let output = output_with_timeout(cmd, Duration::from_secs(5)).await?;
     if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let err = if !stderr.is_empty() { stderr } else { stdout };
         events.log(format!("[ADB ERROR] {}", err));
         return Ok(serde_json::json!({
             "success": false,
@@ -475,31 +473,117 @@ pub async fn goto_wireless(
         }));
     }
 
-    tokio::time::sleep(Duration::from_millis(1500)).await;
+    // adbd needs a moment to restart in TCP mode; connecting only once
+    // immediately after `adb tcpip` made the first USB -> Wi-Fi switch fail on
+    // phones that take longer to reopen port 5555.
+    tokio::time::sleep(Duration::from_millis(1200)).await;
 
     let target = format!("{}:5555", ip);
     validate::adb_address(&target)?;
-    let mut cmd = create_command(&adb_path);
-    cmd.args(["connect", &target]);
-    let output = output_with_timeout(cmd, Duration::from_secs(7)).await?;
-    let out_text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if !out_text.is_empty() {
-        events.log(format!("[ADB] {}", out_text));
+    let mut last_error = String::new();
+    let mut connected = false;
+    let mut last_logged = String::new();
+    for attempt in 0..4 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(700)).await;
+        }
+        let mut cmd = create_command(&adb_path);
+        cmd.args(["connect", &target]);
+        let output = output_with_timeout(cmd, Duration::from_secs(7)).await;
+        let (success_exit, out_text, err_text) = match output {
+            Ok(output) => (
+                output.status.success(),
+                String::from_utf8_lossy(&output.stdout).trim().to_string(),
+                String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            ),
+            Err(error) => {
+                last_error = error;
+                continue;
+            }
+        };
+        let detail = [out_text.as_str(), err_text.as_str()]
+            .into_iter()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+        if !detail.is_empty() && detail != last_logged {
+            events.log(format!("[ADB] {}", detail));
+            last_logged = detail;
+        }
+        match parse_adb_connect_result(success_exit, &out_text, &err_text) {
+            Ok(_) => {
+                connected = true;
+                break;
+            }
+            Err(error) => last_error = error,
+        }
     }
-    let success = output.status.success()
-        && !out_text.contains("cannot connect")
-        && !out_text.contains("failed to connect");
-    if success {
-        events.log(format!(
-            "[OK] Wireless ready at {} — you can unplug the cable.",
-            target
-        ));
+    if !connected {
+        if last_error.is_empty() {
+            last_error = "adb connect failed".to_string();
+        }
+        events.log(format!("[ADB ERROR] {}", last_error));
+        return Ok(serde_json::json!({
+            "success": false,
+            "ip": ip,
+            "port": 5555,
+            "message": last_error
+        }));
     }
+
+    // `adb connect` can report success while the device is still offline or
+    // waiting for the on-device authorization prompt. Verify the final state
+    // before telling the UI the handoff succeeded.
+    let mut state_error = None;
+    let mut online = false;
+    for attempt in 0..10 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        let mut cmd = create_command(&adb_path);
+        cmd.arg("devices").arg("-l");
+        let Ok(output) = output_with_timeout(cmd, Duration::from_secs(3)).await else {
+            continue;
+        };
+        if !output.status.success() {
+            continue;
+        }
+        let list = parse_adb_devices(&String::from_utf8_lossy(&output.stdout));
+        if list.devices.iter().any(|serial| serial == &target) {
+            online = true;
+            break;
+        }
+        if let Some(unavailable) = list
+            .unavailable
+            .iter()
+            .find(|unavailable| unavailable.serial == target)
+        {
+            state_error = Some(format!("{} is {}", target, unavailable.state));
+            if unavailable.state == "unauthorized" {
+                break;
+            }
+        }
+    }
+    if !online {
+        let message = state_error.unwrap_or_else(|| format!("{} did not come online", target));
+        events.log(format!("[ADB ERROR] {}", message));
+        return Ok(serde_json::json!({
+            "success": false,
+            "ip": ip,
+            "port": 5555,
+            "message": message
+        }));
+    }
+
+    events.log(format!(
+        "[OK] Wireless ready at {} — you can unplug the cable.",
+        target
+    ));
     Ok(serde_json::json!({
-        "success": success,
+        "success": true,
         "ip": ip,
         "port": 5555,
-        "message": out_text
+        "message": format!("connected to {}", target)
     }))
 }
 

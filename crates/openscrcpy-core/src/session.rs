@@ -544,6 +544,15 @@ pub fn build_scrcpy_args(
             if is_wireless_device(&config.device) {
                 args.push(format!("--audio-buffer={}", WIRELESS_AUDIO_BUFFER_MS));
             }
+            // The microphone bridge stays open for long periods and may run
+            // without a window; honour the device-awake options here too so a
+            // Wi-Fi bridge is not dropped when the phone goes idle.
+            if config.stay_awake.unwrap_or(false) {
+                args.push("--stay-awake".to_string());
+            }
+            if config.keep_active.unwrap_or(false) {
+                args.push("--keep-active".to_string());
+            }
             return args;
         }
         if hid_keyboard {
@@ -1441,6 +1450,16 @@ mod tests {
         let args = build_scrcpy_args(&config, None, Some("opus"));
         assert!(args.contains(&"--audio-codec=opus".to_string()));
         assert!(!args.contains(&"--audio-codec=aac".to_string()));
+
+        let mut awake = base_config("mic");
+        awake.stay_awake = Some(true);
+        awake.keep_active = Some(true);
+        let args = build_scrcpy_args(&awake, None, None);
+        assert!(args.contains(&"--stay-awake".to_string()));
+        assert!(args.contains(&"--keep-active".to_string()));
+        let defaults = build_scrcpy_args(&base_config("mic"), None, None);
+        assert!(!defaults.contains(&"--stay-awake".to_string()));
+        assert!(!defaults.contains(&"--keep-active".to_string()));
     }
 
     #[test]

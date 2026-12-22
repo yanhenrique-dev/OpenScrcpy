@@ -2100,3 +2100,62 @@ fn test_lab_rejects_emulator_actions_on_physical_devices(cx: &mut TestAppContext
         });
     });
 }
+
+#[gpui_kit::test]
+fn wireless_connect_selects_new_wifi_serial_when_discovered(cx: &mut TestAppContext) {
+    use openscrcpy_core::models::DeviceListResult;
+
+    let (_handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.prev_devices = vec!["R9XX6058NJM".into()];
+            view.devices = vec!["R9XX6058NJM".into()];
+            view.set_active_device("R9XX6058NJM".into(), cx);
+            assert_eq!(view.active_device, "R9XX6058NJM");
+            view.pending_wireless_device =
+                Some(("192.168.1.6:5555".into(), std::time::Instant::now()));
+            let generation = view.device_request_generation;
+            view.handle_devices(
+                DeviceListResult {
+                    devices: vec!["R9XX6058NJM".into(), "192.168.1.6:5555".into()],
+                    ..Default::default()
+                },
+                None,
+                false,
+                true,
+                generation,
+                cx,
+            );
+            assert_eq!(view.active_device, "192.168.1.6:5555");
+            assert!(view.pending_wireless_device.is_none());
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn wireless_handoff_success_pends_wifi_selection(cx: &mut TestAppContext) {
+    let (_handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.handle_messages(
+                vec![UiMessage::Wireless(Ok(serde_json::json!({
+                    "success": true,
+                    "ip": "192.168.1.6"
+                })))],
+                cx,
+            );
+            assert_eq!(
+                view.pending_wireless_device
+                    .as_ref()
+                    .map(|(device, _)| device.as_str()),
+                Some("192.168.1.6:5555")
+            );
+            assert!(
+                view.history_devices
+                    .iter()
+                    .any(|device| device == "192.168.1.6:5555")
+            );
+            assert!(view.alert.open);
+        });
+    });
+}

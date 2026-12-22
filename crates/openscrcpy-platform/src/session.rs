@@ -227,6 +227,51 @@ async fn capture_window_pos_async(pid: u32) -> Option<(i32, i32)> {
     }
 }
 
+/// Waits briefly for the target ADB serial to be in `device` state before
+/// launching scrcpy. This turns a transient first wireless handoff or an
+/// unauthorized prompt into a clear error instead of a cryptic scrcpy exit.
+async fn wait_for_adb_device_online(adb_exe_path: &str, device: &str) -> Result<(), String> {
+    let mut last_state: Option<String> = None;
+    for attempt in 0..12 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        let mut cmd = create_command(adb_exe_path);
+        cmd.arg("devices").arg("-l");
+        let Ok(output) =
+            openscrcpy_core::process::output_with_timeout(cmd, Duration::from_secs(2)).await
+        else {
+            continue;
+        };
+        if !output.status.success() {
+            continue;
+        }
+        let list =
+            openscrcpy_core::adb::parse_adb_devices(&String::from_utf8_lossy(&output.stdout));
+        if list.devices.iter().any(|serial| serial == device) {
+            return Ok(());
+        }
+        if let Some(unavailable) = list
+            .unavailable
+            .iter()
+            .find(|unavailable| unavailable.serial == device)
+        {
+            if unavailable.state == "unauthorized" {
+                return Err(format!(
+                    "Device {device} is unauthorized; unlock the phone and accept the USB debugging prompt."
+                ));
+            }
+            last_state = Some(unavailable.state.clone());
+        }
+    }
+    Err(match last_state {
+        Some(state) => {
+            format!("Device {device} is not ready (state: {state}). Reconnect ADB and try again.")
+        }
+        None => format!("Device {device} is not connected. Reconnect ADB and try again."),
+    })
+}
+
 fn retry_gate(
     state: &ScrcpyState,
     device: &str,
@@ -564,6 +609,16 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
     let video_dir = Some(state.paths.video_dir.to_string_lossy().to_string());
     let exe_path = get_binary_path("scrcpy", config.scrcpy_path.clone());
     let adb_exe_path = get_binary_path("adb", config.scrcpy_path.clone());
+
+    let device_ready = wait_for_adb_device_online(&adb_exe_path, &config.device).await;
+    if start_is_cancelled(&start_token) {
+        release_starting_device(state, &config.device);
+        return Ok(());
+    }
+    if let Err(error) = device_ready {
+        release_starting_device(state, &config.device);
+        return Err(error);
+    }
 
     let capabilities = capabilities::detect(&exe_path).await;
     if start_is_cancelled(&start_token) {

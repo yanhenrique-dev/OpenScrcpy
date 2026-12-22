@@ -295,6 +295,9 @@ pub struct AppView {
     pub is_refreshing: bool,
     pub wireless_switching: Option<String>,
     pub wireless_handoff: Option<(String, String, Instant)>,
+    /// Wi-Fi serial that should become the active device as soon as the next
+    /// discovery poll shows it in `device` state.
+    pub pending_wireless_device: Option<(String, Instant)>,
     pub has_device_baseline: bool,
     pub prev_devices: Vec<String>,
     pub friendly_name_in_flight: HashSet<String>,
@@ -617,6 +620,7 @@ impl AppView {
             is_refreshing: false,
             wireless_switching: None,
             wireless_handoff: None,
+            pending_wireless_device: None,
             has_device_baseline: false,
             prev_devices: Vec::new(),
             friendly_name_in_flight: HashSet::new(),
@@ -2067,7 +2071,26 @@ impl AppView {
                 self.logs
                     .add(line, Some(openscrcpy_core::logs::LogLevel::System));
             }
-            if !new_devices.contains(&self.active_device) {
+            // A wireless connect/handoff should move the selection to the
+            // newly connected Wi-Fi serial, even while the USB serial is
+            // still listed. Keep waiting for it across polls for a short
+            // window; otherwise fall back to the usual first-device selection.
+            let pending = self
+                .pending_wireless_device
+                .clone()
+                .filter(|(_, at)| at.elapsed() < Duration::from_secs(120));
+            if pending.is_none() {
+                self.pending_wireless_device = None;
+            }
+            let pending_match = pending
+                .as_ref()
+                .map(|(target, _)| target)
+                .filter(|target| new_devices.contains(target))
+                .cloned();
+            if let Some(target) = pending_match {
+                self.pending_wireless_device = None;
+                self.set_active_device(target, cx);
+            } else if !new_devices.contains(&self.active_device) {
                 let next = new_devices.first().cloned().unwrap_or_default();
                 self.set_active_device(next, cx);
             }
@@ -2317,7 +2340,12 @@ impl AppView {
             if let Ok(result) = &res
                 && !result.success
                 && result.message.as_deref().is_some_and(|m| {
-                    m.contains("failed to connect") || m.contains("cannot connect")
+                    let lower = m.to_lowercase();
+                    lower.contains("failed to connect")
+                        || lower.contains("cannot connect")
+                        || lower.contains("timed out")
+                        || lower.contains("timeout")
+                        || lower.contains("refused")
                 })
             {
                 retry = true;
@@ -2359,6 +2387,7 @@ impl AppView {
                 self.logs
                     .add(line, Some(openscrcpy_core::logs::LogLevel::Ok));
                 self.add_to_history(&ip);
+                self.pending_wireless_device = Some((ip.clone(), Instant::now()));
                 self.refresh_devices_until_settled(cx, Duration::from_secs(1));
             }
             Ok(res) => {
@@ -2592,6 +2621,7 @@ impl AppView {
                     if !ip.is_empty() {
                         let target = format!("{ip}:5555");
                         self.add_to_history(&target);
+                        self.pending_wireless_device = Some((target.clone(), Instant::now()));
                         if let Some(old_serial) = switched_from {
                             self.wireless_handoff = Some((old_serial, target, Instant::now()));
                         }
