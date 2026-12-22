@@ -186,35 +186,34 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
         } else {
             localized_status_message(view)
         };
+        let status_color = if view.is_downloading {
+            t.text_base
+        } else if view.scrcpy_status.found {
+            t.status_ok
+        } else {
+            t.text_secondary
+        };
         let mut engine = div()
             .flex()
             .flex_col()
             .gap_2()
-            .child(settings_section_label(
-                view.tr("controlPanel.engineConfiguration"),
-                t,
-            ))
             .child(
+                settings_section_label(view.tr("controlPanel.engineConfiguration"), t)
+                    .id("settings-engine-title")
+                    .test_support(),
+            )
+            .child(
+                // Keep the status text on the same left margin as the
+                // section label; the status is conveyed by its text and
+                // colour instead of a leading dot that indented the text.
                 div()
-                    .flex_row_dir(cx)
-                    .items_center()
-                    .gap_2()
-                    .child(div().size(px(8.)).rounded(px(9999.)).flex_none().bg(
-                        if view.scrcpy_status.found {
-                            t.status_ok
-                        } else {
-                            t.border_strong
-                        },
-                    ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(13.))
-                            .line_height(px(17.))
-                            .text_color(t.text_base)
-                            .child(status_text),
-                    ),
+                    .id("settings-engine-status")
+                    .test_support()
+                    .min_w_0()
+                    .text_size(px(13.))
+                    .line_height(px(17.))
+                    .text_color(status_color)
+                    .child(status_text),
             );
         if view.is_downloading {
             engine = engine.child(
