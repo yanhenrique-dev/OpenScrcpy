@@ -134,9 +134,20 @@ pub async fn release_default_mic_source(state: &ScrcpyState) {
     let Some(previous) = previous else {
         return;
     };
-    if pactl_get_default_source().await.as_deref() != Some(MIC_SINK_MONITOR) {
-        events.log("[MIC] Default source changed by another app; not restoring the previous one.");
-        return;
+    match pactl_get_default_source().await {
+        None => {
+            events.log(
+                "[MIC] Could not read the current default source; not restoring the previous one.",
+            );
+            return;
+        }
+        Some(current) if current != MIC_SINK_MONITOR => {
+            events.log(
+                "[MIC] Default source changed by another app; not restoring the previous one.",
+            );
+            return;
+        }
+        Some(_) => {}
     }
     if pactl_set_default_source(&previous).await {
         events.log(format!(

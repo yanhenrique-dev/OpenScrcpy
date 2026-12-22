@@ -198,6 +198,58 @@ pub fn parse_mdns_services(output: &str) -> Vec<MdnsDevice> {
     services
 }
 
+/// Classifies the output of `adb connect`.
+///
+/// Recent adb versions often exit `0` even when the connection failed (for
+/// example `failed to authenticate to ...`), so both stdout and stderr must be
+/// inspected. Returns the human-readable detail on both success and failure.
+pub fn parse_adb_connect_result(
+    success_exit: bool,
+    stdout: &str,
+    stderr: &str,
+) -> Result<String, String> {
+    let out = stdout.trim();
+    let err = stderr.trim();
+    let combined = match (out.is_empty(), err.is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => out.to_string(),
+        (true, false) => err.to_string(),
+        (false, false) => format!("{out}\n{err}"),
+    };
+    let lower = combined.to_ascii_lowercase();
+    // Match failure *phrases*, not bare words: a legitimate hostname such as
+    // `offline-phone.local:5555` or `timeout-device:5555` appears in the
+    // success line `connected to ...`.
+    const FAILURE_PHRASES: &[&str] = &[
+        "failed to connect",
+        "failed to authenticate",
+        "cannot connect",
+        "unable to connect",
+        "could not connect",
+        "couldn't connect",
+        "connection refused",
+        "no route to host",
+        "timed out",
+        "protocol fault",
+        "device offline",
+        "device unauthorized",
+    ];
+    let failed_line = combined.lines().any(|line| {
+        let line = line.trim_start().to_ascii_lowercase();
+        line.starts_with("failed") || line.starts_with("error:") || line.starts_with("adb: error")
+    });
+    let failed =
+        !success_exit || failed_line || FAILURE_PHRASES.iter().any(|needle| lower.contains(needle));
+    if failed {
+        return Err(if combined.is_empty() {
+            "adb connect failed".to_string()
+        } else {
+            combined
+        });
+    }
+    Ok(combined)
+}
+
 /// Pulls the first dotted-quad after `src`/`inet` out of `ip` output,
 /// skipping IPv6 candidates.
 pub fn find_wlan_ipv4(text: &str) -> Option<String> {
@@ -366,5 +418,56 @@ mod tests {
         let clamped = parse_dumpsys_battery("level: 150\nscale: 100\n").unwrap();
         assert_eq!(clamped.percent, 100);
         assert_eq!(clamped.state, BatteryState::Unknown);
+    }
+    #[test]
+    fn classifies_adb_connect_output_and_auth_failures() {
+        assert_eq!(
+            parse_adb_connect_result(true, "connected to 192.168.1.20:5555", ""),
+            Ok("connected to 192.168.1.20:5555".to_string())
+        );
+        assert_eq!(
+            parse_adb_connect_result(true, "already connected to 192.168.1.20:5555", ""),
+            Ok("already connected to 192.168.1.20:5555".to_string())
+        );
+        assert!(
+            parse_adb_connect_result(true, "", "failed to authenticate to 192.168.1.20:5555")
+                .unwrap_err()
+                .contains("failed to authenticate")
+        );
+        assert!(
+            parse_adb_connect_result(
+                true,
+                "cannot connect to 192.168.1.20:5555: Connection refused",
+                ""
+            )
+            .is_err()
+        );
+        assert!(
+            parse_adb_connect_result(
+                true,
+                "connected to 192.168.1.20:5555",
+                "failed to authenticate"
+            )
+            .is_err(),
+            "stderr failures must invalidate a success-looking stdout"
+        );
+        assert!(parse_adb_connect_result(false, "connected to 192.168.1.20:5555", "").is_err());
+        assert!(parse_adb_connect_result(false, "", "").is_err());
+        assert_eq!(
+            parse_adb_connect_result(true, "connected to offline-phone.local:5555", ""),
+            Ok("connected to offline-phone.local:5555".to_string())
+        );
+        assert_eq!(
+            parse_adb_connect_result(true, "connected to timeout-device:5555", ""),
+            Ok("connected to timeout-device:5555".to_string())
+        );
+        assert!(
+            parse_adb_connect_result(
+                true,
+                "adb: failed to connect to 'offline-phone.local:5555': Connection refused",
+                ""
+            )
+            .is_err()
+        );
     }
 }

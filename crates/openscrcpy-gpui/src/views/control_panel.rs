@@ -904,6 +904,21 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             ),
     );
 
+    if view.host_supports("keep-active") {
+        bridge = bridge.child(switch_row(
+            "mic-keep-active",
+            view.tr("sessionBehavior.keepActive"),
+            Some(view.tr("sessionBehavior.keepActiveTooltip")),
+            None,
+            view.config.keep_active.unwrap_or(false),
+            t,
+            cx.listener(|this, checked, _, cx| {
+                this.update_config(|c| c.keep_active = Some(*checked));
+                cx.notify();
+            }),
+        ));
+    }
+
     #[cfg(target_os = "linux")]
     {
         bridge = bridge.child(switch_row(
