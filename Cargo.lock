@@ -5239,7 +5239,7 @@ dependencies = [
 
 [[package]]
 name = "openscrcpy-core"
-version = "2.6.1"
+version = "2.6.2"
 dependencies = [
  "chrono",
  "flate2",
@@ -5254,7 +5254,7 @@ dependencies = [
 
 [[package]]
 name = "openscrcpy-gpui"
-version = "2.6.1"
+version = "2.6.2"
 dependencies = [
  "chrono",
  "gpui-kit",
@@ -5267,7 +5267,7 @@ dependencies = [
 
 [[package]]
 name = "openscrcpy-platform"
-version = "2.6.1"
+version = "2.6.2"
 dependencies = [
  "base64 0.23.1",
  "chrono",
