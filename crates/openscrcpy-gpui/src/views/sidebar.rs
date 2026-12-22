@@ -144,11 +144,11 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
                     if matches!(event.keystroke.key.as_str(), "enter" | "space") {
                         cx.stop_propagation();
-                        this.set_active_device(primary_for_key.clone(), cx);
+                        this.select_device(primary_for_key.clone(), cx);
                     }
                 }))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_active_device(primary_for_click.clone(), cx);
+                    this.select_device(primary_for_click.clone(), cx);
                 }));
 
             let ids_for_click = ids.clone();
@@ -164,7 +164,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                             .and_then(|&ix| ids_for_click.get(ix))
                             .cloned()
                         {
-                            this.set_active_device(id, cx);
+                            this.select_device(id, cx);
                         }
                     }));
             for id in &ids {

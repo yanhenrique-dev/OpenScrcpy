@@ -1919,6 +1919,13 @@ impl AppView {
         self.config.scrcpy_path.clone()
     }
 
+    /// Explicit user selection from the device list: cancels any pending
+    /// automatic Wi-Fi selection so a later poll cannot undo the choice.
+    pub fn select_device(&mut self, device: String, cx: &mut Context<Self>) {
+        self.pending_wireless_device = None;
+        self.set_active_device(device, cx);
+    }
+
     pub fn set_active_device(&mut self, device: String, cx: &mut Context<Self>) {
         if !self.devices.contains(&device) && !device.is_empty() {
             return;
@@ -2621,7 +2628,15 @@ impl AppView {
                     if !ip.is_empty() {
                         let target = format!("{ip}:5555");
                         self.add_to_history(&target);
-                        self.pending_wireless_device = Some((target.clone(), Instant::now()));
+                        // The platform verified the target is in `device`
+                        // state before reporting success. Make it selectable
+                        // and active immediately so pressing Start before the
+                        // next poll cannot launch over the old USB serial.
+                        if !self.devices.contains(&target) {
+                            self.devices.push(target.clone());
+                        }
+                        self.pending_wireless_device = None;
+                        self.set_active_device(target.clone(), cx);
                         if let Some(old_serial) = switched_from {
                             self.wireless_handoff = Some((old_serial, target, Instant::now()));
                         }

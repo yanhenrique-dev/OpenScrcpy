@@ -2133,7 +2133,7 @@ fn wireless_connect_selects_new_wifi_serial_when_discovered(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
-fn wireless_handoff_success_pends_wifi_selection(cx: &mut TestAppContext) {
+fn wireless_handoff_success_selects_wifi_immediately(cx: &mut TestAppContext) {
     let (_handle, view) = test_view(cx);
     cx.update(|cx| {
         view.update(cx, |view, cx| {
@@ -2144,18 +2144,50 @@ fn wireless_handoff_success_pends_wifi_selection(cx: &mut TestAppContext) {
                 })))],
                 cx,
             );
-            assert_eq!(
-                view.pending_wireless_device
-                    .as_ref()
-                    .map(|(device, _)| device.as_str()),
-                Some("192.168.1.6:5555")
+            assert_eq!(view.active_device, "192.168.1.6:5555");
+            assert!(
+                view.devices
+                    .iter()
+                    .any(|device| device == "192.168.1.6:5555")
             );
+            assert!(view.pending_wireless_device.is_none());
             assert!(
                 view.history_devices
                     .iter()
                     .any(|device| device == "192.168.1.6:5555")
             );
             assert!(view.alert.open);
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn explicit_device_selection_cancels_pending_wireless_selection(cx: &mut TestAppContext) {
+    use openscrcpy_core::models::DeviceListResult;
+
+    let (_handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.devices = vec!["R9XX6058NJM".into(), "192.168.1.6:5555".into()];
+            view.prev_devices = view.devices.clone();
+            view.set_active_device("R9XX6058NJM".into(), cx);
+            view.pending_wireless_device =
+                Some(("192.168.1.6:5555".into(), std::time::Instant::now()));
+            view.select_device("R9XX6058NJM".into(), cx);
+            assert!(view.pending_wireless_device.is_none());
+            let generation = view.device_request_generation;
+            view.handle_devices(
+                DeviceListResult {
+                    devices: view.devices.clone(),
+                    ..Default::default()
+                },
+                None,
+                false,
+                true,
+                generation,
+                cx,
+            );
+            assert_eq!(view.active_device, "R9XX6058NJM");
         });
     });
 }
