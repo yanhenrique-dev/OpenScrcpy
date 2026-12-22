@@ -17,6 +17,7 @@ fn command_output_timeout(mut cmd: StdCommand, timeout: Duration) -> Option<Outp
         cmd.process_group(0);
     }
     let mut child = cmd.spawn().ok()?;
+    #[cfg(unix)]
     let pid = child.id();
     let deadline = Instant::now() + timeout;
     loop {
@@ -39,6 +40,7 @@ fn command_output_timeout(mut cmd: StdCommand, timeout: Duration) -> Option<Outp
     child.wait_with_output().ok()
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 const WINDOW_HELPER_TIMEOUT: Duration = Duration::from_secs(3);
 
 use openscrcpy_core::process::{create_command, output_with_timeout};

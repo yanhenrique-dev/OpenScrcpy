@@ -175,7 +175,7 @@ mod unix {
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::{UnixListener, UnixStream};
 
-    fn socket_path(dir: &Path) -> PathBuf {
+    pub(super) fn socket_path(dir: &Path) -> PathBuf {
         let candidate = dir.join("openscrcpy.sock");
         // Unix domain socket paths are limited to ~104 bytes on macOS; keep
         // long XDG/temp directories from silently failing to bind.
@@ -302,7 +302,7 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         let primary = SingleInstance::acquire_in(&dir).expect("primary");
-        let path = dir.join("openscrcpy.sock");
+        let path = super::unix::socket_path(&dir);
         let idle = UnixStream::connect(&path).expect("idle client");
         let mut active = UnixStream::connect(&path).expect("active client");
         let _ = active.write_all(b"show\n");
