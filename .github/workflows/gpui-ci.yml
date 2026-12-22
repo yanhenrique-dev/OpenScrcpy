@@ -150,7 +150,9 @@ jobs:
 
   macos:
     name: macOS workspace
-    runs-on: macos-latest
+    # The universal app is built from explicit x86_64/arm64 slices; the Intel
+    # runner avoids recurring macOS arm64 capacity queues on hosted runners.
+    runs-on: macos-15-intel
     env:
       CARGO_TERM_COLOR: always
     steps:
