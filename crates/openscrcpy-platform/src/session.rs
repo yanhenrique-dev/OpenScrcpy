@@ -40,6 +40,32 @@ use crate::kwin;
 #[cfg(target_os = "linux")]
 use crate::mic;
 
+/// Maximum automatic retries when scrcpy fails during startup before the
+/// server connection is established (for example `ERROR: Server connection
+/// failed` on the first attempt after a flaky Wi-Fi attach).
+const MAX_STARTUP_RETRIES: u32 = 2;
+const STARTUP_RETRY_DELAY: Duration = Duration::from_millis(800);
+
+/// Tracks startup-only failure signals emitted by scrcpy's readers so the
+/// monitor can respawn a session without surfacing a transient error to the
+/// user.
+#[derive(Default)]
+struct StartupMonitor {
+    connection_failed: AtomicBool,
+}
+
+impl StartupMonitor {
+    fn observe_line(&self, line: &str) {
+        if line.contains("Server connection failed") {
+            self.connection_failed.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn connection_failed(&self) -> bool {
+        self.connection_failed.load(Ordering::Relaxed)
+    }
+}
+
 /// Runs `action` only while the device is still registered AND the session
 /// generation is current. Both locks are held across check and action.
 pub fn with_live_session(
@@ -291,6 +317,7 @@ fn retry_gate(
 struct SpawnStreams {
     child: tokio::process::Child,
     audio_state: AudioErrorState,
+    startup: Arc<StartupMonitor>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -337,12 +364,14 @@ async fn spawn_scrcpy_streams(
     let stdout = child.stdout.take().ok_or("Failed to capture stdout")?;
     let stderr = child.stderr.take().ok_or("Failed to capture stderr")?;
     let audio_state = AudioErrorState::default();
+    let startup = Arc::new(StartupMonitor::default());
     spawn_log_reader(
         stdout,
         Arc::clone(state),
         device.to_string(),
         generation,
         None,
+        Arc::clone(&startup),
     );
     spawn_log_reader(
         stderr,
@@ -350,8 +379,13 @@ async fn spawn_scrcpy_streams(
         device.to_string(),
         generation,
         Some(audio_state.clone()),
+        Arc::clone(&startup),
     );
-    Ok(SpawnStreams { child, audio_state })
+    Ok(SpawnStreams {
+        child,
+        audio_state,
+        startup,
+    })
 }
 
 /// Buffers scrcpy's output for 100 ms so a burst of lines reaches the GUI as
@@ -362,6 +396,7 @@ fn spawn_log_reader<R>(
     device: String,
     generation: u64,
     audio_state: Option<AudioErrorState>,
+    startup: Arc<StartupMonitor>,
 ) where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
 {
@@ -374,6 +409,7 @@ fn spawn_log_reader<R>(
                 line_res = lines.next_line() => {
                     match line_res {
                         Ok(Some(line)) => {
+                            startup.observe_line(&line);
                             if let Some(state) = &audio_state {
                                 if is_audio_capture_error(&line) {
                                     state.note_capture();
@@ -414,6 +450,8 @@ fn spawn_log_reader<R>(
 struct SessionRuntime {
     child: tokio::process::Child,
     audio_state: AudioErrorState,
+    startup: Arc<StartupMonitor>,
+    startup_retries: u32,
     pid: Arc<AtomicU32>,
     #[cfg(target_os = "linux")]
     tracked_pid: Option<u32>,
@@ -437,6 +475,83 @@ struct RetryContext<'a> {
     generation: u64,
     #[cfg(target_os = "linux")]
     track_position: bool,
+}
+
+async fn respawn_session_child(
+    runtime: &mut SessionRuntime,
+    ctx: &RetryContext<'_>,
+    new_args: &[String],
+    stop_rx: &mut oneshot::Receiver<StopRequest>,
+) -> Result<(), RetryOutcome> {
+    if let Some(outcome) =
+        retry_gate_outcome(retry_gate(ctx.state, ctx.device, ctx.generation, stop_rx))
+    {
+        return Err(outcome);
+    }
+
+    #[cfg(target_os = "linux")]
+    let old_pid = runtime.tracked_pid.unwrap_or(0);
+
+    let spawned = spawn_scrcpy_streams(
+        ctx.state,
+        ctx.device,
+        ctx.generation,
+        ctx.exe_path,
+        ctx.adb_exe_path,
+        ctx.server_path,
+        new_args,
+        ctx.config.vsync.unwrap_or(true),
+        ctx.pulse_sink,
+    )
+    .await;
+    let SpawnStreams {
+        child: mut new_child,
+        audio_state: new_state,
+        startup: new_startup,
+    } = match spawned {
+        Ok(spawned) => spawned,
+        Err(error) => {
+            return Err(
+                match retry_gate(ctx.state, ctx.device, ctx.generation, stop_rx) {
+                    RetryGate::Proceed => RetryOutcome::Failed(error),
+                    RetryGate::Stale => RetryOutcome::Stale,
+                    RetryGate::Stop(position) => RetryOutcome::StopRequested(position),
+                },
+            );
+        }
+    };
+
+    if let Some(outcome) =
+        retry_gate_outcome(retry_gate(ctx.state, ctx.device, ctx.generation, stop_rx))
+    {
+        let _ = window::terminate_child(&mut new_child, Duration::from_secs(2)).await;
+        return Err(outcome);
+    }
+
+    let new_pid = new_child.id().unwrap_or(0);
+    #[cfg(target_os = "linux")]
+    if ctx.track_position {
+        if old_pid != 0 {
+            drop(tokio::task::spawn_blocking(move || {
+                kwin::stop_tracking(old_pid)
+            }));
+        }
+        if new_pid != 0 {
+            kwin::track_window(new_pid, ctx.config.window_x.zip(ctx.config.window_y));
+            runtime.tracked_pid = Some(new_pid);
+        } else {
+            runtime.tracked_pid = None;
+        }
+    }
+    runtime.child = new_child;
+    runtime.pid.store(new_pid, Ordering::Relaxed);
+    runtime.audio_state = new_state;
+    runtime.startup = new_startup;
+    runtime.first_window_pos = None;
+    runtime.last_window_pos = None;
+    runtime.capture_reported = false;
+    runtime.codec_terminal_reported = false;
+    Ok(())
 }
 
 async fn retry_audio_codec(
@@ -463,8 +578,6 @@ async fn retry_audio_codec(
     );
     emit_audio_status(ctx.state, ctx.device, ctx.generation, "warning");
 
-    #[cfg(target_os = "linux")]
-    let old_pid = runtime.tracked_pid.unwrap_or(0);
     if matches!(origin, RetryOrigin::Running) {
         tokio::select! {
             biased;
@@ -480,78 +593,61 @@ async fn retry_audio_codec(
         runtime.pid.store(0, Ordering::Relaxed);
     }
 
-    if let Some(outcome) =
-        retry_gate_outcome(retry_gate(ctx.state, ctx.device, ctx.generation, stop_rx))
-    {
-        return outcome;
-    }
-
     let new_args = build_scrcpy_args(ctx.config, ctx.video_dir.clone(), Some(next_codec));
     let (new_args, _) = capabilities::filter_args(new_args, &ctx.capabilities);
 
+    match respawn_session_child(runtime, ctx, &new_args, stop_rx).await {
+        Ok(()) => {
+            runtime.chain_index += 1;
+            emit_audio_status(ctx.state, ctx.device, ctx.generation, "ok");
+            RetryOutcome::Retried
+        }
+        Err(outcome) => outcome,
+    }
+}
+
+async fn retry_startup_session(
+    runtime: &mut SessionRuntime,
+    ctx: &RetryContext<'_>,
+    stop_rx: &mut oneshot::Receiver<StopRequest>,
+) -> RetryOutcome {
     if let Some(outcome) =
         retry_gate_outcome(retry_gate(ctx.state, ctx.device, ctx.generation, stop_rx))
     {
         return outcome;
     }
-
-    let spawned = spawn_scrcpy_streams(
+    runtime.startup_retries += 1;
+    log_for_current_generation(
         ctx.state,
         ctx.device,
         ctx.generation,
-        ctx.exe_path,
-        ctx.adb_exe_path,
-        ctx.server_path,
-        &new_args,
-        ctx.config.vsync.unwrap_or(true),
-        ctx.pulse_sink,
-    )
-    .await;
-    let SpawnStreams {
-        child: mut new_child,
-        audio_state: new_state,
-    } = match spawned {
-        Ok(spawned) => spawned,
-        Err(error) => {
-            return match retry_gate(ctx.state, ctx.device, ctx.generation, stop_rx) {
-                RetryGate::Proceed => RetryOutcome::Failed(error),
-                RetryGate::Stale => RetryOutcome::Stale,
-                RetryGate::Stop(position) => RetryOutcome::StopRequested(position),
+        format!(
+            "[SYSTEM] scrcpy could not connect to the device server; retrying ({}/{})...",
+            runtime.startup_retries, MAX_STARTUP_RETRIES
+        ),
+    );
+    tokio::select! {
+        biased;
+        request = &mut *stop_rx => {
+            let position = match request {
+                Ok(request) => request.position,
+                Err(_) => None,
             };
+            return RetryOutcome::StopRequested(position);
         }
-    };
-
+        _ = tokio::time::sleep(STARTUP_RETRY_DELAY) => {}
+    }
     if let Some(outcome) =
         retry_gate_outcome(retry_gate(ctx.state, ctx.device, ctx.generation, stop_rx))
     {
-        let _ = window::terminate_child(&mut new_child, Duration::from_secs(2)).await;
         return outcome;
     }
-
-    let new_pid = new_child.id().unwrap_or(0);
-    #[cfg(target_os = "linux")]
-    if ctx.track_position {
-        if old_pid != 0 {
-            drop(tokio::task::spawn_blocking(move || {
-                kwin::stop_tracking(old_pid)
-            }));
-        }
-        if new_pid != 0 {
-            kwin::track_window(new_pid, ctx.config.window_x.zip(ctx.config.window_y));
-            runtime.tracked_pid = Some(new_pid);
-        } else {
-            runtime.tracked_pid = None;
-        }
+    let new_args = build_scrcpy_args(ctx.config, ctx.video_dir.clone(), None);
+    let (new_args, _) = capabilities::filter_args(new_args, &ctx.capabilities);
+    match respawn_session_child(runtime, ctx, &new_args, stop_rx).await {
+        Ok(()) => RetryOutcome::Retried,
+        Err(outcome) => outcome,
     }
-    runtime.child = new_child;
-    runtime.pid.store(new_pid, Ordering::Relaxed);
-    runtime.audio_state = new_state;
-    runtime.first_window_pos = None;
-    runtime.last_window_pos = None;
-    runtime.capture_reported = false;
-    runtime.chain_index += 1;
-    emit_audio_status(ctx.state, ctx.device, ctx.generation, "ok");
-    RetryOutcome::Retried
 }
 
 async fn stop_session_runtime(
@@ -901,6 +997,7 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
     let SpawnStreams {
         mut child,
         audio_state,
+        startup,
     } = match spawned {
         Ok(spawned) => spawned,
         Err(error) => {
@@ -1026,6 +1123,8 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
         let mut runtime = SessionRuntime {
             child,
             audio_state,
+            startup,
+            startup_retries: 0,
             pid: session_pid.clone(),
             #[cfg(target_os = "linux")]
             tracked_pid: (track_position && initial_scrcpy_pid != 0).then_some(initial_scrcpy_pid),
@@ -1214,6 +1313,67 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
                     description,
                     success,
                 } => {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+
+                    let capture_failed = runtime.audio_state.capture_failed();
+                    let codec_failed = runtime.audio_state.codec_failed();
+                    let retryable_startup_failure = !capture_failed
+                        && !codec_failed
+                        && runtime.startup.connection_failed()
+                        && runtime.startup_retries < MAX_STARTUP_RETRIES;
+
+                    if retryable_startup_failure {
+                        match retry_startup_session(&mut runtime, &retry_ctx, &mut stop_rx).await {
+                            RetryOutcome::Retried => continue,
+                            RetryOutcome::Stale => {
+                                let _ = window::terminate_child(
+                                    &mut runtime.child,
+                                    Duration::from_secs(2),
+                                )
+                                .await;
+                                break;
+                            }
+                            RetryOutcome::StopRequested(position) => {
+                                stop_session_runtime(
+                                    &mut runtime,
+                                    &state_mon,
+                                    &device_mon,
+                                    session_generation,
+                                    requested_pos,
+                                    position,
+                                )
+                                .await;
+                                break;
+                            }
+                            RetryOutcome::Failed(error) => {
+                                log_for_current_generation(
+                                    &state_mon,
+                                    &device_mon,
+                                    session_generation,
+                                    format!("[SYSTEM] Failed to restart scrcpy: {}", error),
+                                );
+                                emit_audio_status(
+                                    &state_mon,
+                                    &device_mon,
+                                    session_generation,
+                                    "error",
+                                );
+                                emit_window_pos_and_stop(
+                                    &state_mon,
+                                    &device_mon,
+                                    session_generation,
+                                    WindowPositionSamples {
+                                        requested: requested_pos,
+                                        first: runtime.first_window_pos,
+                                        last: runtime.last_window_pos,
+                                    },
+                                    SessionEndReason::Error,
+                                );
+                                break;
+                            }
+                        }
+                    }
+
                     log_for_current_generation(
                         &state_mon,
                         &device_mon,
@@ -1223,10 +1383,17 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
                             description
                         ),
                     );
-                    tokio::time::sleep(Duration::from_millis(250)).await;
-
-                    let capture_failed = runtime.audio_state.capture_failed();
-                    let codec_failed = runtime.audio_state.codec_failed();
+                    if !capture_failed && !codec_failed && runtime.startup.connection_failed() {
+                        log_for_current_generation(
+                            &state_mon,
+                            &device_mon,
+                            session_generation,
+                            format!(
+                                "[SYSTEM] scrcpy could not connect to the device server after {} attempts.",
+                                runtime.startup_retries + 1
+                            ),
+                        );
+                    }
 
                     if capture_failed {
                         if !runtime.capture_reported {

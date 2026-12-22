@@ -142,6 +142,14 @@ fn collect_events(state: &ScrcpyState) -> Arc<Mutex<Vec<AppEvent>>> {
     events
 }
 
+fn has_log(events: &Arc<Mutex<Vec<AppEvent>>>, needle: &str) -> bool {
+    events
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|event| matches!(event, AppEvent::Log(line) if line.contains(needle)))
+}
+
 async fn wait_until(timeout: Duration, condition: impl Fn() -> bool) {
     let deadline = tokio::time::Instant::now() + timeout;
     while tokio::time::Instant::now() < deadline {
@@ -436,5 +444,117 @@ async fn mock_adb_devices_connect_pair_shell_and_transfers() {
             .any(|line| line.contains("pair 192.168.1.20:37099 123456")),
         "{invocations:?}"
     );
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[tokio::test]
+async fn mock_server_connection_failure_retries_and_recovers() {
+    let base = temp_dir("server-retry");
+    let log_dir = base.join("logs");
+    fs::create_dir_all(&log_dir).unwrap();
+    let adb_log = log_dir.join("adb.log");
+    let scrcpy_log = log_dir.join("scrcpy.log");
+    let marker = base.join("first-launch");
+    plant_adb(&base, &adb_log);
+    let body = format!(
+        r#"if [ ! -f "{marker}" ]; then
+  : > "{marker}"
+  printf 'Aborted\n' >&2
+  printf 'ERROR: Server connection failed\n' >&2
+  exit 1
+fi
+printf '[server] INFO: Device: [samsung] SM-A055M (Android 15)\n'
+printf 'INFO: fake scrcpy started after retry\n'
+exec sleep 30"#,
+        marker = marker.display()
+    );
+    plant_scrcpy(&base, &scrcpy_log, &body);
+    let state = state_for(&base);
+    let events = collect_events(&state);
+    let config = ScrcpyConfig {
+        device: "device1".into(),
+        scrcpy_path: Some(base.to_string_lossy().to_string()),
+        ..ScrcpyConfig::default()
+    };
+
+    run_scrcpy(&state, config).await.expect("session starts");
+    wait_until(Duration::from_secs(12), || lines(&scrcpy_log).len() >= 2).await;
+    wait_until(Duration::from_secs(5), || {
+        has_log(
+            &events,
+            "scrcpy could not connect to the device server; retrying (1/2)",
+        )
+    })
+    .await;
+    let launches = lines(&scrcpy_log);
+    assert_eq!(launches.len(), 2, "one initial launch and one retry");
+    assert!(state.sessions.lock().unwrap().contains_key("device1"));
+    let ended_early = events.lock().unwrap().iter().any(|event| {
+        matches!(
+            event,
+            AppEvent::Status(SessionStatusEvent {
+                device: Some(device),
+                running: Some(false),
+                ..
+            }) if device == "device1"
+        )
+    });
+    assert!(
+        !ended_early,
+        "the transient failure must not end the session"
+    );
+
+    stop_scrcpy(&state, "device1").await.expect("stop succeeds");
+    wait_until(Duration::from_secs(5), || {
+        has_status(&events, "device1", false)
+    })
+    .await;
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[tokio::test]
+async fn mock_server_connection_failure_stops_after_retry_limit() {
+    let base = temp_dir("server-retry-limit");
+    let log_dir = base.join("logs");
+    fs::create_dir_all(&log_dir).unwrap();
+    let adb_log = log_dir.join("adb.log");
+    let scrcpy_log = log_dir.join("scrcpy.log");
+    plant_adb(&base, &adb_log);
+    plant_scrcpy(
+        &base,
+        &scrcpy_log,
+        r#"printf 'Aborted\n' >&2
+printf 'ERROR: Server connection failed\n' >&2
+exit 1"#,
+    );
+    let state = state_for(&base);
+    let events = collect_events(&state);
+    let config = ScrcpyConfig {
+        device: "device1".into(),
+        scrcpy_path: Some(base.to_string_lossy().to_string()),
+        ..ScrcpyConfig::default()
+    };
+
+    run_scrcpy(&state, config).await.expect("session starts");
+    wait_until(Duration::from_secs(20), || {
+        state.sessions.lock().unwrap().is_empty()
+    })
+    .await;
+    assert_eq!(
+        lines(&scrcpy_log).len(),
+        3,
+        "initial attempt plus two retries"
+    );
+    wait_until(Duration::from_secs(5), || {
+        has_status(&events, "device1", false)
+    })
+    .await;
+    wait_until(Duration::from_secs(5), || {
+        has_log(
+            &events,
+            "could not connect to the device server after 3 attempts",
+        )
+    })
+    .await;
     let _ = fs::remove_dir_all(&base);
 }
