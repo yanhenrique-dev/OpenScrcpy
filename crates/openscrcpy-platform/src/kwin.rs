@@ -14,8 +14,9 @@
 use std::collections::HashMap;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use zbus::blocking::{Connection, Proxy};
 use zbus::interface;
@@ -29,14 +30,22 @@ const DBUS_INTERFACE: &str = "dev.yanhenrique.openscrcpy.WindowPositions";
 static POSITIONS: OnceLock<Mutex<HashMap<u32, (i32, i32)>>> = OnceLock::new();
 /// Keeps the service connection (and its blocking executor) alive.
 static SERVICE: OnceLock<Connection> = OnceLock::new();
-static INIT: OnceLock<()> = OnceLock::new();
+static INIT_RUNNING: AtomicBool = AtomicBool::new(false);
+static LAST_INIT_ATTEMPT: Mutex<Option<Instant>> = Mutex::new(None);
+static TRACK_LOCKS: OnceLock<Mutex<HashMap<u32, Arc<Mutex<()>>>>> = OnceLock::new();
 
 fn positions() -> &'static Mutex<HashMap<u32, (i32, i32)>> {
     POSITIONS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 fn locked_positions() -> std::sync::MutexGuard<'static, HashMap<u32, (i32, i32)>> {
-    positions().lock().unwrap_or_else(|e| e.into_inner())
+    positions().lock().expect("kwin positions lock poisoned")
+}
+
+fn pid_lock(pid: u32) -> Arc<Mutex<()>> {
+    let map = TRACK_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut map = map.lock().expect("kwin track locks poisoned");
+    Arc::clone(map.entry(pid).or_insert_with(|| Arc::new(Mutex::new(()))))
 }
 
 struct PositionServer;
@@ -64,16 +73,29 @@ pub(crate) fn is_kwin_wayland() -> bool {
     is_kde() && std::env::var_os("WAYLAND_DISPLAY").is_some()
 }
 
-/// Starts the position service once per process. Non-fatal.
+/// Starts the position service once per process; transient failures can be
+/// retried on a later call. Non-fatal.
 pub fn init() {
-    if !is_kwin_wayland() || INIT.set(()).is_err() {
+    if !is_kwin_wayland() || SERVICE.get().is_some() {
         return;
+    }
+    if INIT_RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    {
+        let mut last = LAST_INIT_ATTEMPT.lock().expect("kwin init lock poisoned");
+        if last.is_some_and(|at| at.elapsed() < Duration::from_secs(10)) {
+            INIT_RUNNING.store(false, Ordering::SeqCst);
+            return;
+        }
+        *last = Some(Instant::now());
     }
     std::thread::spawn(|| {
         let builder = match zbus::blocking::connection::Builder::session() {
             Ok(builder) => builder,
             Err(error) => {
                 eprintln!("[kwin] no session bus: {error}");
+                INIT_RUNNING.store(false, Ordering::SeqCst);
                 return;
             }
         };
@@ -85,16 +107,21 @@ pub fn init() {
             Ok(connection) => connection,
             Err(error) => {
                 eprintln!("[kwin] position service unavailable: {error}");
+                INIT_RUNNING.store(false, Ordering::SeqCst);
                 return;
             }
         };
         let _ = SERVICE.set(connection);
+        INIT_RUNNING.store(false, Ordering::SeqCst);
     });
 }
 
 /// Latest known position for `pid`, populated asynchronously by the KWin
 /// script. Returns `None` until the first report arrives (or on non-KDE).
 pub fn cached_position(pid: u32) -> Option<(i32, i32)> {
+    if is_kwin_wayland() && SERVICE.get().is_none() {
+        init();
+    }
     locked_positions().get(&pid).copied()
 }
 
@@ -151,10 +178,11 @@ fn run_script(name: &str, body: &str) -> bool {
         let _ = std::fs::remove_file(&path);
         return false;
     }
-    std::thread::sleep(Duration::from_millis(150));
     let started: Result<(), _> = proxy.call("start", &());
     if let Err(error) = &started {
         eprintln!("[kwin] start {name} failed: {error}");
+        let _: Result<bool, _> = proxy.call("unloadScript", &(name,));
+        let _ = std::fs::remove_file(&path);
     }
     started.is_ok()
 }
@@ -175,7 +203,9 @@ pub fn track_window(pid: u32, position: Option<(i32, i32)>) {
     if pid == 0 || !is_kwin_wayland() {
         return;
     }
+    let lock = pid_lock(pid);
     std::thread::spawn(move || {
+        let _guard = lock.lock().expect("kwin track lock poisoned");
         let name = format!("openscrcpy-pos-{pid}");
         let _ = run_script(&name, &track_script(pid, position));
     });
@@ -186,10 +216,13 @@ pub fn stop_tracking(pid: u32) {
     if pid == 0 {
         return;
     }
-    locked_positions().remove(&pid);
+    let lock = pid_lock(pid);
+    let _guard = lock.lock().expect("kwin track lock poisoned");
     if is_kwin_wayland() {
         unload_script(&format!("openscrcpy-pos-{pid}"));
     }
+    // Remove after unload so a late Report during unload cannot reinsert it.
+    locked_positions().remove(&pid);
 }
 
 /// Asks KWin to centre the mirror window on its current screen and raise it.
@@ -293,18 +326,24 @@ fn track_script(pid: u32, position: Option<(i32, i32)>) -> String {
         }});
     }}
 
-    var wins = workspace.windowList();
+    var kwin6 = typeof workspace.windowList === "function";
+    var wins = kwin6 ? workspace.windowList() : workspace.clientList();
     for (var i = 0; i < wins.length; i++) {{
         if (wins[i].pid === target) {{
             attach(wins[i]);
             return;
         }}
     }}
-    workspace.windowAdded.connect(function (w) {{
+    var onAdded = function (w) {{
         if (w.pid === target) {{
             attach(w);
         }}
-    }});
+    }};
+    if (kwin6) {{
+        workspace.windowAdded.connect(onAdded);
+    }} else if (workspace.clientAdded) {{
+        workspace.clientAdded.connect(onAdded);
+    }}
 }})();
 "#
     )
@@ -312,9 +351,10 @@ fn track_script(pid: u32, position: Option<(i32, i32)>) -> String {
 
 fn recenter_script(pid: u32) -> String {
     format!(
-        r"(function () {{
+        r#"(function () {{
     var target = {pid};
-    var wins = workspace.windowList();
+    var kwin6 = typeof workspace.windowList === "function";
+    var wins = kwin6 ? workspace.windowList() : workspace.clientList();
     for (var i = 0; i < wins.length; i++) {{
         var w = wins[i];
         if (w.pid !== target) {{
@@ -327,11 +367,15 @@ fn recenter_script(pid: u32) -> String {
             width: w.frameGeometry.width,
             height: w.frameGeometry.height
         }};
-        workspace.activeWindow = w;
+        if (kwin6) {{
+            workspace.activeWindow = w;
+        }} else {{
+            workspace.activeClient = w;
+        }}
         return;
     }}
 }})();
-"
+"#
     )
 }
 
@@ -353,11 +397,16 @@ fn hide_script(pid: u32) -> String {
             return;
         }}
     }}
-    workspace.windowAdded.connect(function (w) {{
+    var onAdded = function (w) {{
         if (w.pid === target) {{
             hideWindow(w);
         }}
-    }});
+    }};
+    if (kwin6) {{
+        workspace.windowAdded.connect(onAdded);
+    }} else if (workspace.clientAdded) {{
+        workspace.clientAdded.connect(onAdded);
+    }}
 }})();
 "#
     )
@@ -394,11 +443,16 @@ fn present_script(pid: u32) -> String {
             return;
         }}
     }}
-    workspace.windowAdded.connect(function (w) {{
+    var onAdded = function (w) {{
         if (w.pid === target) {{
             presentWindow(w);
         }}
-    }});
+    }};
+    if (kwin6) {{
+        workspace.windowAdded.connect(onAdded);
+    }} else if (workspace.clientAdded) {{
+        workspace.clientAdded.connect(onAdded);
+    }}
 }})();
 "#
     )
@@ -420,6 +474,8 @@ mod tests {
         let body = recenter_script(1234);
         assert!(body.contains("workspace.clientArea(KWin.PlacementArea, w)"));
         assert!(body.contains("workspace.activeWindow = w"));
+        assert!(body.contains("workspace.activeClient = w"));
+        assert!(body.contains("workspace.clientList()"));
         let body = hide_script(1234);
         assert!(body.contains("var target = 1234;"));
         assert!(body.contains("w.skipTaskbar = true;"));

@@ -13,7 +13,6 @@ edition = "2024"
 rust-version = "1.100"
 license = "MIT"
 repository = "https://github.com/yanhenrique-dev/OpenScrcpy"
-homepage = "https://github.com/yanhenrique-dev/OpenScrcpy"
 
 [workspace.dependencies]
 gpui-kit = { version = "=1.0.0", features = ["component"] }
@@ -22,4 +21,3 @@ serde_json = "1"
 tokio = { version = "1.49.0", features = ["full"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "native-tls"] }
 chrono = "0.4.43"
-thiserror = "2"

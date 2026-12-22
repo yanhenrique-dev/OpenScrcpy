@@ -81,7 +81,7 @@ if [ ! -f "$SIGFILE" ]; then
   echo "error: minisign did not create $SIGFILE" >&2
   exit 1
 fi
-if ! grep -q "trusted comment: version:${VERSION}" "$SIGFILE"; then
+if ! grep -Fq -- "trusted comment: version:${VERSION}" "$SIGFILE"; then
   echo "error: signature trusted comment is missing version:${VERSION}" >&2
   exit 1
 fi

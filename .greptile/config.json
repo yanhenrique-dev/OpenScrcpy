@@ -41,7 +41,11 @@
         "crates/openscrcpy-platform/src/updater.rs",
         "crates/openscrcpy-platform/src/binaries.rs",
         "crates/openscrcpy-core/src/download.rs",
-        "crates/openscrcpy-core/src/validate.rs"
+        "crates/openscrcpy-core/src/validate.rs",
+        "scripts/package-appimage.sh",
+        "scripts/sign-appimage.sh",
+        ".github/workflows/gpui-release.yml",
+        "packaging/**"
       ],
       "severity": "high"
     },

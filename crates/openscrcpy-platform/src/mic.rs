@@ -126,9 +126,46 @@ enum DefaultSourceRestore {
 fn plan_default_source_restore(current: Option<&str>, previous: &str) -> DefaultSourceRestore {
     match current {
         None => DefaultSourceRestore::Unreadable,
+        Some(current) if current == MIC_SINK_MONITOR => DefaultSourceRestore::Restore,
+        // `@DEFAULT_SOURCE@` is a pointer to the current default; restoring it
+        // after setting the monitor would point back at the monitor. Clear
+        // the explicit default with `@NONE@` instead.
+        Some(current) if previous == "@DEFAULT_SOURCE@" && current == previous => {
+            DefaultSourceRestore::Restore
+        }
         Some(current) if current == previous => DefaultSourceRestore::AlreadyPrevious,
-        Some(current) if current != MIC_SINK_MONITOR => DefaultSourceRestore::ChangedByOtherApp,
-        Some(_) => DefaultSourceRestore::Restore,
+        Some(_) => DefaultSourceRestore::ChangedByOtherApp,
+    }
+}
+
+fn restore_target(previous: &str) -> &str {
+    if previous == "@DEFAULT_SOURCE@" {
+        "@NONE@"
+    } else {
+        previous
+    }
+}
+
+fn run_pactl_sync(args: &[&str], timeout: Duration) -> Option<bool> {
+    let mut child = std::process::Command::new("pactl")
+        .args(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status.success()),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Some(false);
+            }
+        }
     }
 }
 
@@ -173,11 +210,16 @@ pub async fn release_default_mic_source(state: &ScrcpyState) {
         }
         DefaultSourceRestore::Restore => {}
     }
-    if pactl_set_default_source(&previous).await {
-        events.log(format!(
-            "[MIC] Default source restored to \"{}\".",
-            previous
-        ));
+    let target = restore_target(&previous);
+    if pactl_set_default_source(target).await {
+        if target == "@NONE@" {
+            events.log("[MIC] Explicit default source cleared; system default restored.");
+        } else {
+            events.log(format!(
+                "[MIC] Default source restored to \"{}\".",
+                previous
+            ));
+        }
     } else {
         events.log(format!(
             "[MIC] Could not restore the previous default source \"{}\".",
@@ -203,9 +245,10 @@ pub fn restore_default_source_sync(state: &ScrcpyState) {
         .ok()
         .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string());
     if current.as_deref() == Some(MIC_SINK_MONITOR) {
-        let _ = std::process::Command::new("pactl")
-            .args(["set-default-source", &previous])
-            .output();
+        let _ = run_pactl_sync(
+            &["set-default-source", restore_target(&previous)],
+            Duration::from_secs(2),
+        );
     }
 }
 
@@ -217,6 +260,10 @@ pub async fn ensure_mic_sink(state: &ScrcpyState, denoise: bool) -> bool {
         events.log("[MIC] pactl not found; routing skipped (audio goes to the default output).");
         return false;
     };
+    if !sinks.ok {
+        events.log("[MIC] Could not list audio sinks; routing skipped.");
+        return false;
+    }
     if sinks
         .stdout
         .lines()
@@ -232,46 +279,12 @@ pub async fn ensure_mic_sink(state: &ScrcpyState, denoise: bool) -> bool {
     }
 
     if denoise {
-        let candidates = [
-            "/usr/share/pipewire/filter-chain/sink-rnnoise.conf",
-            "/usr/share/pipewire/filter-chain/rnnoise-sink.conf",
-        ];
-        match candidates.iter().find(|p| std::path::Path::new(p).exists()) {
-            Some(conf) => {
-                let load = pactl_run(&[
-                    "load-module",
-                    "module-filter-chain",
-                    &format!("x={}", conf),
-                    &format!("sink_name={}", MIC_SINK_NAME),
-                    &format!(
-                        "sink_properties=device.description={}",
-                        MIC_SINK_DESCRIPTION
-                    ),
-                ])
-                .await;
-                match load {
-                    Some(o) if o.ok => {
-                        events.log(format!(
-                            "[MIC] Noise-suppressed sink \"OpenScrcpy Mic\" created (RNNoise: {}).",
-                            conf
-                        ));
-                        return true;
-                    }
-                    Some(o) => {
-                        events.log(format!(
-                            "[MIC] RNNoise sink rejected by PipeWire: {}.",
-                            o.stderr
-                        ));
-                    }
-                    None => {
-                        events.log("[MIC] RNNoise sink failed to load; trying the plain sink.");
-                    }
-                }
-            }
-            None => {
-                events.log("[MIC] RNNoise filter-chain file not found; using the unfiltered sink.");
-            }
-        }
+        // PipeWire exposes filter-chain as a native PipeWire context module,
+        // not as a PulseAudio command accepted by `pactl load-module`.
+        // Do not pretend the unfiltered fallback is noise-suppressed.
+        events.log(
+            "[MIC] RNNoise noise suppression is not available through pactl; creating the unfiltered virtual sink.",
+        );
     }
 
     let created = pactl_run(&[
@@ -311,6 +324,10 @@ pub async fn unload_mic_sink(events: &crate::events::EventBus) {
     let Some(sinks) = pactl_run(&["list", "short", "sinks"]).await else {
         return;
     };
+    if !sinks.ok {
+        events.log("[MIC] Could not list audio sinks while unloading.");
+        return;
+    }
     if !sinks
         .stdout
         .lines()
@@ -321,13 +338,34 @@ pub async fn unload_mic_sink(events: &crate::events::EventBus) {
     let Some(modules) = pactl_run(&["list", "short", "modules"]).await else {
         return;
     };
-    let module_idx = modules
+    if !modules.ok {
+        events.log("[MIC] Could not list audio modules while unloading.");
+        return;
+    }
+    let indices: Vec<String> = modules
         .stdout
         .lines()
-        .find(|l| l.contains(&format!("sink_name={}", MIC_SINK_NAME)))
-        .and_then(|l| l.split('\t').next().map(str::to_string));
-    if let Some(idx) = module_idx {
-        let _ = pactl_run(&["unload-module", &idx]).await;
+        .filter(|l| l.contains(&format!("sink_name={}", MIC_SINK_NAME)))
+        .filter_map(|l| l.split('\t').next().map(str::to_string))
+        .collect();
+    if indices.is_empty() {
+        return;
+    }
+    let mut all_ok = true;
+    for idx in indices {
+        match pactl_run(&["unload-module", &idx]).await {
+            Some(out) if out.ok => {}
+            Some(out) => {
+                all_ok = false;
+                events.log(format!(
+                    "[MIC] Could not unload virtual sink module {}: {}",
+                    idx, out.stderr
+                ));
+            }
+            None => all_ok = false,
+        }
+    }
+    if all_ok {
         events.log("[MIC] Virtual sink unloaded (no active session is using it).");
     }
 }
@@ -342,7 +380,8 @@ pub async fn release_mic_sink(state: &ScrcpyState) {
 }
 
 /// Synchronous sink teardown for process exit.
-pub fn teardown_mic_sink() {
+pub fn teardown_mic_sink(state: &ScrcpyState) {
+    state.mic_sink_users.store(0, Ordering::Relaxed);
     let Ok(modules) = std::process::Command::new("pactl")
         .args(["list", "short", "modules"])
         .output()
@@ -350,14 +389,13 @@ pub fn teardown_mic_sink() {
     else {
         return;
     };
-    let module_idx = modules
+    let indices: Vec<String> = modules
         .lines()
-        .find(|l| l.contains(&format!("sink_name={}", MIC_SINK_NAME)))
-        .and_then(|l| l.split('\t').next().map(str::to_string));
-    if let Some(idx) = module_idx {
-        let _ = std::process::Command::new("pactl")
-            .args(["unload-module", &idx])
-            .output();
+        .filter(|l| l.contains(&format!("sink_name={}", MIC_SINK_NAME)))
+        .filter_map(|l| l.split('\t').next().map(str::to_string))
+        .collect();
+    for idx in indices {
+        let _ = run_pactl_sync(&["unload-module", &idx], Duration::from_secs(2));
     }
 }
 
@@ -373,7 +411,8 @@ pub fn spawn_mic_route_watcher(
 ) {
     tokio::spawn(async move {
         let mut attempts: u32 = 0;
-        let mut last_routed: Option<bool> = None;
+        let mut was_routed = false;
+        let mut last_route: Option<(String, bool)> = None;
         loop {
             if !session_alive(&state, &device, generation) {
                 break;
@@ -385,21 +424,36 @@ pub fn spawn_mic_route_watcher(
                 break;
             }
             if let Some((display, routed)) = polled {
-                last_routed = Some(routed);
-                if report_route {
-                    emit_with_session_alive(
-                        &state,
-                        &device,
-                        generation,
-                        AppEvent::MicRoute {
-                            device: device.clone(),
-                            text: display,
-                            in_virtual: routed,
-                        },
-                    );
+                if routed {
+                    was_routed = true;
+                    attempts = 0;
+                } else if was_routed {
+                    // Route was lost: return to the fast retry loop and
+                    // report the change once.
+                    was_routed = false;
+                    attempts = 0;
+                }
+                let changed = last_route
+                    .as_ref()
+                    .is_none_or(|(last, in_virtual)| last != &display || *in_virtual != routed);
+                if changed {
+                    last_route = Some((display.clone(), routed));
+                    if report_route {
+                        emit_with_session_alive(
+                            &state,
+                            &device,
+                            generation,
+                            AppEvent::MicRoute {
+                                device: device.clone(),
+                                text: display,
+                                in_virtual: routed,
+                            },
+                        );
+                    }
                 }
             }
-            let steady = last_routed == Some(true) || attempts > 10;
+            let steady = last_route.as_ref().is_some_and(|(_, routed)| *routed)
+                || (attempts > 10 && !was_routed);
             if steady {
                 tokio::time::sleep(steady_interval).await;
             } else {
@@ -459,6 +513,9 @@ async fn poll_mic_route(
     }
     let mut sink_map: HashMap<String, (String, String)> = HashMap::new();
     let sinks = pactl_run(&["list", "sinks"]).await?;
+    if !sinks.ok {
+        return None;
+    }
     if !session_alive(state, device, generation) {
         return None;
     }
@@ -488,6 +545,9 @@ async fn poll_mic_route(
         .map(|(k, _)| k.clone())?;
 
     let inputs = pactl_run(&["list", "sink-inputs"]).await?;
+    if !inputs.ok {
+        return None;
+    }
     if !session_alive(state, device, generation) {
         return None;
     }
@@ -501,6 +561,9 @@ async fn poll_mic_route(
             // libpulse streams carry the PID directly; native PipeWire streams
             // only reference a pulse client whose entry owns the PID.
             let clients = pactl_run(&["list", "clients"]).await?;
+            if !clients.ok {
+                return None;
+            }
             if !session_alive(state, device, generation) {
                 return None;
             }
@@ -677,8 +740,10 @@ mod tests {
         );
         assert_eq!(
             plan_default_source_restore(Some("@DEFAULT_SOURCE@"), "@DEFAULT_SOURCE@"),
-            DefaultSourceRestore::AlreadyPrevious
+            DefaultSourceRestore::Restore
         );
+        assert_eq!(restore_target("@DEFAULT_SOURCE@"), "@NONE@");
+        assert_eq!(restore_target("alsa_input.old"), "alsa_input.old");
         assert_eq!(
             plan_default_source_restore(Some(MIC_SINK_MONITOR), "@DEFAULT_SOURCE@"),
             DefaultSourceRestore::Restore

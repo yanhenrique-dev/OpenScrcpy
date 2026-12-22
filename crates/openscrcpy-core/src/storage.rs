@@ -169,7 +169,7 @@ pub fn redact_diagnostic_text(text: &str) -> String {
     });
     static IPV6: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r"\[[0-9a-fA-F:]+\](?::\d{1,5})?|\b(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}\b|\b(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{0,4}\b",
+            r"(?i)\[[0-9a-f:]+(?:%[a-z0-9_.-]+)?\](?::\d{1,5})?|(?:[0-9a-f]{1,4}:){1,7}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4})*)?|::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4})*)?(?:%[a-z0-9_.-]+)?",
         )
         .expect("ipv6 regex")
     });
@@ -177,11 +177,13 @@ pub fn redact_diagnostic_text(text: &str) -> String {
         LazyLock::new(|| Regex::new(r"adb-[A-Za-z0-9._-]+").expect("adb serial regex"));
     static EMULATOR: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"emulator-\d+").expect("emulator regex"));
-    static WINDOWS_PATH: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"[A-Za-z]:\\[^\s"'`]+"#).expect("windows path regex"));
+    static WINDOWS_PATH: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)[A-Za-z]:[\\/][^"'`\r\n]+|\\\\[A-Za-z0-9_.-]+\\[^"'`\r\n]+"#)
+            .expect("windows path regex")
+    });
     static UNIX_PATH: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r#"\/(?:home|Users|tmp|var|opt|mnt|media|root|etc|usr|private|sdcard|storage)\/[^\s"'`]+"#,
+            r#"/(?:home|Users|tmp|var|opt|mnt|media|root|etc|usr|private|sdcard|storage)/[^"'`\r\n]+"#,
         )
         .expect("unix path regex")
     });
@@ -210,14 +212,15 @@ fn redact_stored_value(key: &str, value: &str) -> String {
         return value.to_string();
     }
     let Ok(Value::Object(mut config)) = serde_json::from_str::<Value>(value) else {
-        return value.to_string();
+        return "<redacted-config>".to_string();
     };
     for field in ["device", "scrcpyPath", "recordPath"] {
         if config.contains_key(field) {
             config.insert(field.to_string(), Value::String("<redacted>".into()));
         }
     }
-    serde_json::to_string(&Value::Object(config)).unwrap_or_else(|_| value.to_string())
+    serde_json::to_string(&Value::Object(config))
+        .unwrap_or_else(|_| "<redacted-config>".to_string())
 }
 
 /// Snapshot for diagnostics. Device history is never included, and sensitive
@@ -307,7 +310,9 @@ impl MainWindowState {
         monitors.iter().any(|(mx, my, mw, mh)| {
             let monitor_right = mx + mw;
             let monitor_bottom = my + mh;
-            self.x < monitor_right && right > *mx && self.y < monitor_bottom && bottom > *my
+            let visible_width = right.min(monitor_right) - self.x.max(*mx);
+            let visible_height = bottom.min(monitor_bottom) - self.y.max(*my);
+            visible_width >= 64.0 && visible_height >= 64.0
         })
     }
 }
@@ -315,21 +320,23 @@ impl MainWindowState {
 /// Loads the persisted main window geometry, migrating the legacy misspelled
 /// key once. Malformed or too-small geometry is rejected.
 pub fn load_main_window_state(store: &dyn KeyValueStore) -> Option<MainWindowState> {
-    let stored = load_stored_json(store, WINDOW_STATE_KEY);
-    let (state, legacy) = match stored {
-        Some(value) => (MainWindowState::from_value(&value), false),
-        None => (
-            load_stored_json(store, LEGACY_WINDOW_STATE_KEY)
-                .and_then(|value| MainWindowState::from_value(&value)),
-            true,
-        ),
-    };
-    let state = state?;
-    if legacy {
-        save_main_window_state(store, &state);
+    let current = load_stored_json(store, WINDOW_STATE_KEY)
+        .and_then(|value| MainWindowState::from_value(&value));
+    if let Some(state) = current {
+        if store.get(LEGACY_WINDOW_STATE_KEY).is_some() {
+            store.remove(LEGACY_WINDOW_STATE_KEY);
+        }
+        return Some(state);
+    }
+    let legacy = load_stored_json(store, LEGACY_WINDOW_STATE_KEY)
+        .and_then(|value| MainWindowState::from_value(&value))?;
+    save_main_window_state(store, &legacy);
+    let persisted = load_stored_json(store, WINDOW_STATE_KEY)
+        .and_then(|value| MainWindowState::from_value(&value));
+    if persisted == Some(legacy.clone()) {
         store.remove(LEGACY_WINDOW_STATE_KEY);
     }
-    Some(state)
+    Some(legacy)
 }
 
 pub fn save_main_window_state(store: &dyn KeyValueStore, state: &MainWindowState) {
@@ -525,5 +532,63 @@ mod tests {
                 .to_string(),
         );
         assert!(load_main_window_state(&store).is_none());
+    }
+    #[test]
+    fn malformed_config_snapshot_never_returns_raw_value() {
+        let store = MemoryStore::new();
+        store.set(
+            CONFIG_KEY,
+            r#"{"device":"R5CT1234ABCD","scrcpyPath":"/home/alice/secret"#,
+        );
+        let snapshot = storage_snapshot(&store, Some(&[CONFIG_KEY.to_string()]));
+        let value = snapshot.get(CONFIG_KEY).unwrap();
+        assert_eq!(value, "<redacted-config>");
+        assert!(!value.contains("R5CT1234ABCD"));
+        assert!(!value.contains("alice"));
+
+        store.set(CONFIG_KEY, r#"["R5CT1234ABCD", "/home/alice"]"#);
+        let snapshot = storage_snapshot(&store, Some(&[CONFIG_KEY.to_string()]));
+        assert_eq!(snapshot.get(CONFIG_KEY).unwrap(), "<redacted-config>");
+    }
+
+    #[test]
+    fn redacts_spaces_unc_drive_and_short_ipv6_forms() {
+        let text = "path /home/alice/My Documents/secret.txt and C:\\Users\\Alice Smith\\a.txt and \\\\server\\share\\x and C:/work/secret and ::1 and fe80:: and [fe80::1%eth0]:5555";
+        let redacted = redact_diagnostic_text(text);
+        assert!(!redacted.contains("alice"));
+        assert!(!redacted.contains("Alice"));
+        assert!(!redacted.contains("secret"));
+        assert!(!redacted.contains("server"));
+        assert!(!redacted.contains("C:/work"));
+        assert!(!redacted.contains("::1"));
+        assert!(!redacted.contains("fe80"));
+    }
+
+    #[test]
+    fn window_state_migration_falls_back_and_preserves_unconfirmed_legacy() {
+        let store = MemoryStore::new();
+        store.set(
+            WINDOW_STATE_KEY,
+            &json!({ "width": 10, "height": 10, "x": 0, "y": 0, "maximized": false }).to_string(),
+        );
+        store.set(
+            LEGACY_WINDOW_STATE_KEY,
+            &json!({ "width": 1300, "height": 900, "x": 40, "y": 60, "maximized": false })
+                .to_string(),
+        );
+        let state = load_main_window_state(&store).expect("legacy recovered");
+        assert_eq!(state.width, 1300.0);
+        assert!(load_main_window_state(&store).is_some());
+
+        let blocked = MemoryStore::new();
+        blocked.set(
+            LEGACY_WINDOW_STATE_KEY,
+            &json!({ "width": 1300, "height": 900, "x": 40, "y": 60, "maximized": false })
+                .to_string(),
+        );
+        blocked.set_blocked(true);
+        let loaded = load_main_window_state(&blocked).expect("legacy fallback");
+        assert_eq!(loaded.width, 1300.0);
+        assert!(blocked.get(LEGACY_WINDOW_STATE_KEY).is_some());
     }
 }

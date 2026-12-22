@@ -185,13 +185,11 @@ pub fn background_color(value: Option<&str>) -> Result<(), String> {
     let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
         return Ok(());
     };
-    let Some(hex) = value.strip_prefix('#') else {
-        return Err(format!("Invalid background color: {:?}", value));
-    };
-    if !matches!(hex.len(), 3 | 6) || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err(format!("Invalid background color: {:?}", value));
+    if is_valid_background_color(value) {
+        Ok(())
+    } else {
+        Err(format!("Invalid background color: {:?}", value))
     }
-    Ok(())
 }
 
 /// scrcpy accepts `#RGB` or `#RRGGBB`; empty means the scrcpy default.
@@ -399,11 +397,13 @@ pub fn device(value: &str) -> Result<(), String> {
     }
 }
 
-pub const WINDOW_COORDINATE_LIMIT: i32 = 1_000_000;
+/// scrcpy parses `--window-x`/`--window-y` as `int16_t` in `-0x7FFF..=0x7FFF`
+/// (`-0x8000` is reserved for `auto`).
+pub const WINDOW_COORDINATE_LIMIT: i32 = 0x7FFF;
 
 pub fn window_coordinate(value: Option<i32>) -> Result<(), String> {
     if let Some(value) = value
-        && (value as i64).abs() > WINDOW_COORDINATE_LIMIT as i64
+        && !(-WINDOW_COORDINATE_LIMIT..=WINDOW_COORDINATE_LIMIT).contains(&value)
     {
         return Err(format!("Invalid window position: {value}"));
     }

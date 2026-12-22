@@ -1,7 +1,7 @@
 //! Root view implementation for [`AppView`].
 
 use gpui_kit::assets::IconName;
-use gpui_kit::base::LogicalStyledExt as _;
+use gpui_kit::base::{FocusTrapElement as _, LogicalStyledExt as _};
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tag::TagVariant;
@@ -16,6 +16,10 @@ use crate::widgets::status_tag;
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.error_boundary.is_some() {
+            if !self.error_boundary_focused {
+                self.error_boundary_focused = true;
+                self.error_boundary_focus.focus(window, cx);
+            }
             return self.render_error_boundary(cx).into_any_element();
         }
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -134,7 +138,7 @@ impl AppView {
             .child(overlays::render(self, &t, window, cx))
     }
 
-    fn render_error_boundary(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_error_boundary(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = theme::tokens(cx);
         let error_text = self.error_boundary.clone().unwrap_or_default();
         let mut card = div()
@@ -248,6 +252,10 @@ impl AppView {
             .bg(t.bg_base)
             .text_color(t.text_base)
             .text_size(px(15.))
-            .child(card)
+            .child(
+                card.focus_trap("error-boundary", &self.error_boundary_focus)
+                    .into_any_element(),
+            )
+            .into_any_element()
     }
 }

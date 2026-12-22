@@ -51,7 +51,7 @@ bash scripts/package-macos.sh      # macOS universal .app/.zip/.dmg (macOS + Xco
 bash scripts/package-windows.sh    # Windows .zip + NSIS installer (Git Bash + NSIS)
 ```
 
-The AppImage script downloads checksum-pinned `appimagetool` and runtime binaries into `~/.cache/openscrcpy-build`. The Windows script requires NSIS (`makensis`) and fails if it is missing.
+The AppImage script downloads checksum-pinned `appimagetool` and an immutable type2-runtime release into `~/.cache/openscrcpy-build`. The Windows script requires NSIS 3.13.0 (`makensis`) and fails if it is missing; release/CI workflows pin that version.
 
 ## Before opening a pull request
 

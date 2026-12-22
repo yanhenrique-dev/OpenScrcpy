@@ -26,13 +26,13 @@ use openscrcpy_core::session::{
     wakes_before_screen_off, wants_virtual_mic, with_current_generation,
 };
 use openscrcpy_core::validate;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::{Notify, oneshot};
 use tokio::time::timeout;
 
 use crate::binaries::get_binary_path;
 use crate::events::AppEvent;
-use crate::state::{ScrcpyState, SessionHandle};
+use crate::state::{ScrcpyState, SessionHandle, StoppingSession};
 use crate::window;
 
 #[cfg(target_os = "linux")]
@@ -180,20 +180,25 @@ fn log_for_current_generation(
     });
 }
 
-fn release_starting_device(state: &ScrcpyState, device: &str) {
-    state
+fn release_starting_device(state: &ScrcpyState, device: &str, token: &Arc<AtomicBool>) {
+    let mut starting = state
         .starting_devices
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(device);
+        .unwrap_or_else(|e| e.into_inner());
+    if starting
+        .get(device)
+        .is_some_and(|current| Arc::ptr_eq(current, token))
+    {
+        starting.remove(device);
+    }
 }
 
 /// Atomically publishes a new session unless stop_scrcpy cancelled the start
-/// while it was preparing.
+/// while it was preparing, or another session is already registered.
 fn try_register_session(
     state: &ScrcpyState,
     device: &str,
-    token: &AtomicBool,
+    token: &Arc<AtomicBool>,
     handle: SessionHandle,
 ) -> bool {
     let mut starting = state
@@ -201,27 +206,98 @@ fn try_register_session(
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     if start_is_cancelled(token) {
-        starting.remove(device);
+        if starting
+            .get(device)
+            .is_some_and(|current| Arc::ptr_eq(current, token))
+        {
+            starting.remove(device);
+        }
         return false;
     }
     let mut sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+    if sessions.contains_key(device) {
+        return false;
+    }
     sessions.insert(device.to_string(), handle);
-    starting.remove(device);
+    if starting
+        .get(device)
+        .is_some_and(|current| Arc::ptr_eq(current, token))
+    {
+        starting.remove(device);
+    }
     true
 }
 
-/// Marks a pending start for `device` as cancelled (if any) and removes the
-/// current session handle (if any).
+/// Marks a pending start for `device` as cancelled (if any), removes the
+/// current session handle, and records a stopping marker until the monitor
+/// confirms the child stopped.
 fn cancel_start_and_take_session(state: &ScrcpyState, device: &str) -> Option<SessionHandle> {
-    let starting = state
-        .starting_devices
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    if let Some(token) = starting.get(device) {
-        token.store(true, Ordering::SeqCst);
+    {
+        let mut starting = state
+            .starting_devices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(token) = starting.remove(device) {
+            token.store(true, Ordering::SeqCst);
+        }
     }
     let mut sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
-    sessions.remove(device)
+    let handle = sessions.remove(device);
+    if let Some(existing) = &handle {
+        let mut stopping = state
+            .stopping_devices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        stopping.insert(
+            device.to_string(),
+            StoppingSession {
+                generation: existing.generation,
+                pid: Arc::clone(&existing.pid),
+                done: Arc::clone(&existing.done),
+            },
+        );
+    }
+    handle
+}
+
+fn remove_stopping_if_matches(state: &ScrcpyState, device: &str, generation: u64) {
+    let mut stopping = state
+        .stopping_devices
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if stopping
+        .get(device)
+        .is_some_and(|entry| entry.generation == generation)
+    {
+        stopping.remove(device);
+    }
+}
+
+async fn wait_for_stopping_device(state: &ScrcpyState, device: &str) -> Result<(), String> {
+    loop {
+        let current = {
+            let stopping = state
+                .stopping_devices
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            stopping
+                .get(device)
+                .map(|entry| (entry.generation, Arc::clone(&entry.done)))
+        };
+        let Some((generation, done)) = current else {
+            return Ok(());
+        };
+        let notified = done.notified();
+        let still_same = state
+            .stopping_devices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(device)
+            .is_some_and(|entry| entry.generation == generation);
+        if still_same && timeout(Duration::from_secs(5), notified).await.is_err() {
+            return Err("The previous session is still stopping".to_string());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -256,45 +332,63 @@ async fn capture_window_pos_async(pid: u32) -> Option<(i32, i32)> {
 /// Waits briefly for the target ADB serial to be in `device` state before
 /// launching scrcpy. This turns a transient first wireless handoff or an
 /// unauthorized prompt into a clear error instead of a cryptic scrcpy exit.
-async fn wait_for_adb_device_online(adb_exe_path: &str, device: &str) -> Result<(), String> {
+async fn wait_for_adb_device_online(
+    adb_exe_path: &str,
+    device: &str,
+    start_token: &Arc<AtomicBool>,
+) -> Result<(), String> {
     let mut last_state: Option<String> = None;
+    let mut last_adb_error: Option<String> = None;
     for attempt in 0..12 {
+        if start_is_cancelled(start_token) {
+            return Err("cancelled".to_string());
+        }
         if attempt > 0 {
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
         let mut cmd = create_command(adb_exe_path);
         cmd.arg("devices").arg("-l");
-        let Ok(output) =
-            openscrcpy_core::process::output_with_timeout(cmd, Duration::from_secs(2)).await
-        else {
-            continue;
-        };
-        if !output.status.success() {
-            continue;
-        }
-        let list =
-            openscrcpy_core::adb::parse_adb_devices(&String::from_utf8_lossy(&output.stdout));
-        if list.devices.iter().any(|serial| serial == device) {
-            return Ok(());
-        }
-        if let Some(unavailable) = list
-            .unavailable
-            .iter()
-            .find(|unavailable| unavailable.serial == device)
-        {
-            if unavailable.state == "unauthorized" {
-                return Err(format!(
-                    "Device {device} is unauthorized; unlock the phone and accept the USB debugging prompt."
+        match openscrcpy_core::process::output_with_timeout(cmd, Duration::from_secs(2)).await {
+            Ok(output) if output.status.success() => {
+                let list = openscrcpy_core::adb::parse_adb_devices(&String::from_utf8_lossy(
+                    &output.stdout,
                 ));
+                if list.devices.iter().any(|serial| serial == device) {
+                    return Ok(());
+                }
+                if let Some(unavailable) = list
+                    .unavailable
+                    .iter()
+                    .find(|unavailable| unavailable.serial == device)
+                {
+                    if unavailable.state == "unauthorized" {
+                        return Err(format!(
+                            "Device {device} is unauthorized; unlock the phone and accept the USB debugging prompt."
+                        ));
+                    }
+                    last_state = Some(unavailable.state.clone());
+                }
             }
-            last_state = Some(unavailable.state.clone());
+            Ok(output) => {
+                last_adb_error = Some(format!("adb devices exited with {}", output.status));
+            }
+            Err(error) => {
+                let fatal = error.contains("No such file") || error.contains("Permission denied");
+                last_adb_error = Some(error);
+                if fatal {
+                    break;
+                }
+            }
         }
     }
-    Err(match last_state {
-        Some(state) => {
+    Err(match (last_state, last_adb_error) {
+        (Some(state), _) => {
             format!("Device {device} is not ready (state: {state}). Reconnect ADB and try again.")
         }
-        None => format!("Device {device} is not connected. Reconnect ADB and try again."),
+        (None, Some(error)) => {
+            format!("Device {device} is not connected and ADB could not be queried: {error}.")
+        }
+        (None, None) => format!("Device {device} is not connected. Reconnect ADB and try again."),
     })
 }
 
@@ -318,6 +412,7 @@ struct SpawnStreams {
     child: tokio::process::Child,
     audio_state: AudioErrorState,
     startup: Arc<StartupMonitor>,
+    readers: Vec<tokio::task::JoinHandle<()>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -357,100 +452,151 @@ async fn spawn_scrcpy_streams(
         command.env("SCRCPY_SERVER_PATH", sp);
     }
     command.env("SDL_RENDER_VSYNC", if vsync { "1" } else { "0" });
-    command.stdout(Stdio::piped());
-    command.stderr(Stdio::piped());
+    command
+        .kill_on_drop(true)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
 
     let mut child = command.spawn().map_err(|e| e.to_string())?;
     let stdout = child.stdout.take().ok_or("Failed to capture stdout")?;
     let stderr = child.stderr.take().ok_or("Failed to capture stderr")?;
     let audio_state = AudioErrorState::default();
     let startup = Arc::new(StartupMonitor::default());
-    spawn_log_reader(
-        stdout,
-        Arc::clone(state),
-        device.to_string(),
-        generation,
-        None,
-        Arc::clone(&startup),
-    );
-    spawn_log_reader(
-        stderr,
-        Arc::clone(state),
-        device.to_string(),
-        generation,
-        Some(audio_state.clone()),
-        Arc::clone(&startup),
-    );
+    let readers = vec![
+        spawn_log_reader(
+            stdout,
+            Arc::clone(state),
+            device.to_string(),
+            generation,
+            None,
+            Arc::clone(&startup),
+        ),
+        spawn_log_reader(
+            stderr,
+            Arc::clone(state),
+            device.to_string(),
+            generation,
+            Some(audio_state.clone()),
+            Arc::clone(&startup),
+        ),
+    ];
     Ok(SpawnStreams {
         child,
         audio_state,
         startup,
+        readers,
     })
 }
 
 /// Buffers scrcpy's output for 100 ms so a burst of lines reaches the GUI as
-/// one log event. The stderr reader also watches for audio failures.
+/// one log event. Reads bounded chunks, decodes lossily (invalid UTF-8 cannot
+/// stop error classification) and caps both line and buffer sizes.
 fn spawn_log_reader<R>(
-    reader: R,
+    mut reader: R,
     state: Arc<ScrcpyState>,
     device: String,
     generation: u64,
     audio_state: Option<AudioErrorState>,
     startup: Arc<StartupMonitor>,
-) where
-    R: tokio::io::AsyncRead + Unpin + Send + 'static,
+) -> tokio::task::JoinHandle<()>
+where
+    R: AsyncRead + Unpin + Send + 'static,
 {
+    const MAX_LINE_BYTES: usize = 16 * 1024;
+    const MAX_BUFFERED_LINES: usize = 200;
+    const MAX_BUFFERED_BYTES: usize = 256 * 1024;
     tokio::spawn(async move {
-        let mut lines = BufReader::new(reader).lines();
         let mut buffer = Vec::new();
+        let mut buffered_bytes = 0usize;
+        let mut pending = Vec::new();
         let mut interval = tokio::time::interval(Duration::from_millis(100));
-        loop {
-            tokio::select! {
-                line_res = lines.next_line() => {
-                    match line_res {
-                        Ok(Some(line)) => {
-                            startup.observe_line(&line);
-                            if let Some(state) = &audio_state {
-                                if is_audio_capture_error(&line) {
-                                    state.note_capture();
-                                } else if is_audio_codec_error(&line) {
-                                    state.note_codec();
-                                }
-                            }
-                            if let Some(filtered) =
-                                openscrcpy_core::logs::filter_scrcpy_output_line(&line)
-                            {
-                                buffer.push(filtered);
-                            }
-                        }
-                        Ok(None) => break,
-                        Err(_) => break,
-                    }
-                }
-                _ = interval.tick() => {
-                    if !buffer.is_empty() {
-                        let text = buffer.join("\n");
-                        with_current_session_generation(&state, &device, generation, || {
-                            state.events.log(text);
-                        });
-                        buffer.clear();
-                    }
-                }
+        let mut read_buf = [0u8; 4096];
+        let flush = |buffer: &mut Vec<String>, buffered_bytes: &mut usize| {
+            if buffer.is_empty() {
+                return;
             }
-        }
-        if !buffer.is_empty() {
             let text = buffer.join("\n");
+            buffer.clear();
+            *buffered_bytes = 0;
             with_current_session_generation(&state, &device, generation, || {
                 state.events.log(text);
             });
+        };
+        let process_line = |raw: &[u8], buffer: &mut Vec<String>, buffered_bytes: &mut usize| {
+            let line = String::from_utf8_lossy(raw);
+            let line = line.trim_end_matches('\r').to_string();
+            startup.observe_line(&line);
+            if let Some(audio_state) = &audio_state {
+                if is_audio_capture_error(&line) {
+                    audio_state.note_capture();
+                } else if is_audio_codec_error(&line) {
+                    audio_state.note_codec();
+                }
+            }
+            if let Some(filtered) = openscrcpy_core::logs::filter_scrcpy_output_line(&line) {
+                if buffer.len() >= MAX_BUFFERED_LINES
+                    || buffered_bytes.saturating_add(filtered.len()) > MAX_BUFFERED_BYTES
+                {
+                    flush(buffer, buffered_bytes);
+                }
+                *buffered_bytes += filtered.len();
+                buffer.push(filtered);
+            }
+        };
+        loop {
+            tokio::select! {
+                read = reader.read(&mut read_buf) => {
+                    match read {
+                        Ok(0) => {
+                            if !pending.is_empty() {
+                                process_line(&pending, &mut buffer, &mut buffered_bytes);
+                                pending.clear();
+                            }
+                            flush(&mut buffer, &mut buffered_bytes);
+                            break;
+                        }
+                        Ok(read) => {
+                            pending.extend_from_slice(&read_buf[..read]);
+                            loop {
+                                let Some(pos) = pending.iter().position(|&b| b == b'\n') else {
+                                    if pending.len() > MAX_LINE_BYTES {
+                                        let chunk: Vec<u8> = pending.drain(..MAX_LINE_BYTES).collect();
+                                        process_line(&chunk, &mut buffer, &mut buffered_bytes);
+                                    }
+                                    break;
+                                };
+                                let line: Vec<u8> = pending.drain(..=pos).collect();
+                                let line = &line[..line.len().saturating_sub(1)];
+                                let line = if line.len() > MAX_LINE_BYTES {
+                                    &line[..MAX_LINE_BYTES]
+                                } else {
+                                    line
+                                };
+                                process_line(line, &mut buffer, &mut buffered_bytes);
+                            }
+                        }
+                        Err(_) => {
+                            if !pending.is_empty() {
+                                process_line(&pending, &mut buffer, &mut buffered_bytes);
+                            }
+                            flush(&mut buffer, &mut buffered_bytes);
+                            break;
+                        }
+                    }
+                }
+                _ = interval.tick() => flush(&mut buffer, &mut buffered_bytes),
+            }
         }
-    });
+    })
 }
 
 struct SessionRuntime {
     child: tokio::process::Child,
     audio_state: AudioErrorState,
     startup: Arc<StartupMonitor>,
+    readers: Vec<tokio::task::JoinHandle<()>>,
+    window_samples: Arc<std::sync::Mutex<WindowPositionSamples>>,
     startup_retries: u32,
     pid: Arc<AtomicU32>,
     #[cfg(target_os = "linux")]
@@ -508,6 +654,7 @@ async fn respawn_session_child(
         child: mut new_child,
         audio_state: new_state,
         startup: new_startup,
+        readers: new_readers,
     } = match spawned {
         Ok(spawned) => spawned,
         Err(error) => {
@@ -528,6 +675,10 @@ async fn respawn_session_child(
         return Err(outcome);
     }
 
+    for reader in runtime.readers.drain(..) {
+        reader.abort();
+    }
+    runtime.readers = new_readers;
     let new_pid = new_child.id().unwrap_or(0);
     #[cfg(target_os = "linux")]
     if ctx.track_position {
@@ -703,23 +854,29 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
         token
     };
 
+    if let Err(error) = wait_for_stopping_device(state, &config.device).await {
+        release_starting_device(state, &config.device, &start_token);
+        return Err(error);
+    }
+
     let video_dir = Some(state.paths.video_dir.to_string_lossy().to_string());
     let exe_path = get_binary_path("scrcpy", config.scrcpy_path.clone());
     let adb_exe_path = get_binary_path("adb", config.scrcpy_path.clone());
 
-    let device_ready = wait_for_adb_device_online(&adb_exe_path, &config.device).await;
+    let device_ready =
+        wait_for_adb_device_online(&adb_exe_path, &config.device, &start_token).await;
     if start_is_cancelled(&start_token) {
-        release_starting_device(state, &config.device);
+        release_starting_device(state, &config.device, &start_token);
         return Ok(());
     }
     if let Err(error) = device_ready {
-        release_starting_device(state, &config.device);
+        release_starting_device(state, &config.device, &start_token);
         return Err(error);
     }
 
     let capabilities = capabilities::detect(&exe_path).await;
     if start_is_cancelled(&start_token) {
-        release_starting_device(state, &config.device);
+        release_starting_device(state, &config.device, &start_token);
         return Ok(());
     }
 
@@ -732,23 +889,23 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
         None
     };
     if start_is_cancelled(&start_token) {
-        release_starting_device(state, &config.device);
+        release_starting_device(state, &config.device, &start_token);
         return Ok(());
     }
     if let Err(error) = apply_android_mode_gate(&config, android_sdk) {
-        release_starting_device(state, &config.device);
+        release_starting_device(state, &config.device, &start_token);
         return Err(error);
     }
     match apply_android_audio_gate(&mut config, android_sdk) {
         Ok(Some(message)) => state.events.log(message),
         Ok(None) => {}
         Err(error) => {
-            release_starting_device(state, &config.device);
+            release_starting_device(state, &config.device, &start_token);
             return Err(error);
         }
     }
     if let Err(error) = ensure_mode_supported(&config, &capabilities) {
-        release_starting_device(state, &config.device);
+        release_starting_device(state, &config.device, &start_token);
         return Err(error);
     }
     if let Some(message) = normalize_mic_source(&mut config, &capabilities) {
@@ -826,15 +983,34 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
     ));
 
     if start_is_cancelled(&start_token) {
-        release_starting_device(state, &config.device);
+        release_starting_device(state, &config.device, &start_token);
         return Ok(());
     }
 
-    let existing_to_replace = state
-        .sessions
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(&config.device);
+    let requested_for_position: Option<(i32, i32)> = match (config.window_x, config.window_y) {
+        (Some(x), Some(y)) => Some((x, y)),
+        _ => None,
+    };
+    let existing_to_replace = {
+        let mut sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let existing = sessions.remove(&config.device);
+        if let Some(handle) = &existing {
+            let mut stopping = state
+                .stopping_devices
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            stopping.insert(
+                config.device.clone(),
+                StoppingSession {
+                    generation: handle.generation,
+                    pid: Arc::clone(&handle.pid),
+                    done: Arc::clone(&handle.done),
+                },
+            );
+            let _ = handle;
+        }
+        existing
+    };
     let replacement_pending = existing_to_replace.is_some();
     if let Some(existing) = existing_to_replace {
         state
@@ -857,44 +1033,38 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
         } else {
             None
         };
+        let samples = *existing
+            .window_samples
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let stop_request = StopRequest {
-            position: captured_position,
+            position: captured_position.or(samples.last),
         };
         let _ = existing.stop.send(stop_request);
         if timeout(Duration::from_secs(5), notified).await.is_err() {
-            let remaining_pid = existing.pid.load(Ordering::Relaxed);
-            if remaining_pid != 0 {
-                window::force_kill_pid(remaining_pid);
-            }
-            if timeout(Duration::from_secs(2), existing.done.notified())
-                .await
-                .is_err()
-            {
-                let error =
-                    "The previous session did not stop in time; refusing to start a duplicate."
-                        .to_string();
-                emit_start_failure_payloads(state, &config.device, &error);
-                release_starting_device(state, &config.device);
-                return Err(error);
-            }
+            // Never kill by cached PID; the monitor owns the child and
+            // `kill_on_drop` terminates it if the runtime shuts down.
+            let error = "The previous session did not stop in time; refusing to start a duplicate."
+                .to_string();
+            emit_start_failure_payloads(state, &config.device, &error);
+            release_starting_device(state, &config.device, &start_token);
+            return Err(error);
         }
+        remove_stopping_if_matches(state, &config.device, existing.generation);
         // The old generation was superseded before the stop request, so its
         // final status/window event is intentionally suppressed. Persist the
-        // fresh position captured just above instead of losing it.
-        if let Some((x, y)) = captured_position {
+        // fresh position (or the last known sample) with decoration correction.
+        if let Some(pos) = captured_position.or(samples.last) {
+            let (x, y) = resolve_window_pos_to_persist(requested_for_position, samples.first, pos);
             state.events.window_pos(&config.device, x, y);
         }
     }
 
     if start_is_cancelled(&start_token) {
         if replacement_pending {
-            emit_start_failure_payloads(
-                state,
-                &config.device,
-                "The replacement session was cancelled.",
-            );
+            state.events.log("[SYSTEM] Session start cancelled.");
         }
-        release_starting_device(state, &config.device);
+        release_starting_device(state, &config.device, &start_token);
         return Ok(());
     }
 
@@ -911,13 +1081,9 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
     }
     if start_is_cancelled(&start_token) {
         if replacement_pending {
-            emit_start_failure_payloads(
-                state,
-                &config.device,
-                "The replacement session was cancelled.",
-            );
+            state.events.log("[SYSTEM] Session start cancelled.");
         }
-        release_starting_device(state, &config.device);
+        release_starting_device(state, &config.device, &start_token);
         return Ok(());
     }
 
@@ -965,13 +1131,9 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
             mic::release_mic_sink(state).await;
         }
         if replacement_pending {
-            emit_start_failure_payloads(
-                state,
-                &config.device,
-                "The replacement session was cancelled.",
-            );
+            state.events.log("[SYSTEM] Session start cancelled.");
         }
-        release_starting_device(state, &config.device);
+        release_starting_device(state, &config.device, &start_token);
         return Ok(());
     }
 
@@ -999,6 +1161,7 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
         mut child,
         audio_state,
         startup,
+        readers,
     } = match spawned {
         Ok(spawned) => spawned,
         Err(error) => {
@@ -1018,13 +1181,13 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
                         "The replacement session was cancelled.",
                     );
                 }
-                release_starting_device(state, &config.device);
+                release_starting_device(state, &config.device, &start_token);
                 return Ok(());
             }
             with_current_session_generation(state, &config.device, session_generation, || {
                 emit_start_failure_payloads(state, &config.device, &error);
             });
-            release_starting_device(state, &config.device);
+            release_starting_device(state, &config.device, &start_token);
             return Err(error);
         }
     };
@@ -1035,6 +1198,7 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
     let track_position = tracks_window_position(&config);
     let session_pid = Arc::new(AtomicU32::new(initial_scrcpy_pid));
     let session_done = Arc::new(Notify::new());
+    let window_samples = Arc::new(std::sync::Mutex::new(WindowPositionSamples::default()));
     let (stop_tx, stop_rx) = oneshot::channel();
     let handle = SessionHandle {
         generation: session_generation,
@@ -1042,6 +1206,7 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
         pid: session_pid.clone(),
         stop: stop_tx,
         done: session_done.clone(),
+        window_samples: Arc::clone(&window_samples),
     };
     if !try_register_session(state, &config.device, &start_token, handle) {
         let _ = window::terminate_child(&mut child, Duration::from_secs(2)).await;
@@ -1054,11 +1219,7 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
             mic::release_mic_sink(state).await;
         }
         if replacement_pending {
-            emit_start_failure_payloads(
-                state,
-                &config.device,
-                "The replacement session was cancelled.",
-            );
+            state.events.log("[SYSTEM] Session start cancelled.");
         }
         log_for_current_generation(
             state,
@@ -1125,8 +1286,10 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
             child,
             audio_state,
             startup,
+            readers,
             startup_retries: 0,
             pid: session_pid.clone(),
+            window_samples: Arc::clone(&window_samples),
             #[cfg(target_os = "linux")]
             tracked_pid: (track_position && initial_scrcpy_pid != 0).then_some(initial_scrcpy_pid),
             first_window_pos: None,
@@ -1236,9 +1399,12 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
                             break;
                         }
                         RetryOutcome::Failed(error) => {
-                            state_mon
-                                .events
-                                .log(format!("[SYSTEM] Failed to spawn audio retry: {}", error));
+                            log_for_current_generation(
+                                &state_mon,
+                                &device_mon,
+                                session_generation,
+                                format!("[SYSTEM] Failed to spawn audio retry: {}", error),
+                            );
                             emit_audio_status(&state_mon, &device_mon, session_generation, "error");
                             emit_window_pos_and_stop(
                                 &state_mon,
@@ -1256,9 +1422,10 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
                     }
                 } else if !runtime.codec_terminal_reported {
                     runtime.codec_terminal_reported = true;
-                    state_mon
-                        .events
-                        .log(codec_failure_message(should_auto_fallback).to_string());
+                    state_mon.events.log(
+                        codec_failure_message(should_auto_fallback, &config_mon.session_mode)
+                            .to_string(),
+                    );
                     emit_audio_status(&state_mon, &device_mon, session_generation, "error");
                 }
             }
@@ -1269,8 +1436,14 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
             {
                 if runtime.first_window_pos.is_none() {
                     runtime.first_window_pos = Some(pos);
+                    if let Ok(mut samples) = runtime.window_samples.lock() {
+                        samples.first = Some(pos);
+                    }
                 }
                 runtime.last_window_pos = Some(pos);
+                if let Ok(mut samples) = runtime.window_samples.lock() {
+                    samples.last = Some(pos);
+                }
             }
 
             let outcome = match runtime.child.try_wait() {
@@ -1290,6 +1463,11 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
 
             match outcome {
                 AttemptOutcome::WaitError(error) => {
+                    let _ =
+                        window::terminate_child(&mut runtime.child, Duration::from_secs(2)).await;
+                    for reader in runtime.readers.drain(..) {
+                        reader.abort();
+                    }
                     log_for_current_generation(
                         &state_mon,
                         &device_mon,
@@ -1314,7 +1492,36 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
                     description,
                     success,
                 } => {
-                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    for reader in runtime.readers.drain(..) {
+                        let _ = timeout(Duration::from_millis(500), reader).await;
+                    }
+                    match stop_rx.try_recv() {
+                        Ok(request) => {
+                            stop_session_runtime(
+                                &mut runtime,
+                                &state_mon,
+                                &device_mon,
+                                session_generation,
+                                requested_pos,
+                                request.position,
+                            )
+                            .await;
+                            break;
+                        }
+                        Err(oneshot::error::TryRecvError::Closed) => {
+                            stop_session_runtime(
+                                &mut runtime,
+                                &state_mon,
+                                &device_mon,
+                                session_generation,
+                                requested_pos,
+                                None,
+                            )
+                            .await;
+                            break;
+                        }
+                        Err(oneshot::error::TryRecvError::Empty) => {}
+                    }
 
                     let capture_failed = runtime.audio_state.capture_failed();
                     let codec_failed = runtime.audio_state.codec_failed();
@@ -1513,7 +1720,11 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
                                 &state_mon,
                                 &device_mon,
                                 session_generation,
-                                codec_failure_message(should_auto_fallback).to_string(),
+                                codec_failure_message(
+                                    should_auto_fallback,
+                                    &config_mon.session_mode,
+                                )
+                                .to_string(),
                             );
                         }
                         emit_audio_status(&state_mon, &device_mon, session_generation, "error");
@@ -1547,14 +1758,12 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
                 sessions.remove(&device_mon);
             }
         }
+        for reader in runtime.readers.drain(..) {
+            reader.abort();
+        }
         let _final_pid = runtime.pid.swap(0, Ordering::Relaxed);
         #[cfg(target_os = "linux")]
         let final_tracked_pid = runtime.tracked_pid.take();
-        // The child is already reaped and the PID is cleared above. Publish
-        // completion before optional audio/compositor cleanup so stop_scrcpy
-        // cannot time out and force-kill a stale (possibly recycled) PID while
-        // pactl or KWin D-Bus calls are still finishing.
-        session_done.notify_one();
         #[cfg(target_os = "linux")]
         if uses_mic_default_source {
             mic::release_default_mic_source(&state_mon).await;
@@ -1569,6 +1778,8 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
                 kwin::stop_tracking(pid);
             }));
         }
+        remove_stopping_if_matches(&state_mon, &device_mon, session_generation);
+        session_done.notify_one();
     });
 
     Ok(())
@@ -1584,6 +1795,7 @@ pub async fn stop_scrcpy(state: &ScrcpyState, device: &str) -> Result<(), String
     let Some(handle) = handle else {
         return Ok(());
     };
+    let generation = handle.generation;
     let SessionHandle {
         pid,
         stop,
@@ -1600,24 +1812,21 @@ pub async fn stop_scrcpy(state: &ScrcpyState, device: &str) -> Result<(), String
     let stop_request = StopRequest { position };
     let notified = done.notified();
     let _ = stop.send(stop_request);
-    match timeout(Duration::from_secs(5), notified).await {
-        Ok(_) => Ok(()),
-        Err(_) => {
-            // Re-read the atomic: the monitor zeroes it as soon as the child is
-            // reaped, before slow audio cleanup. Never kill the cached PID if
-            // the child is already gone (it may have been recycled).
-            let current_pid = pid.load(Ordering::Relaxed);
-            if current_pid != 0 {
-                window::force_kill_pid(current_pid);
-            }
-            Err("session did not stop within 5s".to_string())
+    match timeout(Duration::from_secs(10), notified).await {
+        Ok(_) => {
+            remove_stopping_if_matches(state, device, generation);
+            Ok(())
         }
+        Err(_) => Err("session did not stop within 10s".to_string()),
     }
 }
 
 /// App exit teardown: kill every registered child and unload the mic sink, so
 /// closing the app cannot leave audio or a mirror running in the background.
 pub fn teardown_sessions(state: &ScrcpyState) {
+    if state.teardown_complete.swap(true, Ordering::SeqCst) {
+        return;
+    }
     // Cancel any start task still preparing a child before draining active
     // sessions, so it aborts at its next checkpoint instead of registering a
     // new session after teardown.
@@ -1644,15 +1853,20 @@ pub fn teardown_sessions(state: &ScrcpyState) {
             }
         }
         let _ = handle.stop.send(StopRequest { position: None });
-        let pid = handle.pid.swap(0, Ordering::Relaxed);
-        if pid != 0 {
-            window::force_kill_pid(pid);
-        }
+        handle.pid.store(0, Ordering::Relaxed);
     }
+    // Stopping/replacement markers own children via their monitor tasks;
+    // `kill_on_drop` terminates them when the runtime shuts down. Clear the
+    // markers so no stale stopping state survives teardown.
+    state
+        .stopping_devices
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
     #[cfg(target_os = "linux")]
     {
         mic::restore_default_source_sync(state);
-        mic::teardown_mic_sink();
+        mic::teardown_mic_sink(state);
     }
 }
 
@@ -1691,6 +1905,7 @@ mod tests {
             pid: Arc::new(AtomicU32::new(0)),
             stop,
             done: Arc::new(Notify::new()),
+            window_samples: Arc::new(std::sync::Mutex::new(WindowPositionSamples::default())),
         };
         state
             .sessions
@@ -1720,6 +1935,7 @@ mod tests {
             pid: Arc::new(AtomicU32::new(0)),
             stop,
             done: Arc::new(Notify::new()),
+            window_samples: Arc::new(std::sync::Mutex::new(WindowPositionSamples::default())),
         };
         assert!(!try_register_session(&state, "device1", &token, handle));
         assert!(state.sessions.lock().unwrap().get("device1").is_none());
@@ -1760,6 +1976,7 @@ mod tests {
                 pid: Arc::new(AtomicU32::new(1)),
                 stop,
                 done: Arc::new(Notify::new()),
+                window_samples: Arc::new(std::sync::Mutex::new(WindowPositionSamples::default())),
             },
         );
         assert!(session_alive(&state, "device1", generation));

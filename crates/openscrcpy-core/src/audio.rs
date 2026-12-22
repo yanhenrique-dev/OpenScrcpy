@@ -31,8 +31,14 @@ pub fn codec_failure_is_terminal(
     !should_auto_fallback || chain_index >= chain.len()
 }
 
-pub fn codec_failure_message(should_auto_fallback: bool) -> &'static str {
-    if should_auto_fallback {
+pub fn codec_failure_message(should_auto_fallback: bool, session_mode: &str) -> &'static str {
+    if session_mode == "mic" {
+        if should_auto_fallback {
+            "[SYSTEM] No compatible microphone codec found. Try Opus or AAC, or update scrcpy."
+        } else {
+            "[SYSTEM] The selected microphone codec failed. Switch between Opus and AAC."
+        }
+    } else if should_auto_fallback {
         "[SYSTEM] No compatible audio codec found. Consider disabling audio forwarding."
     } else {
         "[SYSTEM] The selected audio codec failed. Choose Automatic or another codec."
@@ -71,7 +77,8 @@ pub fn is_audio_capture_error(text: &str) -> bool {
         || lower.contains("failed to capture audio")
         || lower.contains("could not capture audio")
         || lower.contains("audio capture is not supported")
-        || (lower.contains("demuxer 'audio'") && lower.contains("disabled"))
+        || (lower.contains("demuxer 'audio'")
+            && lower.contains("stream explicitly disabled by the device"))
         || (lower.contains("audio") && lower.contains("foreground") && lower.contains("unlocked"))
 }
 
@@ -120,6 +127,12 @@ mod tests {
         assert!(is_audio_capture_error("audio capture failed"));
         assert!(!is_audio_capture_error(
             "[server] DEBUG: Failed to start audio capture, retrying..."
+        ));
+        assert!(!is_audio_capture_error(
+            "WARN: Demuxer 'audio': stream disabled due to connection error"
+        ));
+        assert!(!is_audio_capture_error(
+            "ERROR: Demuxer 'audio': stream disabled due to unsupported codec"
         ));
     }
 

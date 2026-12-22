@@ -14,7 +14,18 @@ pub const SESSION_GRACE_MS: u64 = 15_000;
 pub fn clean_text(value: &str, limit: usize) -> String {
     let replaced: String = value
         .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| {
+            let bidi_or_format = c.is_control()
+                || matches!(
+                    c,
+                    '\u{200B}'..='\u{200F}'
+                        | '\u{202A}'..='\u{202E}'
+                        | '\u{2060}'..='\u{2069}'
+                        | '\u{061C}'
+                        | '\u{FEFF}'
+                );
+            if bidi_or_format { ' ' } else { c }
+        })
         .collect();
     let collapsed = replaced.split_whitespace().collect::<Vec<_>>().join(" ");
     collapsed.chars().take(limit).collect()
@@ -139,10 +150,10 @@ impl NotificationService {
             Notification::DeviceRemoved => {
                 // Unplugging a mirrored device already produced a session
                 // ended notification; do not repeat the same event twice.
-                if ctx
-                    .now_ms
-                    .saturating_sub(self.session_ended_at.get(device_key).copied().unwrap_or(0))
-                    < SESSION_GRACE_MS
+                if self
+                    .session_ended_at
+                    .get(device_key)
+                    .is_some_and(|ended_at| ctx.now_ms.saturating_sub(*ended_at) < SESSION_GRACE_MS)
                 {
                     return false;
                 }
@@ -170,16 +181,13 @@ impl NotificationService {
         if !force && !ctx.in_background {
             return false;
         }
-        if notification == Notification::SessionEnded {
-            // Remember when a session ended even if this notification was
-            // deduplicated, so the following DeviceRemoved is still suppressed
-            // by the grace period.
-            self.session_ended_at
-                .insert(device_key.to_string(), ctx.now_ms);
-        }
         if let Some(previous) = self.last_sent.get(&key)
             && ctx.now_ms.saturating_sub(*previous) < DEDUP_MS
         {
+            if notification == Notification::SessionEnded {
+                self.session_ended_at
+                    .insert(device_key.to_string(), ctx.now_ms);
+            }
             return false;
         }
         let title = clean_text(&title, 80);
@@ -381,5 +389,49 @@ mod tests {
         assert_eq!(clean_text("  a\nb\tc  ", 20), "a b c");
         assert_eq!(clean_text(&"x".repeat(200), 10).chars().count(), 10);
         assert_eq!(clean_text("a\u{0000}b", 20), "a b");
+    }
+    #[test]
+    fn clean_text_strips_bidi_and_format_controls() {
+        assert_eq!(clean_text("safe\u{202E}txet\u{2066}ok", 50), "safe txet ok");
+        assert_eq!(clean_text("a\u{200B}b\u{061C}c", 50), "a b c");
+    }
+
+    #[test]
+    fn failed_session_end_does_not_start_grace_period() {
+        let backend = Arc::new(MockBackend::default());
+        let mut service = NotificationService::new(backend.clone());
+        let i18n = I18n::new(Locale::En);
+        *backend.fail.lock().unwrap() = true;
+        assert!(!service.notify(
+            Notification::SessionEnded,
+            "phone",
+            "",
+            &i18n,
+            ctx(true, true, 1_000_000)
+        ));
+        *backend.fail.lock().unwrap() = false;
+        assert!(service.notify_labeled(
+            Notification::DeviceRemoved,
+            "phone",
+            "Phone",
+            "",
+            &i18n,
+            ctx(true, true, 1_000_100)
+        ));
+    }
+
+    #[test]
+    fn grace_period_does_not_treat_missing_entry_as_timestamp_zero() {
+        let backend = Arc::new(MockBackend::default());
+        let mut service = NotificationService::new(backend.clone());
+        let i18n = I18n::new(Locale::En);
+        assert!(service.notify_labeled(
+            Notification::DeviceRemoved,
+            "phone",
+            "Phone",
+            "",
+            &i18n,
+            ctx(true, true, 5)
+        ));
     }
 }

@@ -48,7 +48,7 @@ mod platform {
     pub struct GlobalShortcuts;
 
     pub fn register(_state: std::sync::Arc<super::ScrcpyState>) -> Result<GlobalShortcuts, String> {
-        Ok(GlobalShortcuts)
+        Err("global shortcuts are not implemented on this platform".to_string())
     }
 }
 

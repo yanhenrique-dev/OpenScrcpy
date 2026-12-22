@@ -20,7 +20,7 @@ pub const DISPLAY_POWER_QUERY_TIMEOUT_SECS: u64 = 3;
 pub const ADB_WAKE_TIMEOUT_SECS: u64 = 5;
 pub const DISPLAY_WAKE_SETTLE_TIMEOUT_SECS: u64 = 3;
 pub const DISPLAY_WAKE_POLL_INTERVAL_MS: u64 = 150;
-pub const MIN_AUDIO_ANDROID_SDK: u32 = 30;
+pub const MIN_AUDIO_ANDROID_SDK: u32 = crate::device_caps::MIN_AUDIO_ANDROID_SDK;
 /// Extra client-side audio buffering for wireless sessions: Wi-Fi jitter at
 /// scrcpy's 50 ms default causes audio underruns/glitches.
 pub const WIRELESS_AUDIO_BUFFER_MS: u32 = 200;
@@ -178,7 +178,15 @@ pub fn session_mode_label(mode: &str) -> &'static str {
 }
 
 pub fn is_wireless_device(device: &str) -> bool {
-    device.contains('.') || device.contains(':')
+    crate::models::is_wireless_serial(device)
+}
+
+fn has_camera_aspect_ratio(config: &ScrcpyConfig) -> bool {
+    config
+        .camera_ar
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|ar| !ar.is_empty() && ar != "0")
 }
 
 pub fn parse_android_sdk(text: &str) -> Option<u32> {
@@ -256,6 +264,12 @@ pub fn apply_android_audio_gate(
                 sdk
             ));
         }
+        if config.require_audio.unwrap_or(false) {
+            return Err(format!(
+                "Audio is required but Android SDK {} does not support audio forwarding (Android 11+ required).",
+                sdk
+            ));
+        }
         config.audio_enabled = Some(false);
         return Ok(Some(format!(
             "[AUDIO] Android SDK {} does not support audio forwarding (Android 11+ required); starting without audio.",
@@ -314,7 +328,15 @@ pub fn apply_android_mode_gate(config: &ScrcpyConfig, sdk: Option<u32>) -> Resul
 /// does not have. Cosmetic flags are filtered separately with a warning.
 pub fn ensure_mode_supported(config: &ScrcpyConfig, caps: &Capabilities) -> Result<(), String> {
     let mut required: Vec<&str> = match config.session_mode.as_str() {
-        "camera" => vec!["video-source", "camera-size"],
+        "camera" => {
+            let mut flags = vec!["video-source"];
+            if has_camera_aspect_ratio(config) {
+                flags.push("camera-ar");
+            } else {
+                flags.push("camera-size");
+            }
+            flags
+        }
         "mic" => vec!["no-window", "no-video", "audio-source"],
         "desktop" => vec!["new-display"],
         _ => Vec::new(),
@@ -669,7 +691,15 @@ pub fn build_scrcpy_args(
                 args.push(format!("--camera-facing={}", facing));
             }
 
-            if let Some(res) = &config.res {
+            let camera_ar = config
+                .camera_ar
+                .as_deref()
+                .map(str::trim)
+                .filter(|ar| !ar.is_empty() && *ar != "0");
+            if let Some(ar) = camera_ar {
+                // scrcpy rejects --camera-size together with --camera-ar.
+                args.push(format!("--camera-ar={}", ar));
+            } else if let Some(res) = &config.res {
                 if res != "0" {
                     let camera_size = match res.as_str() {
                         "3840" => "3840x2160",
@@ -687,12 +717,6 @@ pub fn build_scrcpy_args(
                 }
             } else {
                 args.push("--camera-size=1920x1080".to_string());
-            }
-
-            if let Some(ar) = &config.camera_ar
-                && ar != "0"
-            {
-                args.push(format!("--camera-ar={}", ar));
             }
             if let Some(chs) = config.camera_high_speed
                 && chs
@@ -752,10 +776,18 @@ pub fn build_scrcpy_args(
             && rec
         {
             let mut path = config.record_path.clone().unwrap_or_default();
-            if path.trim().is_empty() {
-                path = video_dir_fallback.unwrap_or_else(|| ".".to_string());
-            }
-            let safe_device = sanitize_filename_component(&config.device);
+            let trimmed_path = path.trim();
+            path = if trimmed_path.is_empty() {
+                video_dir_fallback.unwrap_or_else(|| ".".to_string())
+            } else {
+                trimmed_path.to_string()
+            };
+            // Keep room for the timestamp/extension and avoid NAME_MAX on
+            // long device serials accepted by validation.
+            let safe_device: String = sanitize_filename_component(&config.device)
+                .chars()
+                .take(80)
+                .collect();
             let filename = format!(
                 "scrcpy_{}_{}.mkv",
                 safe_device,
@@ -829,7 +861,9 @@ pub fn with_current_generation(
     generation: u64,
     action: impl FnOnce(),
 ) -> bool {
-    let generations = generations.lock().unwrap_or_else(|e| e.into_inner());
+    let generations = generations
+        .lock()
+        .expect("session generation lock poisoned");
     if !session_generation_is_current(&generations, device, generation) {
         return false;
     }

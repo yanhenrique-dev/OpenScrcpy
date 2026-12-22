@@ -297,6 +297,23 @@ pub fn normalize_config_value(value: &Value) -> ScrcpyConfig {
     if !SESSION_MODES.contains(&config.session_mode.as_str()) {
         config.session_mode = "mirror".to_string();
     }
+    if !config.device.is_empty() && validate::device(&config.device).is_err() {
+        config.device.clear();
+    }
+    if let Some(path) = config.record_path.as_deref() {
+        let trimmed = path.trim();
+        config.record_path = Some(if validate::record_path(Some(trimmed)).is_ok() {
+            trimmed.to_string()
+        } else {
+            String::new()
+        });
+    }
+    if validate::window_coordinate(config.window_x).is_err() {
+        config.window_x = None;
+    }
+    if validate::window_coordinate(config.window_y).is_err() {
+        config.window_y = None;
+    }
     if !config
         .audio_codec
         .as_deref()
@@ -339,14 +356,12 @@ pub fn normalize_config_value(value: &Value) -> ScrcpyConfig {
     }
     if let Some(id) = config.camera_id.as_deref() {
         let trimmed = id.trim();
-        if !trimmed.is_empty() {
-            let valid = trimmed.len() <= 128
-                && trimmed
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':'));
-            config.camera_id = valid.then(|| trimmed.to_string());
-        } else {
+        if trimmed.is_empty() {
             config.camera_id = Some(String::new());
+        } else if validate::camera_id(Some(trimmed)).is_ok() {
+            config.camera_id = Some(trimmed.to_string());
+        } else {
+            config.camera_id = None;
         }
     }
     if !config

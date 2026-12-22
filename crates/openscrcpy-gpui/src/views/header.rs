@@ -71,6 +71,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> TitleBar
             .icon(IconName::FlaskConical)
             .selected(view.test_lab.open)
             .toggled(view.test_lab.open)
+            .aria_expanded(view.test_lab.open)
             .tooltip(test_lab_label.clone())
             .accessibility_label(test_lab_label)
             .on_click(cx.listener(|this, _, window, cx| {
@@ -97,12 +98,14 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> TitleBar
             .toggled(view.show_settings_menu)
             .tooltip(settings_label.clone())
             .accessibility_label(settings_label)
+            .aria_expanded(view.show_settings_menu)
+            .track_focus(&view.settings_button_focus)
             .on_click(cx.listener(|this, _, window, cx| {
                 this.show_settings_menu = !this.show_settings_menu;
                 if this.show_settings_menu {
                     this.settings_focus.focus(window, cx);
                 } else {
-                    this.focus_handle.focus(window, cx);
+                    this.settings_button_focus.focus(window, cx);
                 }
                 cx.notify();
             })),

@@ -39,12 +39,35 @@ impl SearchableListItem for SelectChoice {
     }
 
     fn matches(&self, query: &str) -> bool {
-        let query = query.trim().to_lowercase();
-        self.label.to_lowercase().contains(&query) || self.value.to_lowercase().contains(&query)
+        let query = fold_search(query.trim());
+        fold_search(&self.label).contains(&query) || fold_search(&self.value).contains(&query)
     }
 }
 
 pub type SelectState = Entity<ComboboxState<SearchableVec<SelectChoice>>>;
+
+/// Case- and diacritic-insensitive search folding for the locales shipped by
+/// OpenScrcpy (no extra Unicode dependency needed).
+fn fold_search(value: &str) -> String {
+    value
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ã' | 'ä' | 'å' | 'ā' => 'a',
+            'ç' => 'c',
+            'é' | 'è' | 'ê' | 'ë' | 'ē' => 'e',
+            'í' | 'ì' | 'î' | 'ï' | 'ī' => 'i',
+            'ñ' => 'n',
+            'ó' | 'ò' | 'ô' | 'õ' | 'ö' | 'ō' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' | 'ū' => 'u',
+            'ý' | 'ÿ' => 'y',
+            'æ' => 'a',
+            'œ' => 'o',
+            'ß' => 's',
+            other => other,
+        })
+        .collect()
+}
 
 /// Every configuration field that is edited through a combobox.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -411,6 +434,7 @@ pub fn options_for(view: &AppView, field: SelectField) -> Vec<(String, String)> 
 pub fn fallback_label(view: &AppView, field: SelectField, value: &str) -> String {
     match field {
         SelectField::VdPreset if value == "custom" => view.tr("controlPanel.custom"),
+        SelectField::MicBitrate => format!("{value} kbps"),
         _ => value.to_string(),
     }
 }

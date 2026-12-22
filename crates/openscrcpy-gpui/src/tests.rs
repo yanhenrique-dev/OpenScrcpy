@@ -324,7 +324,7 @@ fn alert_overlay_renders_and_closes(cx: &mut TestAppContext) {
         assert_eq!(window.find("alert-panel").label(), Some("Download Failed"));
         assert_eq!(
             window.find("alert-panel").role(),
-            Some(gpui_kit::Role::Dialog)
+            Some(gpui_kit::Role::AlertDialog)
         );
         assert!(window.try_find("alert-close").is_none());
         assert_eq!(window.find("alert-action").label(), Some("OK"));
@@ -372,7 +372,7 @@ fn sidebar_lists_devices_and_markup_switches_mode(cx: &mut TestAppContext) {
         );
         assert_eq!(
             window.find(("device-select", 0usize)).label(),
-            Some("Pixel 8")
+            Some("Pixel 8 — Live")
         );
         assert_eq!(
             window.find(("device-battery", 0usize)).label(),
@@ -609,6 +609,12 @@ fn desktop_panel_controls_and_all_capture_modes_render(cx: &mut TestAppContext) 
                 window.try_find(marker).is_some(),
                 "missing {marker} in {mode} mode"
             );
+            if mode == "camera" {
+                assert!(
+                    window.try_find("res-select").is_some(),
+                    "camera mode must expose the resolution selector"
+                );
+            }
         })
         .unwrap();
     }
@@ -817,9 +823,12 @@ fn update_progress_handles_unknown_size_and_cancel_action(cx: &mut TestAppContex
             };
             view.handle_app_update_progress(2 * 1024 * 1024, None, 4, cx);
             assert!(view.alert.message.contains("2.0"));
+            // Unknown total renders an indeterminate indicator, not 0%.
             assert_eq!(view.alert.progress, Some(0.0));
+            assert!(view.alert.progress_indeterminate);
             view.handle_app_update_progress(1024 * 1024, Some(4 * 1024 * 1024), 4, cx);
             assert_eq!(view.alert.progress, Some(25.0));
+            assert!(!view.alert.progress_indeterminate);
             assert!(view.alert.message.contains("25"));
             // Stale generations are ignored.
             view.alert.message = "Kept".into();
@@ -1499,10 +1508,12 @@ fn start_failure_notifies_the_device_that_failed(cx: &mut TestAppContext) {
             view.running_devices = vec!["other".into()];
             view.active_device = "other".into();
             view.is_starting = true;
+            let generation = view.start_request_generation;
             view.handle_messages(
                 vec![UiMessage::StartFinished {
                     device: "phone-serial".into(),
                     result: Err("boom".into()),
+                    generation,
                 }],
                 cx,
             );
@@ -1594,7 +1605,9 @@ fn device_list_error_clears_selection_and_probe_storm(cx: &mut TestAppContext) {
             );
             assert!(view.devices.is_empty());
             assert!(view.active_device.is_empty());
-            assert!(view.config.device.is_empty());
+            // Preserve the persisted preference so reconnecting the device
+            // restores it, but never keep a stale active selection.
+            assert_eq!(view.config.device, "device1");
             view.scrcpy_checked_once = true;
             view.ensure_device_capabilities();
             assert!(view.capabilities_in_flight.is_empty());
@@ -1996,6 +2009,7 @@ fn test_lab_renders_actions_and_consumes_backend_messages(cx: &mut TestAppContex
         assert!(view.read(cx).test_lab.loading);
 
         view.update(cx, |view, cx| {
+            let generation = view.test_lab.generation;
             view.handle_messages(
                 vec![UiMessage::TestLabState {
                     device: "emulator-5554".into(),
@@ -2004,6 +2018,7 @@ fn test_lab_renders_actions_and_consumes_backend_messages(cx: &mut TestAppContex
                         font_scale: 1.3,
                         ..DeviceToolState::default()
                     }),
+                    generation,
                 }],
                 cx,
             );
@@ -2019,12 +2034,14 @@ fn test_lab_renders_actions_and_consumes_backend_messages(cx: &mut TestAppContex
         assert!(view.read(cx).test_lab.busy);
 
         view.update(cx, |view, cx| {
+            let generation = view.test_lab.generation;
             view.handle_messages(
                 vec![UiMessage::TestLabDone {
                     device: "emulator-5554".into(),
                     action: "Dark mode".into(),
                     result: Ok(String::new()),
                     refresh: false,
+                    generation,
                 }],
                 cx,
             );
@@ -2048,6 +2065,7 @@ fn test_lab_renders_actions_and_consumes_backend_messages(cx: &mut TestAppContex
 
         view.update(cx, |view, cx| {
             view.test_lab.tab = crate::views::test_lab::TestLabTab::Accessibility;
+            let generation = view.test_lab.generation;
             view.handle_messages(
                 vec![UiMessage::TestLabAudit {
                     device: "emulator-5554".into(),
@@ -2055,6 +2073,7 @@ fn test_lab_renders_actions_and_consumes_backend_messages(cx: &mut TestAppContex
                         "Screen 411x914 dp @ 420 dpi: 2 TalkBack stops, 1 with problems.\n1. (silent) [1] 23x23 @ Button\n   ! No label"
                             .into(),
                     ),
+                    generation,
                 }],
                 cx,
             );
@@ -2203,6 +2222,36 @@ fn settings_menu_engine_status_aligns_with_section_title(cx: &mut TestAppContext
         let status = window.find("settings-engine-status").bounds();
         assert_eq!(status.origin.x, title.origin.x);
         assert_eq!(status.left(), title.left());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn log_filter_limits_visible_lines_and_per_line_copy_updates_state(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.logs.add("alpha entry", None);
+            view.logs.add("beta entry", None);
+            view.log_filter = "beta".into();
+            cx.notify();
+        });
+    });
+    let copied_id = cx.update(|cx| {
+        let view = view.read(cx);
+        let visible = view.visible_logs();
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].text, "beta entry");
+        let copy_summary: Vec<String> = visible.iter().map(|e| e.text.clone()).collect();
+        assert_eq!(copy_summary, vec!["beta entry"]);
+        visible[0].id
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("log-filter-input").is_some());
+        window.click(("log-copy-line", copied_id), cx);
+        window.render_frame(cx);
+        assert!(view.read(cx).log_copied);
     })
     .unwrap();
 }

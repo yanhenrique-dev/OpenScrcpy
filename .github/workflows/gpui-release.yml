@@ -22,8 +22,39 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  validate:
+    name: Validate release tag
+    runs-on: ubuntu-22.04
+    env:
+      RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify tag exists and is on main
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$RELEASE_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::release tag $RELEASE_TAG must look like vX.Y.Z"
+            exit 1
+          fi
+          git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+          git fetch --no-tags origin '+refs/tags/*:refs/tags/*'
+          if ! git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
+            echo "::error::release tag $RELEASE_TAG does not exist in refs/tags"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "refs/tags/$RELEASE_TAG" origin/main; then
+            echo "::error::release tag $RELEASE_TAG is not an ancestor of main"
+            exit 1
+          fi
+
   linux:
     name: Linux AppImage
+    needs: validate
     runs-on: ubuntu-22.04
     env:
       PKG_CONFIG_ALLOW_CROSS: 1
@@ -32,7 +63,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: refs/tags/${{ github.event.inputs.tag || github.ref_name }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -119,6 +150,7 @@ jobs:
 
   macos:
     name: macOS universal
+    needs: validate
     runs-on: macos-latest
     env:
       CARGO_TERM_COLOR: always
@@ -126,7 +158,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: refs/tags/${{ github.event.inputs.tag || github.ref_name }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -171,6 +203,7 @@ jobs:
 
   windows:
     name: Windows x64
+    needs: validate
     runs-on: windows-latest
     env:
       CARGO_TERM_COLOR: always
@@ -178,7 +211,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: refs/tags/${{ github.event.inputs.tag || github.ref_name }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -208,12 +241,15 @@ jobs:
       - name: Build release GPUI shell
         run: cargo build --release --locked -p openscrcpy-gpui
 
-      - name: Install NSIS
+      - name: Install NSIS 3.13.0
         shell: pwsh
         run: |
-          if (-not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
-            choco install nsis --no-progress -y
+          $nsis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          $version = if (Test-Path $nsis) { (& $nsis /VERSION) -join " " } else { "" }
+          if ($version -notmatch "3\.13\.0") {
+            choco install nsis --version=3.13.0 --force --no-progress -y
           }
+          & $nsis /VERSION | Select-String "3\.13\.0"
 
       - name: Package Windows zip and installer
         shell: bash
@@ -235,7 +271,7 @@ jobs:
 
   publish:
     name: Publish GitHub release
-    needs: [linux, macos, windows]
+    needs: [validate, linux, macos, windows]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -244,7 +280,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: refs/tags/${{ github.event.inputs.tag || github.ref_name }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -275,21 +311,20 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::release $RELEASE_TAG already exists; refusing to overwrite assets or move latest"
+            exit 1
+          fi
           VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           NOTES="docs/RELEASE_NOTES_${VERSION}.md"
-          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
-            gh release edit "$RELEASE_TAG" --latest --repo "$GITHUB_REPOSITORY"
-          elif [ -f "$NOTES" ]; then
+          if [ -f "$NOTES" ]; then
             gh release create "$RELEASE_TAG" dist/* \
               --repo "$GITHUB_REPOSITORY" \
               --title "OpenScrcpy ${RELEASE_TAG}" \
-              --notes-file "$NOTES" \
-              --latest
+              --notes-file "$NOTES"
           else
             gh release create "$RELEASE_TAG" dist/* \
               --repo "$GITHUB_REPOSITORY" \
               --title "OpenScrcpy ${RELEASE_TAG}" \
-              --generate-notes \
-              --latest
+              --generate-notes
           fi

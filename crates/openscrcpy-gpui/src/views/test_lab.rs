@@ -51,6 +51,9 @@ pub struct TestLabUi {
     pub status: Option<TestLabStatus>,
     pub report: Option<String>,
     pub network_profile: String,
+    pub pending_network_profile: Option<String>,
+    pub generation: u64,
+    pub report_scroll: ScrollHandle,
     pub type_input: Entity<InputState>,
     pub deep_link_input: Entity<InputState>,
     pub sms_input: Entity<InputState>,
@@ -65,7 +68,7 @@ impl TestLabUi {
         let link_placeholder = i18n.t("testLab.deepLinkPlaceholder");
         let sms_placeholder = i18n.t("testLab.smsPlaceholder");
         let gps_placeholder = i18n.t("testLab.gpsPlaceholder");
-        let battery_placeholder = i18n.t("testLab.batteryLabel");
+        let battery_placeholder = "0–100";
         let snapshot_placeholder = i18n.t("testLab.snapshotPlaceholder");
         let type_input = cx.new(|cx| InputState::new(window, cx).placeholder(type_placeholder));
         let deep_link_input =
@@ -93,6 +96,9 @@ impl TestLabUi {
             status: None,
             report: None,
             network_profile: "full".to_string(),
+            pending_network_profile: None,
+            generation: 0,
+            report_scroll: ScrollHandle::new(),
             type_input,
             deep_link_input,
             sms_input,
@@ -100,6 +106,28 @@ impl TestLabUi {
             battery_input,
             snapshot_input,
         }
+    }
+
+    pub fn refresh_placeholders(
+        &self,
+        i18n: &I18n,
+        window: &mut Window,
+        cx: &mut Context<AppView>,
+    ) {
+        for (input, key) in [
+            (&self.type_input, "testLab.typePlaceholder"),
+            (&self.deep_link_input, "testLab.deepLinkPlaceholder"),
+            (&self.sms_input, "testLab.smsPlaceholder"),
+            (&self.gps_input, "testLab.gpsPlaceholder"),
+            (&self.snapshot_input, "testLab.snapshotPlaceholder"),
+        ] {
+            let placeholder = i18n.t(key);
+            input.update(cx, |input, cx| {
+                input.set_placeholder(placeholder, window, cx)
+            });
+        }
+        self.battery_input
+            .update(cx, |input, cx| input.set_placeholder("0–100", window, cx));
     }
 
     pub fn reset_for_device(&mut self, device: &str) {
@@ -110,7 +138,10 @@ impl TestLabUi {
         self.state = DeviceToolState::default();
         self.status = None;
         self.report = None;
-        self.network_profile = "full".to_string();
+        self.pending_network_profile = None;
+        self.generation = self.generation.wrapping_add(1);
+        self.report_scroll
+            .set_offset(gpui_kit::point(px(0.), px(0.)));
     }
 }
 
@@ -186,14 +217,14 @@ impl AppView {
         }
     }
 
-    fn begin_test_lab_op(&mut self) -> Option<String> {
+    fn begin_test_lab_op(&mut self) -> Option<(String, u64)> {
         let device = self.test_lab_target()?;
         if self.test_lab.busy || self.test_lab.loading {
             return None;
         }
         self.test_lab.busy = true;
         self.test_lab.status = None;
-        Some(device)
+        Some((device, self.test_lab.generation))
     }
 
     pub fn open_test_lab(&mut self, cx: &mut Context<Self>) {
@@ -210,6 +241,8 @@ impl AppView {
         self.test_lab.open = false;
         self.test_lab.busy = false;
         self.test_lab.loading = false;
+        self.test_lab.pending_network_profile = None;
+        self.test_lab.generation = self.test_lab.generation.wrapping_add(1);
         cx.notify();
     }
 
@@ -220,18 +253,23 @@ impl AppView {
         }
         self.test_lab.device = device.clone();
         self.test_lab.loading = true;
+        let generation = self.test_lab.generation;
         let tx = self.ui_tx.clone();
         let rt = self.rt.clone();
         let path = self.custom_path();
         rt.spawn(async move {
             let result = device_tools::read_state(&device, path).await;
-            let _ = tx.send(UiMessage::TestLabState { device, result });
+            let _ = tx.send(UiMessage::TestLabState {
+                device,
+                result,
+                generation,
+            });
         });
         cx.notify();
     }
 
     pub fn test_lab_toggle(&mut self, toggle: ToolToggle, enabled: bool, cx: &mut Context<Self>) {
-        let Some(device) = self.begin_test_lab_op() else {
+        let Some((device, generation)) = self.begin_test_lab_op() else {
             return;
         };
         let action = self.tr(toggle_label_key(toggle));
@@ -242,6 +280,7 @@ impl AppView {
             let result = device_tools::apply_toggle(&device, toggle, enabled, path).await;
             let _ = tx.send(UiMessage::TestLabDone {
                 device,
+                generation,
                 action,
                 result,
                 refresh: true,
@@ -256,7 +295,7 @@ impl AppView {
         if (target - current).abs() < 0.001 {
             return;
         }
-        let Some(device) = self.begin_test_lab_op() else {
+        let Some((device, generation)) = self.begin_test_lab_op() else {
             return;
         };
         let action = self.tr("testLab.fontScale");
@@ -267,6 +306,7 @@ impl AppView {
             let result = device_tools::set_font_scale(&device, target, path).await;
             let _ = tx.send(UiMessage::TestLabDone {
                 device,
+                generation,
                 action,
                 result,
                 refresh: true,
@@ -281,7 +321,7 @@ impl AppView {
         if (target - current).abs() < 0.001 {
             return;
         }
-        let Some(device) = self.begin_test_lab_op() else {
+        let Some((device, generation)) = self.begin_test_lab_op() else {
             return;
         };
         let action = self.tr("testLab.displayScale");
@@ -292,6 +332,7 @@ impl AppView {
             let result = device_tools::set_display_scale(&device, target, path).await;
             let _ = tx.send(UiMessage::TestLabDone {
                 device,
+                generation,
                 action,
                 result,
                 refresh: true,
@@ -301,7 +342,7 @@ impl AppView {
     }
 
     pub fn test_lab_nav(&mut self, key: NavKey, cx: &mut Context<Self>) {
-        let Some(device) = self.begin_test_lab_op() else {
+        let Some((device, generation)) = self.begin_test_lab_op() else {
             return;
         };
         let action = self.tr(nav_label_key(key));
@@ -312,6 +353,7 @@ impl AppView {
             let result = device_tools::run_nav_key(&device, key, path).await;
             let _ = tx.send(UiMessage::TestLabDone {
                 device,
+                generation,
                 action,
                 result,
                 refresh: false,
@@ -320,18 +362,15 @@ impl AppView {
         cx.notify();
     }
 
-    pub fn test_lab_type_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn test_lab_type_text(&mut self, cx: &mut Context<Self>) {
         let text = self.test_lab.type_input.read(cx).value().to_string();
         if type_text_command(&text).is_err() {
             set_error(self, self.tr("testLab.typeAsciiOnly"), cx);
             return;
         }
-        let Some(device) = self.begin_test_lab_op() else {
+        let Some((device, generation)) = self.begin_test_lab_op() else {
             return;
         };
-        self.test_lab
-            .type_input
-            .update(cx, |input, cx| input.set_value("", window, cx));
         let action = self.tr("testLab.typeAction");
         let tx = self.ui_tx.clone();
         let rt = self.rt.clone();
@@ -340,6 +379,7 @@ impl AppView {
             let result = device_tools::type_text(&device, &text, path).await;
             let _ = tx.send(UiMessage::TestLabDone {
                 device,
+                generation,
                 action,
                 result,
                 refresh: false,
@@ -360,7 +400,7 @@ impl AppView {
             set_error(self, self.tr("testLab.deepLinkInvalid"), cx);
             return;
         }
-        let Some(device) = self.begin_test_lab_op() else {
+        let Some((device, generation)) = self.begin_test_lab_op() else {
             return;
         };
         let action = self.tr("testLab.openLink");
@@ -371,6 +411,7 @@ impl AppView {
             let result = device_tools::open_deep_link(&device, &url, path).await;
             let _ = tx.send(UiMessage::TestLabDone {
                 device,
+                generation,
                 action,
                 result,
                 refresh: false,
@@ -380,7 +421,7 @@ impl AppView {
     }
 
     pub fn test_lab_screenshot(&mut self, cx: &mut Context<Self>) {
-        let Some(device) = self.begin_test_lab_op() else {
+        let Some((device, generation)) = self.begin_test_lab_op() else {
             return;
         };
         let download_dir = self.state.paths.download_dir.clone();
@@ -389,13 +430,17 @@ impl AppView {
         let path = self.custom_path();
         rt.spawn(async move {
             let result = device_tools::capture_screenshot(&device, &download_dir, path).await;
-            let _ = tx.send(UiMessage::TestLabScreenshot { device, result });
+            let _ = tx.send(UiMessage::TestLabScreenshot {
+                device,
+                result,
+                generation,
+            });
         });
         cx.notify();
     }
 
     pub fn test_lab_audit(&mut self, cx: &mut Context<Self>) {
-        let Some(device) = self.begin_test_lab_op() else {
+        let Some((device, generation)) = self.begin_test_lab_op() else {
             return;
         };
         let tx = self.ui_tx.clone();
@@ -403,7 +448,11 @@ impl AppView {
         let path = self.custom_path();
         rt.spawn(async move {
             let result = device_tools::run_accessibility_audit(&device, path).await;
-            let _ = tx.send(UiMessage::TestLabAudit { device, result });
+            let _ = tx.send(UiMessage::TestLabAudit {
+                device,
+                result,
+                generation,
+            });
         });
         cx.notify();
     }
@@ -412,10 +461,10 @@ impl AppView {
         let Some(profile) = network_profile(profile_id) else {
             return;
         };
-        let Some(device) = self.begin_test_lab_op() else {
+        let Some((device, generation)) = self.begin_test_lab_op() else {
             return;
         };
-        self.test_lab.network_profile = profile.id.to_string();
+        self.test_lab.pending_network_profile = Some(profile.id.to_string());
         let action = self.tr("testLab.networkProfile");
         let tx = self.ui_tx.clone();
         let rt = self.rt.clone();
@@ -424,9 +473,10 @@ impl AppView {
             let result = device_tools::set_network_profile(&device, profile.id, path).await;
             let _ = tx.send(UiMessage::TestLabDone {
                 device,
+                generation,
                 action,
                 result,
-                refresh: false,
+                refresh: true,
             });
         });
         cx.notify();
@@ -438,7 +488,7 @@ impl AppView {
         label_key: &'static str,
         cx: &mut Context<Self>,
     ) {
-        let Some(device) = self.begin_test_lab_op() else {
+        let Some((device, generation)) = self.begin_test_lab_op() else {
             return;
         };
         if !is_emulator_serial(&device) {
@@ -455,6 +505,7 @@ impl AppView {
                 .map(|_| String::new());
             let _ = tx.send(UiMessage::TestLabDone {
                 device,
+                generation,
                 action: action_label,
                 result,
                 refresh: false,
@@ -539,9 +590,10 @@ impl AppView {
         &mut self,
         device: String,
         result: Result<DeviceToolState, String>,
+        generation: u64,
         cx: &mut Context<Self>,
     ) {
-        if self.test_lab.device != device {
+        if self.test_lab.device != device || self.test_lab.generation != generation {
             return;
         }
         self.test_lab.loading = false;
@@ -567,14 +619,22 @@ impl AppView {
         action: String,
         result: Result<String, String>,
         refresh: bool,
+        generation: u64,
         cx: &mut Context<Self>,
     ) {
-        if self.test_lab.device != device {
+        if self.test_lab.device != device || self.test_lab.generation != generation {
             return;
         }
         self.test_lab.busy = false;
+        let pending_profile = self.test_lab.pending_network_profile.take();
         match result {
             Ok(_) => {
+                if let Some(profile) = pending_profile {
+                    self.test_lab.network_profile = profile;
+                }
+                if action == self.tr("testLab.typeAction") {
+                    self.clear_test_lab_type_input = true;
+                }
                 let message = self.trf("testLab.operationDone", &[("action", &action)]);
                 self.test_lab.status = Some(TestLabStatus {
                     ok: true,
@@ -604,9 +664,10 @@ impl AppView {
         &mut self,
         device: String,
         result: Result<std::path::PathBuf, String>,
+        generation: u64,
         cx: &mut Context<Self>,
     ) {
-        if self.test_lab.device != device {
+        if self.test_lab.device != device || self.test_lab.generation != generation {
             return;
         }
         self.test_lab.busy = false;
@@ -640,15 +701,19 @@ impl AppView {
         &mut self,
         device: String,
         result: Result<String, String>,
+        generation: u64,
         cx: &mut Context<Self>,
     ) {
-        if self.test_lab.device != device {
+        if self.test_lab.device != device || self.test_lab.generation != generation {
             return;
         }
         self.test_lab.busy = false;
         match result {
             Ok(report) => {
                 self.test_lab.report = Some(report);
+                self.test_lab
+                    .report_scroll
+                    .set_offset(gpui_kit::point(px(0.), px(0.)));
                 let message = self.tr("testLab.auditDone");
                 self.test_lab.status = Some(TestLabStatus {
                     ok: true,
@@ -822,6 +887,9 @@ pub fn render(
             div()
                 .id("test-lab-status")
                 .test_support()
+                .role(Role::Status)
+                .aria_label(status.text.clone())
+                .aria_value(status.text.clone())
                 .flex_row_dir(cx)
                 .items_start()
                 .gap_2()
@@ -839,7 +907,7 @@ pub fn render(
                         .text_size(px(12.))
                         .line_height(px(17.))
                         .text_color(t.text_secondary)
-                        .child(status.text.clone()),
+                        .child(crate::widgets::accessible_text(status.text.clone())),
                 ),
         );
     }
@@ -1124,8 +1192,8 @@ fn render_input(view: &AppView, t: &Tokens, cx: &mut Context<AppView>, disabled:
                             .label(type_action.clone())
                             .accessibility_label(type_action)
                             .disabled(disabled || type_value.is_empty())
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.test_lab_type_text(window, cx);
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.test_lab_type_text(cx);
                             })),
                     ),
             )
@@ -1338,7 +1406,7 @@ fn render_emulator(
                     .gap_2()
                     .flex_wrap()
                     .child(
-                        div().w(px(90.)).child(
+                        div().w(px(120.)).child(
                             Input::new(&view.test_lab.battery_input)
                                 .id("test-lab-battery-input")
                                 .aria_label(battery_label),
@@ -1525,13 +1593,44 @@ fn render_accessibility(
                         .on_click(cx.listener(|this, _, _, cx| this.copy_test_lab_report(cx))),
                 ),
         );
+        let report_label = view.tr("testLab.reportTitle");
         section = section.child(
             div()
                 .id("test-lab-report")
                 .test_support()
+                .role(Role::Document)
+                .aria_label(report_label)
+                .aria_value(report.clone())
                 .w_full()
                 .max_h(px(230.))
                 .overflow_y_scroll()
+                .track_scroll(&view.test_lab.report_scroll)
+                .focusable()
+                .tab_stop(true)
+                .focus(|style| style.border_color(t.primary))
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                    let max = this.test_lab.report_scroll.max_offset().y;
+                    let mut offset = this.test_lab.report_scroll.offset();
+                    let step = px(28.);
+                    let bounds_height = this.test_lab.report_scroll.bounds().size.height;
+                    let page = if bounds_height > step {
+                        bounds_height - step
+                    } else {
+                        step
+                    };
+                    match event.keystroke.key.as_str() {
+                        "up" => offset.y = (offset.y + step).min(px(0.)),
+                        "down" => offset.y = (offset.y - step).max(-max),
+                        "pageup" => offset.y = (offset.y + page).min(px(0.)),
+                        "pagedown" => offset.y = (offset.y - page).max(-max),
+                        "home" => offset.y = px(0.),
+                        "end" => offset.y = -max,
+                        _ => return,
+                    }
+                    this.test_lab.report_scroll.set_offset(offset);
+                    cx.stop_propagation();
+                    cx.notify();
+                }))
                 .p_2()
                 .rounded(px(4.))
                 .bg(t.bg_input)
@@ -1540,7 +1639,7 @@ fn render_accessibility(
                 .text_size(px(11.))
                 .line_height(px(16.))
                 .text_color(t.text_secondary)
-                .child(report.clone()),
+                .child(crate::widgets::accessible_text(report.clone())),
         );
     } else {
         section = section.child(caption_text(view.tr("testLab.auditEmpty"), t));

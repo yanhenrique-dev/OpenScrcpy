@@ -15,7 +15,11 @@ pub struct SingleInstance {
     activated: Arc<AtomicBool>,
     _lock_file: Option<File>,
     #[cfg(unix)]
+    shutdown: Arc<AtomicBool>,
+    #[cfg(unix)]
     socket_path: Option<PathBuf>,
+    #[cfg(unix)]
+    listener_thread: Option<std::thread::JoinHandle<()>>,
 }
 
 fn hash_path(path: &Path) -> u64 {
@@ -27,57 +31,115 @@ fn hash_path(path: &Path) -> u64 {
     hash
 }
 
-fn runtime_dir() -> PathBuf {
+#[cfg(unix)]
+fn ensure_private_dir(path: &Path) -> bool {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+
+    if path.as_os_str().is_empty() {
+        return false;
+    }
+    let _ = std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path);
+    let uid = unsafe { libc::getuid() };
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !meta.is_dir() || meta.file_type().is_symlink() || meta.uid() != uid {
+        return false;
+    }
+    if meta.permissions().mode() & 0o077 != 0
+        && std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).is_err()
+    {
+        return false;
+    }
+    true
+}
+
+#[cfg(not(unix))]
+fn ensure_private_dir(path: &Path) -> bool {
+    std::fs::create_dir_all(path).is_ok()
+}
+
+fn runtime_dir() -> Result<PathBuf, String> {
     if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|value| !value.is_empty()) {
-        return PathBuf::from(dir);
+        let path = PathBuf::from(dir);
+        if ensure_private_dir(&path) {
+            return Ok(path);
+        }
+        return Err("XDG_RUNTIME_DIR is not a private user directory".to_string());
     }
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .unwrap_or_default();
-    std::env::temp_dir().join(format!("openscrcpy-{:016x}", hash_path(Path::new(&home))))
-}
-
-fn lock_path() -> PathBuf {
-    runtime_dir().join("openscrcpy.lock")
+    #[cfg(unix)]
+    let uid = unsafe { libc::getuid() };
+    #[cfg(unix)]
+    let name = format!("openscrcpy-{uid}-{:016x}", hash_path(Path::new(&home)));
+    #[cfg(not(unix))]
+    let name = format!("openscrcpy-{:016x}", hash_path(Path::new(&home)));
+    let path = std::env::temp_dir().join(name);
+    if !ensure_private_dir(&path) {
+        return Err("Could not create a private single-instance directory".to_string());
+    }
+    Ok(path)
 }
 
 impl SingleInstance {
     /// Returns the primary guard, or `Err(AlreadyRunning)` after signalling
-    /// the already running instance. Failures to create the socket are
-    /// non-fatal and return a guard that never reports activation.
+    /// the already running instance. Lock or runtime-directory failures fail
+    /// closed instead of allowing two primaries to run concurrently.
     pub fn acquire() -> Result<Self, AlreadyRunning> {
-        let path = lock_path();
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+        let dir = match runtime_dir() {
+            Ok(dir) => dir,
+            Err(error) => {
+                eprintln!("OpenScrcpy: single-instance guard unavailable: {error}");
+                return Err(AlreadyRunning);
+            }
+        };
+        Self::acquire_in(&dir)
+    }
+
+    fn acquire_in(dir: &Path) -> Result<Self, AlreadyRunning> {
+        if !ensure_private_dir(dir) {
+            eprintln!("OpenScrcpy: refusing single-instance lock in an unverified directory");
+            return Err(AlreadyRunning);
         }
-        let lock_file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&path)
-            .ok();
-        if let Some(file) = &lock_file {
-            match file.try_lock() {
-                Ok(()) => {}
-                Err(TryLockError::WouldBlock) => {
-                    #[cfg(unix)]
-                    unix::signal_primary();
-                    return Err(AlreadyRunning);
-                }
-                Err(TryLockError::Error(_)) => {}
+        let path = dir.join("openscrcpy.lock");
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let Ok(file) = options.open(&path) else {
+            eprintln!("OpenScrcpy: could not open the single-instance lock");
+            return Err(AlreadyRunning);
+        };
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => {
+                #[cfg(unix)]
+                unix::signal_primary(dir);
+                return Err(AlreadyRunning);
+            }
+            Err(TryLockError::Error(error)) => {
+                eprintln!("OpenScrcpy: could not lock the single-instance file: {error}");
+                return Err(AlreadyRunning);
             }
         }
 
         #[cfg(unix)]
         {
-            unix::acquire_with_lock(lock_file)
+            unix::acquire_with_lock(dir, Some(file))
         }
         #[cfg(not(unix))]
         {
             Ok(Self {
                 activated: Arc::new(AtomicBool::new(false)),
-                _lock_file: lock_file,
+                _lock_file: Some(file),
             })
         }
     }
@@ -91,8 +153,14 @@ impl SingleInstance {
 impl Drop for SingleInstance {
     fn drop(&mut self) {
         #[cfg(unix)]
-        if let Some(path) = &self.socket_path {
-            let _ = std::fs::remove_file(path);
+        {
+            self.shutdown.store(true, Ordering::SeqCst);
+            if let Some(thread) = self.listener_thread.take() {
+                let _ = thread.join();
+            }
+            if let Some(path) = &self.socket_path {
+                let _ = std::fs::remove_file(path);
+            }
         }
     }
 }
@@ -104,10 +172,11 @@ pub struct AlreadyRunning;
 mod unix {
     use super::*;
     use std::io::{Read, Write};
+    use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::{UnixListener, UnixStream};
 
-    fn socket_path() -> PathBuf {
-        let candidate = runtime_dir().join("openscrcpy.sock");
+    fn socket_path(dir: &Path) -> PathBuf {
+        let candidate = dir.join("openscrcpy.sock");
         // Unix domain socket paths are limited to ~104 bytes on macOS; keep
         // long XDG/temp directories from silently failing to bind.
         if candidate.as_os_str().len() > 90 {
@@ -117,17 +186,23 @@ mod unix {
         }
     }
 
-    pub(super) fn signal_primary() {
-        let path = socket_path();
-        if let Ok(mut stream) = UnixStream::connect(&path) {
-            let _ = stream.write_all(b"show\n");
-        }
+    pub(super) fn signal_primary(dir: &Path) {
+        let path = socket_path(dir);
+        let Ok(mut stream) = UnixStream::connect(&path) else {
+            return;
+        };
+        let timeout = Some(std::time::Duration::from_millis(500));
+        let _ = stream.set_write_timeout(timeout);
+        let _ = stream.set_read_timeout(timeout);
+        let _ = stream.write_all(b"show\n");
+        let _ = stream.flush();
     }
 
     pub(super) fn acquire_with_lock(
+        dir: &Path,
         lock_file: Option<File>,
     ) -> Result<SingleInstance, AlreadyRunning> {
-        let path = socket_path();
+        let path = socket_path(dir);
         let _ = std::fs::remove_file(&path);
         let listener = match UnixListener::bind(&path) {
             Ok(listener) => listener,
@@ -135,26 +210,44 @@ mod unix {
                 return Ok(SingleInstance {
                     activated: Arc::new(AtomicBool::new(false)),
                     _lock_file: lock_file,
+                    shutdown: Arc::new(AtomicBool::new(false)),
                     socket_path: None,
+                    listener_thread: None,
                 });
             }
         };
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        let _ = listener.set_nonblocking(true);
         let activated = Arc::new(AtomicBool::new(false));
+        let shutdown = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&activated);
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else {
-                    continue;
-                };
-                let mut buf = [0u8; 16];
-                let _ = stream.read(&mut buf);
-                flag.store(true, Ordering::SeqCst);
+        let stop = Arc::clone(&shutdown);
+        let thread = std::thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ =
+                            stream.set_read_timeout(Some(std::time::Duration::from_millis(200)));
+                        let mut buf = [0u8; 16];
+                        let read = stream.read(&mut buf).unwrap_or(0);
+                        let payload = String::from_utf8_lossy(&buf[..read]);
+                        if payload.trim() == "show" {
+                            flag.store(true, Ordering::SeqCst);
+                        }
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                    Err(_) => break,
+                }
             }
         });
         Ok(SingleInstance {
             activated,
             _lock_file: lock_file,
+            shutdown,
             socket_path: Some(path),
+            listener_thread: Some(thread),
         })
     }
 }
@@ -165,8 +258,6 @@ mod tests {
 
     #[test]
     fn second_acquire_signals_the_primary() {
-        // Use a private runtime dir so the test does not collide with a
-        // running development instance.
         let dir = std::env::temp_dir().join(format!(
             "openscrcpy-single-{}-{}",
             std::process::id(),
@@ -176,21 +267,56 @@ mod tests {
                 .unwrap_or(0)
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        // SAFETY: this test runs in its own process and sets the variable
-        // before acquiring the instance guard.
-        unsafe { std::env::set_var("XDG_RUNTIME_DIR", &dir) };
-        let primary = SingleInstance::acquire().expect("primary");
+        let primary = SingleInstance::acquire_in(&dir).expect("primary");
         assert!(!primary.take_activation());
-        let second = SingleInstance::acquire();
+        let second = SingleInstance::acquire_in(&dir);
         assert!(second.is_err());
-        for _ in 0..50 {
+        let mut signalled = false;
+        for _ in 0..100 {
             if primary.take_activation() {
-                drop(primary);
-                let _ = std::fs::remove_dir_all(&dir);
-                return;
+                signalled = true;
+                break;
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        panic!("second launch did not signal the primary instance");
+        drop(primary);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            signalled,
+            "second launch did not signal the primary instance"
+        );
+    }
+
+    #[test]
+    fn idle_client_does_not_wedge_activation() {
+        use std::io::Write as _;
+        use std::os::unix::net::UnixStream;
+
+        let dir = std::env::temp_dir().join(format!(
+            "openscrcpy-single-idle-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let primary = SingleInstance::acquire_in(&dir).expect("primary");
+        let path = dir.join("openscrcpy.sock");
+        let idle = UnixStream::connect(&path).expect("idle client");
+        let mut active = UnixStream::connect(&path).expect("active client");
+        let _ = active.write_all(b"show\n");
+        let mut signalled = false;
+        for _ in 0..100 {
+            if primary.take_activation() {
+                signalled = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        drop(idle);
+        drop(primary);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(signalled, "idle client blocked activation");
     }
 }

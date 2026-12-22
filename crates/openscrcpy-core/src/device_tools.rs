@@ -80,7 +80,7 @@ impl ToolToggle {
             ToolToggle::TalkBack => lower.contains("talkback"),
             ToolToggle::BoldText => trimmed.parse::<i32>().is_ok_and(|value| value > 0),
             ToolToggle::InvertColors => trimmed == "1",
-            ToolToggle::AnimationsOff => trimmed == "0",
+            ToolToggle::AnimationsOff => trimmed.parse::<f32>().is_ok_and(|value| value == 0.0),
             ToolToggle::LayoutBounds => trimmed.eq_ignore_ascii_case("true"),
             ToolToggle::ShowTaps | ToolToggle::PointerLocation => trimmed == "1",
             ToolToggle::AirplaneMode => lower == "enabled",
@@ -314,6 +314,9 @@ pub fn parse_wm_density(output: &str) -> Option<WmDensity> {
 }
 
 pub fn next_scale(current: f32, delta: i32, steps: &[f32]) -> f32 {
+    if steps.is_empty() {
+        return current;
+    }
     let index = steps
         .iter()
         .enumerate()
@@ -326,8 +329,11 @@ pub fn next_scale(current: f32, delta: i32, steps: &[f32]) -> f32 {
     steps[target]
 }
 
-pub fn set_font_scale_command(scale: f32) -> String {
-    format!("settings put system font_scale {scale:.2}")
+pub fn set_font_scale_command(scale: f32) -> Result<String, String> {
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err("Font scale must be positive.".to_string());
+    }
+    Ok(format!("settings put system font_scale {scale:.2}"))
 }
 
 pub fn set_display_scale_command(scale: f32, wm_output: &str) -> Result<String, String> {
@@ -354,8 +360,11 @@ pub fn type_text_command(text: &str) -> Result<String, String> {
     if text.is_empty() {
         return Err("Enter text to type.".to_string());
     }
-    if !text.is_ascii() || text.contains(['\n', '\r']) {
-        return Err("adb can type ASCII only, on one line.".to_string());
+    if !text.is_ascii() || text.chars().any(char::is_control) {
+        return Err("adb can type printable ASCII only, on one line.".to_string());
+    }
+    if text.contains("%s") {
+        return Err("adb input text cannot type the literal sequence %s.".to_string());
     }
     let payload = text.replace(' ', "%s");
     Ok(format!("input text {}", shell_quote(&payload)))
@@ -533,6 +542,8 @@ fn snapshot_args(action: &str, name: &str) -> Result<Vec<String>, String> {
         name.trim()
     };
     if name.is_empty()
+        || name == "."
+        || name == ".."
         || name.len() > 64
         || !name
             .chars()
@@ -804,6 +815,10 @@ fn attach_node(node: UiNode, stack: &mut [UiNode], root: &mut Option<UiNode>) {
     }
 }
 
+/// Maximum XML nesting accepted from `uiautomator dump`; deeper trees are
+/// rejected instead of risking recursive traversal stack overflow.
+pub const MAX_UI_HIERARCHY_DEPTH: usize = 256;
+
 pub fn parse_ui_hierarchy(xml: &str, density: f32) -> Result<UiHierarchy, String> {
     let mut rest = xml;
     let mut stack = Vec::new();
@@ -848,6 +863,9 @@ pub fn parse_ui_hierarchy(xml: &str, density: f32) -> Result<UiHierarchy, String
             if tag.trim_end().ends_with('/') {
                 attach_node(node, &mut stack, &mut root);
             } else {
+                if stack.len() >= MAX_UI_HIERARCHY_DEPTH {
+                    return Err("View hierarchy is nested too deeply.".to_string());
+                }
                 stack.push(node);
             }
         }
@@ -888,23 +906,23 @@ fn visit_audit(
     viewport: UiRect,
     items: &mut Vec<AuditItem>,
 ) {
-    if node.bounds.width() <= 0.0 || node.bounds.height() <= 0.0 {
-        return;
-    }
-    if node.is_actionable() {
-        let merged = merged_text(node);
-        items.push(audit_item(
-            node,
-            merged,
-            hierarchy,
-            viewport,
-            items.len() + 1,
-        ));
-        return;
-    }
-    if !node.text.is_empty() || !node.content_description.is_empty() {
-        let own = own_text(node);
-        items.push(audit_item(node, own, hierarchy, viewport, items.len() + 1));
+    let has_area = node.bounds.width() > 0.0 && node.bounds.height() > 0.0;
+    if has_area {
+        if node.is_actionable() {
+            let merged = merged_text(node);
+            items.push(audit_item(
+                node,
+                merged,
+                hierarchy,
+                viewport,
+                items.len() + 1,
+            ));
+            return;
+        }
+        if !node.text.is_empty() || !node.content_description.is_empty() {
+            let own = own_text(node);
+            items.push(audit_item(node, own, hierarchy, viewport, items.len() + 1));
+        }
     }
     let inner = if node.scrollable {
         node.bounds
@@ -1051,10 +1069,9 @@ fn audit_item(
     if node.clickable {
         let width_dp = hierarchy.dp(node.bounds.width());
         let height_dp = hierarchy.dp(node.bounds.height());
-        let cut_vertically =
-            node.bounds.top <= viewport.top || node.bounds.bottom >= viewport.bottom;
+        let cut_vertically = node.bounds.top < viewport.top || node.bounds.bottom > viewport.bottom;
         let cut_horizontally =
-            node.bounds.left <= viewport.left || node.bounds.right >= viewport.right;
+            node.bounds.left < viewport.left || node.bounds.right > viewport.right;
         if (width_dp < MIN_TOUCH_TARGET_DP && !cut_horizontally)
             || (height_dp < MIN_TOUCH_TARGET_DP && !cut_vertically)
         {
@@ -1223,7 +1240,7 @@ mod tests {
         assert_eq!(next_scale(9.0, 1, FONT_SCALES), 2.0);
         assert_eq!(next_scale(0.1, -1, FONT_SCALES), 0.85);
         assert_eq!(
-            set_font_scale_command(1.3),
+            set_font_scale_command(1.3).unwrap(),
             "settings put system font_scale 1.30"
         );
         let wm = "Physical density: 420\n";
@@ -1350,5 +1367,45 @@ mod tests {
         assert!(report.contains("TalkBack stops"));
         assert!(report.contains("No label"));
         assert!(parse_ui_hierarchy("<hierarchy/>", 420.0).is_err());
+    }
+    #[test]
+    fn font_scale_and_empty_scale_steps_are_safe() {
+        assert!(set_font_scale_command(f32::NAN).is_err());
+        assert!(set_font_scale_command(-1.0).is_err());
+        assert!(set_font_scale_command(f32::INFINITY).is_err());
+        assert_eq!(next_scale(1.0, 1, &[]), 1.0);
+        assert!(ToolToggle::AnimationsOff.parse("0.0"));
+        assert!(!ToolToggle::AnimationsOff.parse("1.0"));
+    }
+
+    #[test]
+    fn snapshot_dot_names_and_text_controls_are_rejected() {
+        assert!(snapshot_args("save", ".").is_err());
+        assert!(snapshot_args("load", "..").is_err());
+        assert!(snapshot_args("save", "snapshot_1").is_ok());
+        assert!(type_text_command("bad\u{1b}").is_err());
+        assert!(type_text_command("100%s").is_err());
+        assert_eq!(type_text_command("a b").unwrap(), "input text 'a%sb'");
+    }
+
+    #[test]
+    fn accessibility_audit_keeps_zero_bounds_children_and_edge_targets() {
+        let xml = r#"<?xml version="1.0"?><hierarchy rotation="0">
+          <node index="0" text="" content-desc="" clickable="false" bounds="[0,0][1080,1920]">
+            <node index="0" text="" content-desc="" clickable="false" bounds="[0,0][0,0]">
+              <node index="0" text="Go" content-desc="" clickable="true" bounds="[0,0][20,20]" />
+            </node>
+          </node>
+        </hierarchy>"#;
+        let hierarchy = parse_ui_hierarchy(xml, 160.0).expect("hierarchy");
+        let items = accessibility_audit(&hierarchy);
+        assert!(items.iter().any(|item| item.spoken.contains("Go")));
+        assert!(items.iter().any(|item| item.has_issues()));
+        let deep = format!(
+            "<hierarchy>{}{}",
+            "<node bounds=\"[0,0][1,1]\">".repeat(MAX_UI_HIERARCHY_DEPTH + 1),
+            "</node>".repeat(MAX_UI_HIERARCHY_DEPTH + 1)
+        );
+        assert!(parse_ui_hierarchy(&deep, 160.0).is_err());
     }
 }

@@ -174,6 +174,24 @@ pub fn parse_android_props(output: &str) -> (Option<u32>, Option<String>) {
         .map(|line| line.trim().trim_end_matches('\r'))
         .filter(|line| !line.is_empty())
         .collect();
+    // New probes print explicit labels so an empty SDK field can never be
+    // confused with a numeric Android release.
+    let labeled = lines
+        .iter()
+        .any(|line| line.starts_with("sdk=") || line.starts_with("release="));
+    if labeled {
+        let mut sdk = None;
+        let mut release = None;
+        for line in &lines {
+            if let Some(value) = line.strip_prefix("sdk=") {
+                sdk = parse_android_sdk(value.trim());
+            } else if let Some(value) = line.strip_prefix("release=") {
+                let trimmed = value.trim().trim_start_matches("Android ").trim();
+                release = (!trimmed.is_empty()).then(|| trimmed.to_string());
+            }
+        }
+        return (sdk, release);
+    }
     let sdk_index = lines
         .iter()
         .position(|line| parse_android_sdk(line).is_some());
@@ -228,10 +246,14 @@ pub fn parse_camera_list(output: &str, fallback_label: &str) -> Option<Vec<Camer
             cameras.push(camera);
         }
     }
-    if cameras.is_empty() && !has_header {
-        None
-    } else {
+    if !cameras.is_empty() {
         Some(cameras)
+    } else {
+        let explicit_none = output.lines().any(|line| {
+            let line = line.trim().to_ascii_lowercase();
+            line == "(none)" || line.contains("no cameras")
+        });
+        (has_header && explicit_none).then_some(cameras)
     }
 }
 
@@ -634,5 +656,20 @@ List of audio encoders:
         assert!(unknown.supports_video_codec("av1"));
         assert!(unknown.supports_audio_codec("aac"));
         assert!(unknown.supports_audio_codec("raw"));
+    }
+    #[test]
+    fn labeled_props_and_unparsed_camera_headers_are_safe() {
+        assert_eq!(
+            parse_android_props("sdk=\nrelease=14\n"),
+            (None, Some("14".to_string()))
+        );
+        assert_eq!(
+            parse_android_props("sdk=34\nrelease=14\n"),
+            (Some(34), Some("14".to_string()))
+        );
+        assert_eq!(
+            parse_camera_list("List of cameras:\n  unexpected format\n", "Camera"),
+            None
+        );
     }
 }

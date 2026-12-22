@@ -151,7 +151,10 @@ pub enum UiMessage {
         generation: u64,
         capabilities: DeviceCapabilities,
     },
-    DownloadDone(Result<(), String>),
+    DownloadDone {
+        result: Result<(), String>,
+        generation: u64,
+    },
     ScrcpyUpdate {
         value: serde_json::Value,
         generation: u64,
@@ -173,10 +176,12 @@ pub enum UiMessage {
     StartFinished {
         device: String,
         result: Result<(), String>,
+        generation: u64,
     },
     StopFinished {
         device: String,
         result: Result<(), String>,
+        generation: u64,
     },
     RefreshSettled {
         generation: u64,
@@ -189,6 +194,7 @@ pub enum UiMessage {
     AdbPair {
         ip: String,
         result: Result<CommandResult, String>,
+        request_generation: u64,
     },
     Wireless(Result<serde_json::Value, String>),
     DeviceOp(CommandResult),
@@ -202,20 +208,24 @@ pub enum UiMessage {
     TestLabState {
         device: String,
         result: Result<DeviceToolState, String>,
+        generation: u64,
     },
     TestLabDone {
         device: String,
         action: String,
         result: Result<String, String>,
         refresh: bool,
+        generation: u64,
     },
     TestLabScreenshot {
         device: String,
         result: Result<PathBuf, String>,
+        generation: u64,
     },
     TestLabAudit {
         device: String,
         result: Result<String, String>,
+        generation: u64,
     },
     Reconnect {
         ip: String,
@@ -246,6 +256,7 @@ pub struct AlertState {
     pub secondary_label: Option<String>,
     pub secondary_action: Option<AlertAction>,
     pub progress: Option<f32>,
+    pub progress_indeterminate: bool,
     pub progress_detail: Option<String>,
 }
 
@@ -264,6 +275,7 @@ impl Default for AlertState {
             secondary_label: None,
             secondary_action: None,
             progress: None,
+            progress_indeterminate: false,
             progress_detail: None,
         }
     }
@@ -308,6 +320,14 @@ pub struct AppView {
     pub reconnect_backoff: HashMap<String, (u32, Instant)>,
     pub running_devices: Vec<String>,
     pub is_starting: bool,
+    pub start_request_generation: u64,
+    pub stop_request_generations: HashMap<String, u64>,
+    pub combos_dirty: bool,
+    pub last_mic_notify: Instant,
+    pub scrcpy_update_retry_at: Option<Instant>,
+    pub camera_refresh_in_flight: bool,
+    pub clear_test_lab_type_input: bool,
+    pub queued_alert: Option<(String, String, String)>,
     pub audio_status: HashMap<String, String>,
     pub scrcpy_capabilities: Capabilities,
     pub device_capabilities: HashMap<String, DeviceCapabilities>,
@@ -319,6 +339,7 @@ pub struct AppView {
     pub started_mode_by_device: HashMap<String, String>,
     pub download_progress: u64,
     pub download_error: Option<String>,
+    pub download_generation: u64,
     pub is_downloading: bool,
     pub download_completed: bool,
     pub scrcpy_status: DownloadStatus,
@@ -326,6 +347,8 @@ pub struct AppView {
     pub onboarding_open: bool,
     pub onboarding_done: bool,
     pub error_boundary: Option<String>,
+    pub error_boundary_focus: FocusHandle,
+    pub error_boundary_focused: bool,
     pub error_boundary_stack: Option<String>,
     pub error_diagnostic_status: Option<String>,
     #[cfg(test)]
@@ -353,7 +376,8 @@ pub struct AppView {
     pub show_settings_menu: bool,
     pub test_lab: TestLabUi,
     pub pairing_target: Option<MdnsDevice>,
-    pub modal_pair_request: Option<String>,
+    pub modal_pair_request: Option<(String, u64)>,
+    pub pair_request_generation: u64,
     pub modal_code_error: bool,
     pub modal_submitting: bool,
     pub connecting: bool,
@@ -365,6 +389,8 @@ pub struct AppView {
     pub log_expanded: bool,
     pub log_copied: bool,
     pub log_stick: bool,
+    pub log_filter: String,
+    pub log_filter_input: Entity<InputState>,
     pub terminal_input: Entity<InputState>,
     pub connect_ip_input: Entity<InputState>,
     pub pair_ip_input: Entity<InputState>,
@@ -379,6 +405,7 @@ pub struct AppView {
     pub vd_dpi_slider: Entity<SliderState>,
     pub focus_handle: FocusHandle,
     pub settings_focus: FocusHandle,
+    pub settings_button_focus: FocusHandle,
     pub modals: ModalFocus,
     pub alert_action_focus: FocusHandle,
     pub help_action_focus: FocusHandle,
@@ -415,6 +442,17 @@ pub struct AppView {
     pub initialized: bool,
     pub ui_rx: Option<UnboundedReceiver<UiMessage>>,
     _subs: Vec<Subscription>,
+}
+
+/// Normalizes the wireless connect input the same way the backend does:
+/// append the default adb TCP port when the user omitted one.
+pub fn connect_target(value: &str) -> String {
+    let value = value.trim();
+    if value.contains(':') {
+        value.to_string()
+    } else {
+        format!("{value}:5555")
+    }
 }
 
 fn system_locale_tags() -> Vec<String> {
@@ -493,6 +531,8 @@ impl AppView {
         let terminal_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(i18n.t("logPanel.terminalPlaceholder"))
         });
+        let log_filter_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(i18n.t("common.search")));
         let connect_ip_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(i18n.t("sidebar.ipPlaceholder")));
         let pair_ip_input = cx
@@ -587,6 +627,9 @@ impl AppView {
         let notifications = NotificationService::new(Arc::new(DesktopNotifications));
         let focus_handle = cx.focus_handle();
         let settings_focus = cx.focus_handle();
+        let settings_button_focus = cx.focus_handle();
+        let error_boundary_focus = cx.focus_handle();
+        let error_boundary_focused = false;
         let modals = ModalFocus::new(cx);
         let alert_action_focus = cx.focus_handle();
         let help_action_focus = cx.focus_handle();
@@ -594,6 +637,7 @@ impl AppView {
         let onboarding_action_focus = cx.focus_handle();
         let combos = Combos::new(window, cx);
 
+        let initial_active_device = config.device.clone();
         let mut view = Self {
             state,
             store,
@@ -616,7 +660,7 @@ impl AppView {
             battery_last_polled: HashMap::new(),
             unavailable_devices: Vec::new(),
             mdns_devices: Vec::new(),
-            active_device: String::new(),
+            active_device: initial_active_device,
             is_refreshing: false,
             wireless_switching: None,
             wireless_handoff: None,
@@ -631,6 +675,14 @@ impl AppView {
             reconnect_backoff: HashMap::new(),
             running_devices: Vec::new(),
             is_starting: false,
+            start_request_generation: 0,
+            stop_request_generations: HashMap::new(),
+            combos_dirty: true,
+            last_mic_notify: Instant::now(),
+            scrcpy_update_retry_at: None,
+            camera_refresh_in_flight: false,
+            clear_test_lab_type_input: false,
+            queued_alert: None,
             audio_status: HashMap::new(),
             scrcpy_capabilities: Capabilities::default(),
             device_capabilities: HashMap::new(),
@@ -642,6 +694,7 @@ impl AppView {
             started_mode_by_device: HashMap::new(),
             download_progress: 0,
             download_error: None,
+            download_generation: 0,
             is_downloading: false,
             download_completed: false,
             scrcpy_status: DownloadStatus {
@@ -656,6 +709,8 @@ impl AppView {
             onboarding_open: false,
             onboarding_done,
             error_boundary: None,
+            error_boundary_focus,
+            error_boundary_focused,
             error_boundary_stack: None,
             error_diagnostic_status: None,
             #[cfg(test)]
@@ -684,6 +739,7 @@ impl AppView {
             test_lab,
             pairing_target: None,
             modal_pair_request: None,
+            pair_request_generation: 0,
             modal_code_error: false,
             modal_submitting: false,
             connecting: false,
@@ -695,6 +751,8 @@ impl AppView {
             log_expanded: false,
             log_copied: false,
             log_stick: true,
+            log_filter: String::new(),
+            log_filter_input,
             terminal_input,
             connect_ip_input,
             pair_ip_input,
@@ -709,6 +767,7 @@ impl AppView {
             vd_dpi_slider,
             focus_handle,
             settings_focus,
+            settings_button_focus,
             modals,
             alert_action_focus,
             help_action_focus,
@@ -757,15 +816,27 @@ impl AppView {
             .map(|field| (*field, view.combos.binding(*field).state.clone()))
             .collect();
         for (field, state) in combo_states {
-            view._subs.push(cx.subscribe(
+            let state_for_close = state.clone();
+            view._subs.push(cx.subscribe_in(
                 &state,
-                move |this, _, event: &ComboboxEvent<SearchableVec<SelectChoice>>, cx| {
-                    if let ComboboxEvent::Change(values) = event
-                        && let Some(value) = values.first()
-                    {
-                        this.apply_field_select(field.key(), value);
-                        this.mark_config_dirty();
-                        cx.notify();
+                window,
+                move |this, _, event: &ComboboxEvent<SearchableVec<SelectChoice>>, window, cx| {
+                    match event {
+                        ComboboxEvent::Change(values) => {
+                            if let Some(value) = values.first() {
+                                this.apply_field_select(field.key(), value);
+                                this.mark_config_dirty();
+                                cx.notify();
+                            }
+                        }
+                        ComboboxEvent::Confirm(_) => {
+                            // Confirm fires when the popover closes (including
+                            // Escape/outside click): clear stale filters for
+                            // the next open.
+                            state_for_close.update(cx, |combo, cx| {
+                                combo.set_query("", window, cx);
+                            });
+                        }
                     }
                 },
             ));
@@ -818,6 +889,14 @@ impl AppView {
                 }
             }),
         );
+        subs.push(
+            cx.subscribe(&view.log_filter_input, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.log_filter = this.log_filter_input.read(cx).value().trim().to_string();
+                    cx.notify();
+                }
+            }),
+        );
         subs.push(cx.subscribe_in(
             &view.modal_code_input,
             window,
@@ -838,7 +917,7 @@ impl AppView {
                 }
                 InputEvent::PressEnter { .. } => {
                     let code = this.modal_code_input.read(cx).value().trim().to_string();
-                    this.submit_pairing_modal(code);
+                    this.submit_pairing_modal(code, cx);
                     cx.notify();
                 }
                 _ => {}
@@ -924,11 +1003,16 @@ impl AppView {
             |this, _, event: &SliderEvent, window, cx| {
                 let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
                 if let SliderValue::Single(v) = value {
-                    let max_zoom = this
+                    let max_zoom = ((this
                         .active_camera_zoom_max()
                         .unwrap_or(10.0)
-                        .clamp(1.0, 10.0);
-                    let zoom = (v.clamp(1.0, max_zoom) * 10.0).round() / 10.0;
+                        .clamp(1.0, 10.0)
+                        * 10.0)
+                        .floor()
+                        / 10.0)
+                        .max(1.0);
+                    let zoom =
+                        ((v.clamp(1.0, max_zoom) * 10.0).round() / 10.0).clamp(1.0, max_zoom);
                     if (v - zoom).abs() > 0.01 {
                         this.zoom_slider
                             .update(cx, |slider, cx| slider.set_value(zoom, window, cx));
@@ -1091,7 +1175,6 @@ impl AppView {
                 entity.update(cx, |view, cx| {
                     if !messages.is_empty() {
                         view.handle_messages(messages, cx);
-                        cx.notify();
                     }
                     view.timer_tick(cx);
                 });
@@ -1195,29 +1278,42 @@ impl AppView {
         }
         if should_poll {
             self.ensure_device_capabilities();
-            let path = self.custom_path();
-            for device in self.devices.clone() {
-                if self.battery_in_flight.contains(&device) {
-                    continue;
+            let due_devices: Vec<String> = self
+                .devices
+                .iter()
+                .filter(|device| {
+                    !self.battery_in_flight.contains(*device)
+                        && self
+                            .battery_last_polled
+                            .get(*device)
+                            .is_none_or(|at| at.elapsed() >= Duration::from_secs(15))
+                })
+                .cloned()
+                .collect();
+            if !due_devices.is_empty() {
+                let path = self.custom_path();
+                for device in due_devices {
+                    self.battery_last_polled
+                        .insert(device.clone(), Instant::now());
+                    self.battery_in_flight.insert(device.clone());
+                    let tx = self.ui_tx.clone();
+                    let rt = self.rt.clone();
+                    let path = path.clone();
+                    rt.spawn(async move {
+                        let info = devices::get_battery_info(device.clone(), path).await;
+                        let _ = tx.send(UiMessage::Battery { device, info });
+                    });
                 }
-                let due = self
-                    .battery_last_polled
-                    .get(&device)
-                    .is_none_or(|at| at.elapsed() >= Duration::from_secs(15));
-                if !due {
-                    continue;
-                }
-                self.battery_last_polled
-                    .insert(device.clone(), Instant::now());
-                self.battery_in_flight.insert(device.clone());
-                let tx = self.ui_tx.clone();
-                let rt = self.rt.clone();
-                let path = path.clone();
-                rt.spawn(async move {
-                    let info = devices::get_battery_info(device.clone(), path).await;
-                    let _ = tx.send(UiMessage::Battery { device, info });
-                });
             }
+        }
+        if self.scrcpy_checked_once
+            && !self.is_downloading
+            && self
+                .scrcpy_update_retry_at
+                .is_some_and(|at| Instant::now() >= at)
+        {
+            self.scrcpy_update_retry_at = None;
+            self.check_scrcpy_update(true, cx);
         }
         if !self.app_update_checking
             && self.last_update_check.elapsed() >= Duration::from_secs(6 * 60 * 60)
@@ -1232,10 +1328,24 @@ impl AppView {
         let width = self.config.vd_width.unwrap_or(1920).clamp(480, 3840) as f32;
         let height = self.config.vd_height.unwrap_or(1080).clamp(360, 2160) as f32;
         let dpi = self.config.vd_dpi.unwrap_or(420).clamp(120, 640) as f32;
-        let max_zoom = self
+        let max_zoom = ((self
             .active_camera_zoom_max()
             .unwrap_or(10.0)
-            .clamp(1.0, 10.0);
+            .clamp(1.0, 10.0)
+            * 10.0)
+            .floor()
+            / 10.0)
+            .max(1.0);
+        if (self.zoom_slider.read(cx).max_value() - max_zoom).abs() > 0.01 {
+            self.zoom_slider.update(cx, |slider, cx| {
+                slider.set_max(max_zoom, window, cx);
+                slider.set_value(
+                    self.config.camera_zoom.unwrap_or(1.0).clamp(1.0, max_zoom),
+                    window,
+                    cx,
+                );
+            });
+        }
         let zoom = self.config.camera_zoom.unwrap_or(1.0).clamp(1.0, max_zoom);
         for (slider, target) in [
             (&self.vd_width_slider, width),
@@ -1319,7 +1429,10 @@ impl AppView {
         self.window_active = window.is_window_active();
         self.window_visible = window.is_visible();
         self.sync_vd_sliders(window, cx);
-        self.sync_combos(window, cx);
+        if self.combos_dirty {
+            self.sync_combos(window, cx);
+            self.combos_dirty = false;
+        }
         self.sync_modal_focus(window, cx);
         if self.clear_terminal_input {
             self.clear_terminal_input = false;
@@ -1334,6 +1447,12 @@ impl AppView {
         if self.clear_pair_code_input {
             self.clear_pair_code_input = false;
             self.pair_code_input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        if self.clear_test_lab_type_input {
+            self.clear_test_lab_type_input = false;
+            self.test_lab
+                .type_input
                 .update(cx, |input, cx| input.set_value("", window, cx));
         }
 
@@ -1482,6 +1601,7 @@ impl AppView {
     pub(crate) fn mark_config_dirty(&mut self) {
         self.config_dirty = true;
         self.config_change_at = Some(Instant::now());
+        self.combos_dirty = true;
     }
 
     pub fn persist_config(&mut self) {
@@ -1592,11 +1712,15 @@ impl AppView {
         // Input placeholders are owned by the GPUI input state, so refresh
         // them explicitly when the locale changes.
         let terminal_placeholder = self.tr("logPanel.terminalPlaceholder");
+        let filter_placeholder = self.tr("common.search");
         let ip_placeholder = self.tr("sidebar.ipPlaceholder");
         let port_placeholder = self.tr("sidebar.ipPortPlaceholder");
         let code_placeholder = self.tr("sidebar.pairingCodePlaceholder");
         self.terminal_input.update(cx, |input, cx| {
             input.set_placeholder(terminal_placeholder, window, cx)
+        });
+        self.log_filter_input.update(cx, |input, cx| {
+            input.set_placeholder(filter_placeholder, window, cx)
         });
         self.connect_ip_input.update(cx, |input, cx| {
             input.set_placeholder(ip_placeholder, window, cx)
@@ -1610,6 +1734,8 @@ impl AppView {
         self.modal_code_input.update(cx, |input, cx| {
             input.set_placeholder(code_placeholder, window, cx)
         });
+        self.test_lab.refresh_placeholders(&self.i18n, window, cx);
+        self.combos_dirty = true;
         if self.background_mode {
             self.sync_tray();
         }
@@ -1666,8 +1792,10 @@ impl AppView {
 
     // ── Alerts ───────────────────────────────────────────────────────────
     pub fn show_alert(&mut self, title: String, message: String, kind: &str) {
-        // Update-install progress owns the single alert surface until it ends.
+        // Update-install progress owns the single alert surface until it ends;
+        // keep the latest concurrent alert instead of dropping it.
         if self.is_updating_app {
+            self.queued_alert = Some((title, message, kind.to_string()));
             return;
         }
         self.alert = AlertState {
@@ -1686,17 +1814,32 @@ impl AppView {
     pub fn close_settings_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.show_settings_menu {
             self.show_settings_menu = false;
-            self.focus_handle.focus(window, cx);
+            self.settings_button_focus.focus(window, cx);
             cx.notify();
         }
     }
 
     pub fn close_pairing_modal(&mut self, cx: &mut Context<Self>) {
+        if self.modal_submitting {
+            return;
+        }
         self.pairing_target = None;
+        self.modal_pair_request = None;
+        self.pair_request_generation = self.pair_request_generation.wrapping_add(1);
         self.modal_submitting = false;
         self.modal_code_error = false;
         self.clear_modal_code = true;
         cx.notify();
+    }
+
+    /// Opens an allowlisted external URL and surfaces failures in an alert
+    /// instead of silently dropping them.
+    pub fn open_external_link(&mut self, url: &str, cx: &mut Context<Self>) {
+        if let Err(error) = binaries::open_external_url(url) {
+            let message = self.trf("logs.genericError", &[("error", &error)]);
+            self.show_alert(self.tr("common.kindError"), message, "error");
+            cx.notify();
+        }
     }
 
     pub fn run_alert_action(&mut self, action: AlertAction, cx: &mut Context<Self>) {
@@ -1704,9 +1847,7 @@ impl AppView {
         match action {
             AlertAction::StartSession => self.perform_start(cx),
             AlertAction::UpdateScrcpy => self.run_update_scrcpy(cx),
-            AlertAction::OpenUrl(url) => {
-                let _ = binaries::open_external_url(&url);
-            }
+            AlertAction::OpenUrl(url) => self.open_external_link(&url, cx),
             AlertAction::InstallAppUpdate => self.install_app_update(cx),
             AlertAction::CancelAppUpdate => self.cancel_app_update(cx),
         }
@@ -1934,9 +2075,6 @@ impl AppView {
         if !device.is_empty() {
             self.config.device = device.clone();
             self.mark_config_dirty();
-        } else if !self.config.device.is_empty() {
-            self.config.device.clear();
-            self.mark_config_dirty();
         }
         self.state.set_active_device(
             if !device.is_empty() && self.running_devices.contains(&device) {
@@ -1950,6 +2088,7 @@ impl AppView {
         }
         self.reconcile_with_capabilities(cx);
         self.sync_test_lab_device(cx);
+        self.combos_dirty = true;
         cx.notify();
     }
 
@@ -1999,15 +2138,17 @@ impl AppView {
                 self.logs
                     .add(line, Some(openscrcpy_core::logs::LogLevel::Ok));
             }
-            let handoff = self
-                .wireless_handoff
+            let mut handoff = self.wireless_handoff.take();
+            if handoff
                 .as_ref()
-                .filter(|(_, _, at)| at.elapsed() < Duration::from_secs(120))
-                .map(|(device, ip, _)| (device.clone(), ip.clone()));
+                .is_some_and(|(_, _, at)| at.elapsed() >= Duration::from_secs(120))
+            {
+                handoff = None;
+            }
             let mut handoff_removed: Option<String> = None;
             for device in &removed {
                 let switching = self.wireless_switching.as_deref() == Some(device.as_str());
-                if let Some((old_serial, ip)) = &handoff
+                if let Some((old_serial, ip, _)) = &handoff
                     && old_serial == device
                 {
                     // The USB serial vanishes right after switching adbd to
@@ -2016,11 +2157,12 @@ impl AppView {
                     self.logs
                         .add(line, Some(openscrcpy_core::logs::LogLevel::System));
                     handoff_removed = Some(device.clone());
-                    self.wireless_handoff = None;
+                    handoff = None;
                 } else if switching {
                     // The USB serial disappears during `adb tcpip` before the
                     // async wireless handoff result reaches the UI; suppress
                     // the false disconnect and its notification.
+                    self.wireless_switching = None;
                     handoff_removed = Some(device.clone());
                 } else {
                     let line = self.trf("logs.deviceDisconnected", &[("device", device)]);
@@ -2028,6 +2170,7 @@ impl AppView {
                         .add(line, Some(openscrcpy_core::logs::LogLevel::System));
                 }
             }
+            self.wireless_handoff = handoff;
             if self.has_device_baseline {
                 for device in &added {
                     self.notify(CoreNotification::DeviceAdded, device);
@@ -2061,6 +2204,8 @@ impl AppView {
                 // Invalidate any in-flight probe for a removed/reconnected
                 // serial (otherwise a stale result could apply to the new
                 // device instance with the same serial).
+                self.list_options_generation = self.list_options_generation.wrapping_add(1);
+                self.camera_refresh_in_flight = false;
                 self.capability_generation = self.capability_generation.wrapping_add(1);
                 self.capabilities_in_flight.clear();
                 self.capabilities_next_at.clear();
@@ -2098,10 +2243,18 @@ impl AppView {
                 self.pending_wireless_device = None;
                 self.set_active_device(target, cx);
             } else if !new_devices.contains(&self.active_device) {
-                let next = new_devices.first().cloned().unwrap_or_default();
+                let next = if !self.config.device.is_empty()
+                    && new_devices.contains(&self.config.device)
+                {
+                    self.config.device.clone()
+                } else {
+                    new_devices.first().cloned().unwrap_or_default()
+                };
                 self.set_active_device(next, cx);
             }
+            self.combos_dirty = true;
         } else {
+            self.camera_refresh_in_flight = false;
             self.devices.clear();
             self.unavailable_devices.clear();
             self.mdns_devices.clear();
@@ -2112,12 +2265,12 @@ impl AppView {
             self.capabilities_next_at.clear();
             self.capabilities_attempts.clear();
             self.capability_generation = self.capability_generation.wrapping_add(1);
-            if !self.active_device.is_empty() || !self.config.device.is_empty() {
+            if !self.active_device.is_empty() {
                 self.active_device.clear();
-                self.config.device.clear();
                 self.state.set_active_device(None);
-                self.mark_config_dirty();
+                self.combos_dirty = true;
             }
+            self.list_options_generation = self.list_options_generation.wrapping_add(1);
             if !silent {
                 let message = list.message.unwrap_or_else(|| "unknown error".into());
                 let line = self.trf("logs.discoveryError", &[("error", &message)]);
@@ -2141,7 +2294,9 @@ impl AppView {
                     upgrade_pairing_target(self.pairing_target.take(), &self.mdns_devices);
             } else {
                 if let Some(message) = mdns.message {
-                    eprintln!("[ADB MDNS] Failed to get mdns devices: {message}");
+                    let line = self.trf("logs.genericError", &[("error", &message)]);
+                    self.logs
+                        .add(line, Some(openscrcpy_core::logs::LogLevel::Warn));
                 }
                 self.mdns_devices.clear();
             }
@@ -2156,6 +2311,7 @@ impl AppView {
         self.device_friendly_names
             .get(device)
             .cloned()
+            .or_else(|| self.device_models.get(device).cloned())
             .unwrap_or_else(|| device.to_string())
     }
 
@@ -2324,16 +2480,18 @@ impl AppView {
     }
 
     pub fn connect_device(&mut self, ip: String, cx: &mut Context<Self>) {
+        let ip = ip.trim().to_string();
         if ip.is_empty() || self.connecting {
+            return;
+        }
+        let target = connect_target(&ip);
+        if let Err(error) = validate::adb_address(&target) {
+            self.connect_error = Some(self.trf("sidebar.connectFailed", &[("message", &error)]));
+            cx.notify();
             return;
         }
         self.connecting = true;
         self.connect_error = None;
-        let target = if ip.contains(':') {
-            ip.clone()
-        } else {
-            format!("{ip}:5555")
-        };
         let tx = self.ui_tx.clone();
         let rt = self.rt.clone();
         let state = self.state.clone();
@@ -2425,8 +2583,19 @@ impl AppView {
     }
 
     pub fn pair_device(&mut self, ip: String, code: String, cx: &mut Context<Self>) {
-        self.modal_pair_request = None;
+        let ip = ip.trim().to_string();
+        let code = code.trim().to_string();
         if ip.is_empty() || code.is_empty() || self.pairing || self.is_refreshing {
+            return;
+        }
+        if let Err(error) = validate::adb_address(&ip) {
+            self.pair_error = Some(self.trf("sidebar.pairFailed", &[("message", &error)]));
+            cx.notify();
+            return;
+        }
+        if let Err(error) = validate::pairing_code(&code) {
+            self.pair_error = Some(self.trf("sidebar.pairFailed", &[("message", &error)]));
+            cx.notify();
             return;
         }
         self.pairing = true;
@@ -2441,6 +2610,7 @@ impl AppView {
             let _ = tx.send(UiMessage::AdbPair {
                 ip: ip_owned,
                 result,
+                request_generation: 0,
             });
         });
         cx.notify();
@@ -2450,17 +2620,17 @@ impl AppView {
         &mut self,
         ip: String,
         result: Result<CommandResult, String>,
+        request_generation: u64,
         cx: &mut Context<Self>,
     ) {
-        let modal_request_matches = self.modal_pair_request.as_deref() == Some(ip.as_str());
-        if modal_request_matches {
+        if request_generation != 0 {
+            if self.modal_pair_request.as_ref() != Some(&(ip.clone(), request_generation)) {
+                // A closed/reopened modal invalidated this request.
+                return;
+            }
             self.modal_pair_request = None;
         }
-        let is_modal = modal_request_matches
-            || self
-                .pairing_target
-                .as_ref()
-                .is_some_and(|target| target.address == ip);
+        let is_modal = request_generation != 0;
         if is_modal {
             self.modal_submitting = false;
         } else {
@@ -2515,19 +2685,26 @@ impl AppView {
         cx.notify();
     }
 
-    pub fn submit_pairing_modal(&mut self, code: String) {
+    pub fn submit_pairing_modal(&mut self, code: String, cx: &mut Context<Self>) {
         if self.modal_submitting {
             return;
         }
         let Some(target) = self.pairing_target.clone() else {
             return;
         };
-        if !target.service.contains("_adb-tls-pairing") || validate::pairing_code(&code).is_err() {
+        if !target.service.contains("_adb-tls-pairing")
+            || validate::pairing_code(&code).is_err()
+            || validate::adb_address(&target.address).is_err()
+        {
+            self.modal_code_error = true;
+            cx.notify();
             return;
         }
         self.modal_submitting = true;
         self.modal_code_error = false;
-        self.modal_pair_request = Some(target.address.clone());
+        self.pair_request_generation = self.pair_request_generation.wrapping_add(1);
+        let request_generation = self.pair_request_generation;
+        self.modal_pair_request = Some((target.address.clone(), request_generation));
         self.pair_error = None;
         let tx = self.ui_tx.clone();
         let rt = self.rt.clone();
@@ -2536,13 +2713,18 @@ impl AppView {
         let ip = target.address.clone();
         rt.spawn(async move {
             let result = devices::adb_pair(&state.events, ip.clone(), code, path).await;
-            let _ = tx.send(UiMessage::AdbPair { ip, result });
+            let _ = tx.send(UiMessage::AdbPair {
+                ip,
+                result,
+                request_generation,
+            });
         });
     }
 
     pub fn open_pairing(&mut self, device: MdnsDevice, cx: &mut Context<Self>) {
         self.pairing_target = Some(device);
         self.modal_pair_request = None;
+        self.pair_request_generation = self.pair_request_generation.wrapping_add(1);
         self.modal_code_error = false;
         self.modal_submitting = false;
         self.clear_modal_code = true;
@@ -2635,9 +2817,14 @@ impl AppView {
                         if !self.devices.contains(&target) {
                             self.devices.push(target.clone());
                         }
+                        if !self.prev_devices.contains(&target) {
+                            self.prev_devices.push(target.clone());
+                        }
                         self.pending_wireless_device = None;
                         self.set_active_device(target.clone(), cx);
-                        if let Some(old_serial) = switched_from {
+                        if let Some(old_serial) = switched_from
+                            && self.devices.contains(&old_serial)
+                        {
                             self.wireless_handoff = Some((old_serial, target, Instant::now()));
                         }
                     }
@@ -2813,6 +3000,9 @@ impl AppView {
             .add(line, Some(openscrcpy_core::logs::LogLevel::System));
         self.list_options_generation = self.list_options_generation.wrapping_add(1);
         let generation = self.list_options_generation;
+        if arg == "--list-cameras" {
+            self.camera_refresh_in_flight = true;
+        }
         let tx = self.ui_tx.clone();
         let rt = self.rt.clone();
         let path = self.custom_path();
@@ -2835,7 +3025,11 @@ impl AppView {
         res: CommandResult,
         generation: u64,
     ) {
-        if generation != self.list_options_generation {
+        let is_latest = generation == self.list_options_generation;
+        if arg == "--list-cameras" && is_latest {
+            self.camera_refresh_in_flight = false;
+        }
+        if !is_latest || !self.devices.contains(&device) {
             return;
         }
         if !res.success {
@@ -2851,6 +3045,7 @@ impl AppView {
                 }
                 self.capabilities_next_at
                     .insert(device, Instant::now() + Duration::from_secs(15));
+                self.combos_dirty = true;
                 self.reconcile_with_capabilities_quiet();
             }
             return;
@@ -2886,6 +3081,7 @@ impl AppView {
                     self.capabilities_next_at
                         .insert(device, Instant::now() + Duration::from_secs(15));
                 }
+                self.combos_dirty = true;
                 self.reconcile_with_capabilities_quiet();
             }
         } else if let Some(message) = res.message {
@@ -2960,12 +3156,19 @@ impl AppView {
             config.window_y = None;
         }
         self.is_starting = true;
+        self.stop_request_generations.remove(&device);
+        self.start_request_generation = self.start_request_generation.wrapping_add(1);
+        let generation = self.start_request_generation;
         let tx = self.ui_tx.clone();
         let rt = self.rt.clone();
         let state = self.state.clone();
         rt.spawn(async move {
             let result = session::run_scrcpy(&state, config).await;
-            let _ = tx.send(UiMessage::StartFinished { device, result });
+            let _ = tx.send(UiMessage::StartFinished {
+                device,
+                result,
+                generation,
+            });
         });
         cx.notify();
     }
@@ -2975,17 +3178,28 @@ impl AppView {
             return;
         }
         let device = self.active_device.clone();
-        self.started_mode_by_device.remove(&device);
         self.stop_scrcpy(device, cx);
     }
 
     pub fn stop_scrcpy(&mut self, device: String, cx: &mut Context<Self>) {
+        let generation = {
+            let entry = self
+                .stop_request_generations
+                .entry(device.clone())
+                .or_insert(0);
+            *entry = entry.wrapping_add(1);
+            *entry
+        };
         let tx = self.ui_tx.clone();
         let rt = self.rt.clone();
         let state = self.state.clone();
         rt.spawn(async move {
             let result = session::stop_scrcpy(&state, &device).await;
-            let _ = tx.send(UiMessage::StopFinished { device, result });
+            let _ = tx.send(UiMessage::StopFinished {
+                device,
+                result,
+                generation,
+            });
         });
         cx.notify();
     }
@@ -3082,11 +3296,14 @@ impl AppView {
         self.capabilities_in_flight.clear();
         self.capabilities_next_at.clear();
         self.capabilities_attempts.clear();
+        self.list_options_generation = self.list_options_generation.wrapping_add(1);
+        self.camera_refresh_in_flight = false;
+        self.combos_dirty = true;
         if !found && !self.onboarding_done {
             self.onboarding_open = true;
         }
         if found {
-            self.check_scrcpy_update(false, cx);
+            self.check_scrcpy_update(true, cx);
         }
         self.reconcile_with_capabilities(cx);
         self.ensure_device_capabilities();
@@ -3097,6 +3314,8 @@ impl AppView {
         if self.is_downloading {
             return;
         }
+        self.download_generation = self.download_generation.wrapping_add(1);
+        let generation = self.download_generation;
         self.is_downloading = true;
         self.download_completed = false;
         self.download_error = None;
@@ -3106,20 +3325,22 @@ impl AppView {
         let state = self.state.clone();
         rt.spawn(async move {
             let result = binaries::download_scrcpy(state.as_ref()).await;
-            let _ = tx.send(UiMessage::DownloadDone(result));
+            let _ = tx.send(UiMessage::DownloadDone { result, generation });
         });
         cx.notify();
     }
 
     fn handle_download_started(&mut self) {
+        if !self.is_downloading {
+            return;
+        }
         self.download_completed = false;
-        self.is_downloading = true;
         self.download_error = None;
         self.download_progress = 0;
     }
 
     fn handle_download_complete(&mut self, cx: &mut Context<Self>) {
-        if self.download_completed {
+        if !self.is_downloading || self.download_completed {
             return;
         }
         self.download_completed = true;
@@ -3131,13 +3352,26 @@ impl AppView {
         self.refresh_devices_until_settled(cx, Duration::ZERO);
     }
 
-    fn handle_download_done(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
+    fn handle_download_done(
+        &mut self,
+        result: Result<(), String>,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        if generation != self.download_generation {
+            return;
+        }
         self.is_downloading = false;
         match result {
             Ok(()) => {
+                // The authoritative completion path: status events may have
+                // been lost or reordered, so allow completion here.
+                self.download_completed = false;
+                self.is_downloading = true;
                 self.handle_download_complete(cx);
             }
             Err(error) => {
+                self.download_completed = true;
                 self.download_error = Some(error.clone());
                 let line = self.trf("logs.downloadError", &[("error", &error)]);
                 self.logs
@@ -3156,6 +3390,9 @@ impl AppView {
     }
 
     pub fn complete_onboarding(&mut self, cx: &mut Context<Self>) {
+        if self.is_downloading {
+            return;
+        }
         self.store.set("scrcpy_onboarding_done", "true");
         self.onboarding_done = true;
         self.onboarding_open = false;
@@ -3300,11 +3537,16 @@ impl AppView {
                     );
                 }
             }
-            Err(_) => {
+            Err(error) => {
                 if !silent {
                     self.show_alert(
                         self.tr("alerts.appCheckFailedTitle"),
-                        self.tr("alerts.appCheckFailedMsg"),
+                        format!(
+                            "{}\n{}: {}",
+                            self.tr("alerts.appCheckFailedMsg"),
+                            self.tr("alerts.wirelessConsoleLabel"),
+                            error
+                        ),
                         "warning",
                     );
                 }
@@ -3365,7 +3607,7 @@ impl AppView {
             return;
         };
         if !info.is_installable() {
-            let _ = binaries::open_external_url(&info.url);
+            self.open_external_link(&info.url, cx);
             return;
         }
         self.is_updating_app = true;
@@ -3414,6 +3656,9 @@ impl AppView {
             self.is_updating_app = false;
             self.app_update_install_generation = self.app_update_install_generation.wrapping_add(1);
             self.alert = AlertState::default();
+            if let Some((title, message, kind)) = self.queued_alert.take() {
+                self.show_alert(title, message, &kind);
+            }
         }
         cx.notify();
     }
@@ -3441,6 +3686,7 @@ impl AppView {
                 self.alert.message =
                     self.trf("header.autoProgress", &[("p", &percent.to_string())]);
                 self.alert.progress = Some(percent as f32);
+                self.alert.progress_indeterminate = false;
                 self.alert.progress_detail = Some(self.trf(
                     "header.autoProgressDetail",
                     &[
@@ -3452,7 +3698,10 @@ impl AppView {
             None => {
                 let done = format!("{:.1}", downloaded as f64 / 1_048_576.0);
                 self.alert.message = self.trf("header.autoProgressUnknown", &[("done", &done)]);
+                // Keep a progress slot so the alert still locks modal
+                // interactions, but render the bar as indeterminate.
                 self.alert.progress = Some(0.0);
+                self.alert.progress_indeterminate = true;
                 self.alert.progress_detail = None;
             }
         }
@@ -3470,6 +3719,11 @@ impl AppView {
         }
         self.is_updating_app = false;
         self.app_update_cancel = None;
+        if let Some((title, message, kind)) = self.queued_alert.take()
+            && matches!(result, Ok(None) | Err(_))
+        {
+            self.show_alert(title, message, &kind);
+        }
         match result {
             Ok(Some(path)) => {
                 self.pending_restart_program = Some(PathBuf::from(path));
@@ -3540,7 +3794,12 @@ impl AppView {
         generation: u64,
         cx: &mut Context<Self>,
     ) {
-        if generation != self.scrcpy_update_generation || self.is_updating_app {
+        if generation != self.scrcpy_update_generation {
+            return;
+        }
+        if self.is_updating_app {
+            self.scrcpy_update_checked = None;
+            self.scrcpy_update_retry_at = Some(Instant::now() + Duration::from_secs(5));
             return;
         }
         if value["update_available"].as_bool().unwrap_or(false) {
@@ -3562,22 +3821,43 @@ impl AppView {
                 ..AlertState::default()
             };
         } else if value["latest_version"].is_null() {
-            // Transient failure: allow a later check to retry.
+            // Transient failure: allow a later timed check to retry.
             self.scrcpy_update_checked = None;
+            self.scrcpy_update_retry_at = Some(Instant::now() + Duration::from_secs(60));
         }
         cx.notify();
     }
 
     // ── Log panel actions ────────────────────────────────────────────────
+    /// Log entries currently visible under the console text filter.
+    pub fn visible_logs(&self) -> Vec<&openscrcpy_core::logs::LogEntry> {
+        let needle = self.log_filter.trim().to_lowercase();
+        self.logs
+            .logs()
+            .iter()
+            .filter(|entry| {
+                needle.is_empty()
+                    || entry.text.to_lowercase().contains(&needle)
+                    || entry.time.contains(&needle)
+            })
+            .collect()
+    }
+
     pub fn copy_logs(&mut self, cx: &mut Context<Self>) {
         let text = self
-            .logs
-            .logs()
+            .visible_logs()
             .iter()
             .map(|entry| format!("[{}] {}", entry.time, entry.text))
             .collect::<Vec<_>>()
             .join("\n");
         cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.log_copied = true;
+        self.log_copied_at = Some(Instant::now());
+        cx.notify();
+    }
+
+    pub fn copy_log_line(&mut self, time: &str, text: &str, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(format!("[{time}] {text}")));
         self.log_copied = true;
         self.log_copied_at = Some(Instant::now());
         cx.notify();
@@ -3729,12 +4009,11 @@ impl AppView {
             }
             return true;
         }
-        if self.pairing_target.is_some() && key == "escape" {
-            self.close_pairing_modal(cx);
-            return true;
-        }
-        if self.onboarding_open && key == "escape" {
-            self.complete_onboarding(cx);
+        // Route Escape in the same stacking order as `active_modal()` and
+        // the overlay renderer: about, help, test lab, pairing, onboarding.
+        if self.show_about && key == "escape" {
+            self.show_about = false;
+            cx.notify();
             return true;
         }
         if self.show_help && key == "escape" {
@@ -3742,13 +4021,18 @@ impl AppView {
             cx.notify();
             return true;
         }
-        if self.show_about && key == "escape" {
-            self.show_about = false;
-            cx.notify();
-            return true;
-        }
         if self.test_lab.open && key == "escape" {
             self.close_test_lab(cx);
+            return true;
+        }
+        if self.pairing_target.is_some() && key == "escape" {
+            self.close_pairing_modal(cx);
+            return true;
+        }
+        if self.onboarding_open && key == "escape" {
+            if !self.is_downloading {
+                self.complete_onboarding(cx);
+            }
             return true;
         }
         if self.show_settings_menu && key == "escape" {
@@ -4000,7 +4284,11 @@ impl AppView {
                     let level = openscrcpy_core::logs::LogLevel::from_text(&filtered);
                     match self.localize_platform_log(&filtered) {
                         LogLocalization::Drop => {}
-                        LogLocalization::Text(localized) => self.logs.add(localized, level),
+                        LogLocalization::Text(localized) => {
+                            let localized_level =
+                                openscrcpy_core::logs::LogLevel::from_text(&localized).or(level);
+                            self.logs.add(localized, localized_level);
+                        }
                         LogLocalization::Keep => self.logs.add(filtered, level),
                     }
                 }
@@ -4038,7 +4326,6 @@ impl AppView {
                 self.mic_levels.insert(device, db.round() as i32);
             }
         }
-        cx.notify();
     }
 
     fn resync_sessions_from_state(&mut self, cx: &mut Context<Self>) {
@@ -4061,6 +4348,14 @@ impl AppView {
             .retain(|device, _| active.contains(device));
         self.mic_routes.retain(|device, _| active.contains(device));
         self.mic_levels.retain(|device, _| active.contains(device));
+        self.started_mode_by_device
+            .retain(|device, _| active.contains(device));
+        if self.active_device.is_empty() || !active.contains(&self.active_device) {
+            self.state.set_active_device(None);
+        } else {
+            self.state
+                .set_active_device(Some(self.active_device.clone()));
+        }
         cx.notify();
     }
 
@@ -4068,8 +4363,9 @@ impl AppView {
         match data.kind.as_deref() {
             Some("downloading") => self.handle_download_started(),
             Some("download-progress") => {
-                self.is_downloading = true;
-                self.download_progress = data.percent.unwrap_or(0);
+                if self.is_downloading && !self.download_completed {
+                    self.download_progress = data.percent.unwrap_or(0);
+                }
             }
             Some("download-complete") => self.handle_download_complete(cx),
             _ => {}
@@ -4085,6 +4381,7 @@ impl AppView {
                 self.state.set_active_device(Some(device));
             }
         } else {
+            let was_running = self.running_devices.contains(&device);
             self.running_devices.retain(|d| d != &device);
             if self.started_mode_by_device.contains_key(&device) {
                 let running_still = self.running_devices.contains(&device);
@@ -4100,7 +4397,7 @@ impl AppView {
             }
             let failed = data.reason.as_deref() == Some("error")
                 || (data.reason.as_deref() == Some("exited") && data.success == Some(false));
-            if failed {
+            if failed && was_running {
                 self.notify(CoreNotification::SessionEnded, &device);
             }
         }
@@ -4108,6 +4405,10 @@ impl AppView {
     }
 
     pub fn handle_messages(&mut self, messages: Vec<UiMessage>, cx: &mut Context<Self>) {
+        let only_mic_levels = !messages.is_empty()
+            && messages
+                .iter()
+                .all(|message| matches!(message, UiMessage::Event(AppEvent::MicLevel { .. })));
         for message in messages {
             match message {
                 UiMessage::Event(event) => self.handle_event(event, cx),
@@ -4150,7 +4451,9 @@ impl AppView {
                     generation,
                     capabilities,
                 } => self.handle_device_capabilities(device, generation, capabilities, cx),
-                UiMessage::DownloadDone(result) => self.handle_download_done(result, cx),
+                UiMessage::DownloadDone { result, generation } => {
+                    self.handle_download_done(result, generation, cx)
+                }
                 UiMessage::ScrcpyUpdate { value, generation } => {
                     self.handle_scrcpy_update(value, generation, cx)
                 }
@@ -4167,19 +4470,25 @@ impl AppView {
                 UiMessage::AppUpdateInstalled { result, generation } => {
                     self.handle_app_update_installed(result, generation, cx)
                 }
-                UiMessage::StartFinished { device, result } => {
-                    self.is_starting = false;
-                    if let Err(error) = result {
-                        self.started_mode_by_device.remove(&device);
-                        let line = self.trf("logs.failedToStartScrcpy", &[("error", &error)]);
-                        self.logs
-                            .add(line, Some(openscrcpy_core::logs::LogLevel::Err));
-                        self.notify(CoreNotification::SessionFailed, &device);
-                        self.show_alert(
-                            self.tr("alerts.startFailedTitle"),
-                            self.trf("alerts.startFailedMsg", &[("error", &error)]),
-                            "error",
-                        );
+                UiMessage::StartFinished {
+                    device,
+                    result,
+                    generation,
+                } => {
+                    if generation == self.start_request_generation {
+                        self.is_starting = false;
+                        if let Err(error) = result {
+                            self.started_mode_by_device.remove(&device);
+                            let line = self.trf("logs.failedToStartScrcpy", &[("error", &error)]);
+                            self.logs
+                                .add(line, Some(openscrcpy_core::logs::LogLevel::Err));
+                            self.notify(CoreNotification::SessionFailed, &device);
+                            self.show_alert(
+                                self.tr("alerts.startFailedTitle"),
+                                self.trf("alerts.startFailedMsg", &[("error", &error)]),
+                                "error",
+                            );
+                        }
                     }
                 }
                 UiMessage::RefreshSettled { generation } => {
@@ -4188,18 +4497,25 @@ impl AppView {
                         self.sync_refreshing();
                     }
                 }
-                UiMessage::StopFinished { device, result } => {
-                    if let Err(error) = result {
-                        let line = self.trf("logs.failedToStopScrcpy", &[("error", &error)]);
-                        self.logs
-                            .add(line, Some(openscrcpy_core::logs::LogLevel::Err));
-                        self.show_alert(
-                            self.tr("alerts.stopFailedTitle"),
-                            self.trf("alerts.stopFailedMsg", &[("error", &error)]),
-                            "error",
-                        );
-                    } else {
-                        self.started_mode_by_device.remove(&device);
+                UiMessage::StopFinished {
+                    device,
+                    result,
+                    generation,
+                } => {
+                    if self.stop_request_generations.get(&device) == Some(&generation) {
+                        self.stop_request_generations.remove(&device);
+                        if let Err(error) = result {
+                            let line = self.trf("logs.failedToStopScrcpy", &[("error", &error)]);
+                            self.logs
+                                .add(line, Some(openscrcpy_core::logs::LogLevel::Err));
+                            self.show_alert(
+                                self.tr("alerts.stopFailedTitle"),
+                                self.trf("alerts.stopFailedMsg", &[("error", &error)]),
+                                "error",
+                            );
+                        } else if !self.running_devices.contains(&device) {
+                            self.started_mode_by_device.remove(&device);
+                        }
                     }
                 }
                 UiMessage::AdbConnect {
@@ -4207,7 +4523,11 @@ impl AppView {
                     result,
                     retried,
                 } => self.handle_adb_connect(ip, result, retried, cx),
-                UiMessage::AdbPair { ip, result } => self.handle_adb_pair(ip, result, cx),
+                UiMessage::AdbPair {
+                    ip,
+                    result,
+                    request_generation,
+                } => self.handle_adb_pair(ip, result, request_generation, cx),
                 UiMessage::Wireless(result) => self.handle_wireless(result, cx),
                 UiMessage::DeviceOp(res) => {
                     if let Some(message) = res.message {
@@ -4229,21 +4549,28 @@ impl AppView {
                     generation,
                 } => self.handle_list_options(device, arg, result, generation),
                 UiMessage::TerminalResult(result) => self.handle_terminal_result(result),
-                UiMessage::TestLabState { device, result } => {
-                    self.handle_test_lab_state(device, result, cx)
-                }
+                UiMessage::TestLabState {
+                    device,
+                    result,
+                    generation,
+                } => self.handle_test_lab_state(device, result, generation, cx),
                 UiMessage::TestLabDone {
                     device,
                     action,
                     result,
                     refresh,
-                } => self.handle_test_lab_done(device, action, result, refresh, cx),
-                UiMessage::TestLabScreenshot { device, result } => {
-                    self.handle_test_lab_screenshot(device, result, cx)
-                }
-                UiMessage::TestLabAudit { device, result } => {
-                    self.handle_test_lab_audit(device, result, cx)
-                }
+                    generation,
+                } => self.handle_test_lab_done(device, action, result, refresh, generation, cx),
+                UiMessage::TestLabScreenshot {
+                    device,
+                    result,
+                    generation,
+                } => self.handle_test_lab_screenshot(device, result, generation, cx),
+                UiMessage::TestLabAudit {
+                    device,
+                    result,
+                    generation,
+                } => self.handle_test_lab_audit(device, result, generation, cx),
                 UiMessage::Reconnect { ip, success } => {
                     self.reconnect_in_flight.remove(&ip);
                     if success {
@@ -4265,7 +4592,10 @@ impl AppView {
                 }
             }
         }
-        cx.notify();
+        if !only_mic_levels || self.last_mic_notify.elapsed() >= Duration::from_millis(100) {
+            self.last_mic_notify = Instant::now();
+            cx.notify();
+        }
     }
 }
 

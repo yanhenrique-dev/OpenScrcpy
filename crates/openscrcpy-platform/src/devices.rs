@@ -111,7 +111,10 @@ pub async fn adb_connect(
                 }
             }
             match parse_adb_connect_result(output.status.success(), &out_text, &err_text) {
-                Ok(detail) => Ok(result(true, detail)),
+                Ok(detail) => match verify_adb_target_online(&adb_path, &ip).await {
+                    Ok(()) => Ok(result(true, detail)),
+                    Err(error) => Ok(result(false, error)),
+                },
                 Err(detail) => Ok(result(false, detail)),
             }
         }
@@ -122,6 +125,51 @@ pub async fn adb_connect(
             Ok(result(false, error))
         }
     }
+}
+
+async fn verify_adb_target_online(adb_path: &str, target: &str) -> Result<(), String> {
+    let mut last_state = None;
+    for attempt in 0..10 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        let mut cmd = create_command(adb_path);
+        cmd.arg("devices").arg("-l");
+        let Ok(output) = output_with_timeout(cmd, Duration::from_secs(3)).await else {
+            continue;
+        };
+        if !output.status.success() {
+            continue;
+        }
+        let list = parse_adb_devices(&String::from_utf8_lossy(&output.stdout));
+        if list.devices.iter().any(|serial| serial == target) {
+            return Ok(());
+        }
+        if let Some(unavailable) = list
+            .unavailable
+            .iter()
+            .find(|unavailable| unavailable.serial == target)
+        {
+            last_state = Some(unavailable.state.clone());
+            if unavailable.state == "unauthorized" {
+                break;
+            }
+        }
+    }
+    Err(match last_state {
+        Some(state) => format!("{target} is {state}"),
+        None => format!("{target} did not come online"),
+    })
+}
+
+fn is_usable_wifi_ipv4(value: &str) -> bool {
+    value.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| {
+        !ip.is_unspecified()
+            && !ip.is_loopback()
+            && !ip.is_link_local()
+            && !ip.is_multicast()
+            && !ip.is_broadcast()
+    })
 }
 
 pub async fn adb_pair(
@@ -435,13 +483,22 @@ pub async fn goto_wireless(
     events.log("[SYSTEM] Switching to wireless...");
 
     let mut ip = String::new();
-    for probe in ["ip -f inet addr show wlan0", "ip route get 1.1.1.1"] {
+    for (probe, require_wlan) in [
+        ("ip -f inet addr show wlan0", false),
+        ("ip route get 1.1.1.1", true),
+    ] {
         let mut cmd = create_command(&adb_path);
         cmd.args(["-s", &device, "shell", probe]);
         let Ok(output) = output_with_timeout(cmd, Duration::from_secs(5)).await else {
             continue;
         };
-        if let Some(found) = find_wlan_ipv4(&String::from_utf8_lossy(&output.stdout)) {
+        let text = String::from_utf8_lossy(&output.stdout);
+        if !output.status.success() || (require_wlan && !text.contains(" dev wlan0")) {
+            continue;
+        }
+        if let Some(found) = find_wlan_ipv4(&text)
+            && is_usable_wifi_ipv4(&found)
+        {
             ip = found;
             break;
         }
@@ -455,6 +512,8 @@ pub async fn goto_wireless(
         );
     }
 
+    let target = format!("{}:5555", ip);
+    validate::adb_address(&target)?;
     events.log(format!(
         "[SYSTEM] adbd restarting in TCP mode (Wi-Fi IP {}).",
         ip
@@ -478,8 +537,6 @@ pub async fn goto_wireless(
     // phones that take longer to reopen port 5555.
     tokio::time::sleep(Duration::from_millis(1200)).await;
 
-    let target = format!("{}:5555", ip);
-    validate::adb_address(&target)?;
     let mut last_error = String::new();
     let mut connected = false;
     let mut last_logged = String::new();
@@ -658,5 +715,14 @@ mod tests {
         let res = run_terminal_command(None, "push 'oops".into(), None).await;
         assert!(!res.success);
         assert!(res.message.unwrap().contains("Unclosed"));
+    }
+    #[test]
+    fn wifi_ipv4_filter_rejects_non_routable_addresses() {
+        assert!(is_usable_wifi_ipv4("192.168.1.20"));
+        assert!(!is_usable_wifi_ipv4("127.0.0.1"));
+        assert!(!is_usable_wifi_ipv4("169.254.1.2"));
+        assert!(!is_usable_wifi_ipv4("0.0.0.0"));
+        assert!(!is_usable_wifi_ipv4("224.0.0.1"));
+        assert!(!is_usable_wifi_ipv4("255.255.255.255"));
     }
 }

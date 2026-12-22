@@ -18,9 +18,10 @@ TOOL_SHA256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
 TOOL="${APPIMAGETOOL:-${XDG_CACHE_HOME:-$HOME/.cache}/openscrcpy-build/appimagetool-${TOOL_VERSION}-x86_64.AppImage}"
 TOOL_URL="https://github.com/AppImage/appimagetool/releases/download/${TOOL_VERSION}/appimagetool-x86_64.AppImage"
 # Pinned type2-runtime build; update the URL and checksum together.
-RUNTIME_SHA256="617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46"
-RUNTIME_URL="https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64"
-RUNTIME="${APPIMAGE_RUNTIME:-${XDG_CACHE_HOME:-$HOME/.cache}/openscrcpy-build/type2-runtime-x86_64-${RUNTIME_SHA256}}"
+RUNTIME_TAG="20251108"
+RUNTIME_SHA256="2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
+RUNTIME_URL="https://github.com/AppImage/type2-runtime/releases/download/${RUNTIME_TAG}/runtime-x86_64"
+RUNTIME="${APPIMAGE_RUNTIME:-${XDG_CACHE_HOME:-$HOME/.cache}/openscrcpy-build/type2-runtime-x86_64-${RUNTIME_TAG}-${RUNTIME_SHA256}}"
 
 if [ ! -x "$BIN" ]; then
   echo "error: release binary not found at $BIN; run: cargo build --release --locked -p openscrcpy-gpui" >&2
@@ -47,11 +48,41 @@ is_system_lib() {
   esac
 }
 
+is_host_lib() {
+  case "$1" in
+    libGL.so.*|libEGL.so.*|libGLESv2.so.*|libGLX.so.*|libGLdispatch.so.*|libOpenGL.so.*|\
+    libdrm.so.*|libgbm.so.*|libvulkan.so.*|\
+    libX11.so.*|libxcb*.so.*|libXau.so.*|libXdmcp.so.*|libXext.so.*|libXrandr.so.*|\
+    libXcursor.so.*|libXi.so.*|libXinerama.so.*|libXfixes.so.*|libXrender.so.*|\
+    libwayland-client.so.*|libwayland-egl.so.*|libwayland-server.so.*|libwayland-cursor.so.*)
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+ensure_no_missing_libs() {
+  local target="$1" output missing
+  if ! output=$(ldd "$target" 2>/dev/null); then
+    echo "error: cannot inspect shared libraries for $target" >&2
+    exit 1
+  fi
+  missing=$(printf '%s\n' "$output" | awk '/not found/ {print "  " $0}')
+  if [ -n "$missing" ]; then
+    echo "error: unresolved shared libraries for $target:" >&2
+    printf '%s\n' "$missing" >&2
+    exit 1
+  fi
+}
+
 copy_deps() {
   local target="$1" lib name
+  ensure_no_missing_libs "$target"
   ldd "$target" 2>/dev/null | awk '/=> \// {print $3}' | sort -u | while read -r lib; do
     name="$(basename "$lib")"
-    if is_system_lib "$name"; then
+    if is_system_lib "$name" || is_host_lib "$name"; then
       continue
     fi
     if [ ! -e "$APPDIR/usr/lib/$name" ]; then
@@ -80,10 +111,11 @@ fi
 
 if [ ! -f "$RUNTIME" ]; then
   mkdir -p "$(dirname "$RUNTIME")"
-  RUNTIME_TMP="${RUNTIME}.tmp"
-  rm -f "$RUNTIME_TMP"
+  RUNTIME_TMP="${RUNTIME}.tmp.$$"
+  trap 'rm -f "$RUNTIME_TMP"' EXIT
   curl -fsSL --retry 3 -o "$RUNTIME_TMP" "$RUNTIME_URL"
   mv "$RUNTIME_TMP" "$RUNTIME"
+  trap - EXIT
 fi
 if ! echo "${RUNTIME_SHA256}  ${RUNTIME}" | sha256sum -c - >/dev/null 2>&1; then
   echo "error: AppImage runtime checksum mismatch for $RUNTIME" >&2
