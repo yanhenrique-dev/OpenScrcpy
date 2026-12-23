@@ -73,7 +73,7 @@
     "aboutDescription": "在桌面上控制您的安卓设备——镜像、相机和虚拟显示，尽在一个简洁的面板中。",
     "aboutRepository": "代码仓库",
     "aboutReleases": "发布版本",
-    "aboutLicense": "基于 MIT 许可证授权",
+    "aboutLicense": "基于 MITNC-1.0 许可证授权",
     "autoUpdateBtn": "更新并重启",
     "autoDownloading": "下载中…",
     "autoProgress": "正在下载更新… {p}%",
