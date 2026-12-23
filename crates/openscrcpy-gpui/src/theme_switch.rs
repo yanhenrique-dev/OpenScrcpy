@@ -1,5 +1,6 @@
 // From Uiverse.io by mamyapro123 - https://uiverse.io/mamyapro123/cuddly-warthog-66
 // MIT License, Copyright (c) mamyapro123 (Hari Bro)
+// Full license text: THIRD_PARTY_NOTICES.md
 
 //! Native GPUI port of the Uiverse theme switch.
 //!

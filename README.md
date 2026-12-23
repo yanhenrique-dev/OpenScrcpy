@@ -208,4 +208,4 @@ Bug reports, feature requests and pull requests are welcome. Read [CONTRIBUTING.
 
 ## License
 
-This project is licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](https://github.com/the-shop/mitnc) — see the [LICENSE](LICENSE) file for details. Third-party components keep their own licenses.
+This project is licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](https://github.com/the-shop/mitnc) — see the [LICENSE](LICENSE) file for details. Third-party components keep their own licenses — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

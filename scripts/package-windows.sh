@@ -18,7 +18,7 @@ STAGE="$ROOT/dist/windows-stage/OpenScrcpy"
 rm -rf "$ROOT/dist/windows-stage"
 mkdir -p "$STAGE" "$ROOT/dist"
 cp "$BIN" "$STAGE/openscrcpy.exe"
-cp README.md LICENSE "$STAGE/"
+cp README.md LICENSE THIRD_PARTY_NOTICES.md "$STAGE/"
 cp packaging/windows/OpenScrcpy.ico "$STAGE/OpenScrcpy.ico"
 
 ZIP="$ROOT/dist/OpenScrcpy_${VERSION}_windows-x64.zip"
