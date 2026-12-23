@@ -35,6 +35,8 @@ install -m 0644 "$ROOT/packaging/appimage/openscrcpy.desktop" "$APPDIR/openscrcp
 install -m 0644 "$ROOT/packaging/appimage/openscrcpy.png" "$APPDIR/openscrcpy.png"
 cp "$APPDIR/openscrcpy.png" "$APPDIR/.DirIcon"
 install -m 0755 "$BIN" "$APPDIR/usr/bin/openscrcpy"
+install -m 0644 "$ROOT/LICENSE" "$APPDIR/LICENSE"
+install -m 0644 "$ROOT/THIRD_PARTY_NOTICES.md" "$APPDIR/THIRD_PARTY_NOTICES.md"
 
 is_system_lib() {
   case "$1" in
