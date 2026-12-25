@@ -324,6 +324,26 @@ pub fn apply_android_mode_gate(config: &ScrcpyConfig, sdk: Option<u32>) -> Resul
     }
 }
 
+/// `--vd-desktop-mode` is only honored by scrcpy on Android 17+ (API 37). On
+/// older devices the flag is dropped with a warning so desktop mode still
+/// starts normally (matching the scrcpy server behavior).
+pub fn apply_android_desktop_mode_gate(
+    config: &mut ScrcpyConfig,
+    sdk: Option<u32>,
+) -> Option<String> {
+    if config.session_mode != "desktop" || !config.vd_desktop_mode.unwrap_or(false) {
+        return None;
+    }
+    let sdk = sdk?;
+    if sdk >= crate::device_caps::MIN_VIRTUAL_DISPLAY_DESKTOP_MODE_ANDROID_SDK {
+        return None;
+    }
+    config.vd_desktop_mode = Some(false);
+    Some(format!(
+        "[SYSTEM] --vd-desktop-mode requires Android 17+ (device reports SDK {sdk}); starting desktop mode without it."
+    ))
+}
+
 /// Fails before spawning when the selected mode needs a flag this scrcpy build
 /// does not have. Cosmetic flags are filtered separately with a warning.
 pub fn ensure_mode_supported(config: &ScrcpyConfig, caps: &Capabilities) -> Result<(), String> {
@@ -736,6 +756,9 @@ pub fn build_scrcpy_args(
             let h = config.vd_height.unwrap_or(1080);
             let dpi = config.vd_dpi.unwrap_or(420);
             args.push(format!("--new-display={}x{}/{}", w, h, dpi));
+            if config.vd_desktop_mode.unwrap_or(false) {
+                args.push("--vd-desktop-mode".to_string());
+            }
             if let Some(name) = config
                 .vd_name
                 .as_deref()
@@ -940,6 +963,7 @@ mod tests {
             vd_height: None,
             vd_dpi: None,
             vd_name: None,
+            vd_desktop_mode: None,
             rotation: None,
             res: None,
             hid_keyboard: None,
@@ -1581,6 +1605,35 @@ mod tests {
         mirror.vd_name = Some("Desktop".to_string());
         let args = build_scrcpy_args(&mirror, None, None);
         assert!(!args.iter().any(|arg| arg.starts_with("--vd-name")));
+
+        let mut desktop_mode = base_config("desktop");
+        desktop_mode.vd_desktop_mode = Some(true);
+        let args = build_scrcpy_args(&desktop_mode, None, None);
+        assert!(args.contains(&"--vd-desktop-mode".to_string()));
+        let mut mirror_mode = base_config("mirror");
+        mirror_mode.vd_desktop_mode = Some(true);
+        let args = build_scrcpy_args(&mirror_mode, None, None);
+        assert!(!args.contains(&"--vd-desktop-mode".to_string()));
+    }
+
+    #[test]
+    fn desktop_mode_flag_requires_android_17() {
+        let mut config = base_config("desktop");
+        config.vd_desktop_mode = Some(true);
+        assert!(apply_android_desktop_mode_gate(&mut config, None).is_none());
+        assert_eq!(config.vd_desktop_mode, Some(true));
+        assert!(apply_android_desktop_mode_gate(&mut config, Some(37)).is_none());
+        assert_eq!(config.vd_desktop_mode, Some(true));
+
+        let warning = apply_android_desktop_mode_gate(&mut config, Some(36))
+            .expect("Android 16 must drop the desktop-mode flag");
+        assert!(warning.contains("Android 17"));
+        assert_eq!(config.vd_desktop_mode, Some(false));
+
+        let mut mirror = base_config("mirror");
+        mirror.vd_desktop_mode = Some(true);
+        assert!(apply_android_desktop_mode_gate(&mut mirror, Some(30)).is_none());
+        assert_eq!(mirror.vd_desktop_mode, Some(true));
     }
 
     #[test]

@@ -251,6 +251,8 @@
     "backgroundColorTooltip": "لون الخلفية بصيغة ⁦Hex⁩ (مثل ⁦#1a1a1a).⁩ اتركه فارغًا لاستخدام اللون الرمادي الداكن الافتراضي (⁦Scrcpy v4+).⁩",
     "virtualDisplayName": "اسم الشاشة",
     "virtualDisplayNameTooltip": "الاسم الظاهر للشاشة الافتراضية (⁦scrcpy 5.1+).⁩ اتركه فارغًا لاستخدام اسم ⁦scrcpy⁩ الافتراضي (\"⁦scrcpy⁩\").",
+    "vdDesktopMode": "وضع سطح المكتب",
+    "vdDesktopModeTooltip": "يجعل الشاشة الافتراضية مؤهلة لوضع سطح المكتب في ⁦Android⁩، مع نوافذ حرة وشريط مهام (⁦Android 17+⁩؛ ⁦scrcpy 5.2+⁩).",
     "backgroundColorNone": "الافتراضي",
     "backgroundColorInvalid": "استخدم ⁦#RGB⁩ أو ⁦#RRGGBB.⁩",
     "badgeNew": "جديد",

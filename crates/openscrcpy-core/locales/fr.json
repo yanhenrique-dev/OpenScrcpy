@@ -251,6 +251,8 @@
     "backgroundColorTooltip": "Couleur hex pour le fond/letterbox de la fenêtre (ex. #1a1a1a). Laisser vide pour gris foncé par défaut. (scrcpy v4+)",
     "virtualDisplayName": "Nom de l'écran",
     "virtualDisplayNameTooltip": "Nom affiché pour l'écran virtuel (scrcpy 5.1+). Laissez vide pour utiliser le nom par défaut de scrcpy (« scrcpy »).",
+    "vdDesktopMode": "Mode bureau",
+    "vdDesktopModeTooltip": "Rend l'écran virtuel éligible au mode bureau d'Android, avec fenêtres flottantes et barre des tâches (Android 17+ ; scrcpy 5.2+).",
     "backgroundColorNone": "Défaut",
     "backgroundColorInvalid": "Utilisez #RGB ou #RRGGBB.",
     "badgeNew": "NOUVEAU",

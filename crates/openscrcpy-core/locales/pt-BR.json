@@ -251,6 +251,8 @@
     "backgroundColorTooltip": "Cor hex para o fundo/letterbox da janela (ex. #1a1a1a). Deixe vazio para cinza escuro padrão. (scrcpy v4+)",
     "virtualDisplayName": "Nome do display",
     "virtualDisplayNameTooltip": "Nome exibido para a tela virtual (scrcpy 5.1+). Deixe em branco para usar o padrão do scrcpy (\"scrcpy\").",
+    "vdDesktopMode": "Modo desktop",
+    "vdDesktopModeTooltip": "Torna a tela virtual elegível para o modo desktop do Android, com janelas livres e barra de tarefas (Android 17+; scrcpy 5.2+).",
     "backgroundColorNone": "Padrão",
     "backgroundColorInvalid": "Use #RGB ou #RRGGBB.",
     "badgeNew": "NOVO",

@@ -141,6 +141,15 @@ impl AppView {
         self.scrcpy_capabilities.supports(flag)
     }
 
+    /// True when the installed scrcpy advertises `--vd-desktop-mode` and the
+    /// selected phone is known to support Android 17+ desktop mode.
+    pub fn vd_desktop_mode_available(&self) -> bool {
+        self.host_supports("vd-desktop-mode")
+            && self
+                .active_capabilities()
+                .is_none_or(DeviceCapabilities::supports_virtual_display_desktop_mode)
+    }
+
     fn device_supports_audio(&self) -> bool {
         self.active_capabilities()
             .is_none_or(DeviceCapabilities::supports_audio)
@@ -459,6 +468,9 @@ impl AppView {
         }
         if !self.host_supports("vd-name") {
             config.vd_name = Some(String::new());
+        }
+        if !self.vd_desktop_mode_available() {
+            config.vd_desktop_mode = Some(false);
         }
         config.background_color = Some(validate::normalize_background_color(
             config.background_color.as_deref(),

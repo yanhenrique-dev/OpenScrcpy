@@ -50,6 +50,7 @@ pub struct ScrcpyConfig {
     pub vd_height: Option<u32>,
     pub vd_dpi: Option<u32>,
     pub vd_name: Option<String>,
+    pub vd_desktop_mode: Option<bool>,
     pub rotation: Option<String>,
     pub res: Option<String>,
     pub aspect_ratio_lock: Option<bool>,
@@ -104,6 +105,7 @@ impl Default for ScrcpyConfig {
             vd_height: Some(1080),
             vd_dpi: Some(420),
             vd_name: Some(String::new()),
+            vd_desktop_mode: Some(false),
             rotation: None,
             res: Some("0".to_string()),
             aspect_ratio_lock: Some(true),
@@ -247,6 +249,7 @@ pub fn normalize_config_value(value: &Value) -> ScrcpyConfig {
         vd_height: u32_at(obj, "vdHeight", d.vd_height),
         vd_dpi: u32_at(obj, "vdDpi", d.vd_dpi),
         vd_name: string_at(obj, "vdName", d.vd_name.clone()),
+        vd_desktop_mode: bool_at(obj, "vdDesktopMode", d.vd_desktop_mode),
         rotation: string_at(obj, "rotation", d.rotation.clone()),
         res: string_at(obj, "res", d.res.clone()).or_else(|| Some("0".to_string())),
         aspect_ratio_lock: bool_at(obj, "aspectRatioLock", d.aspect_ratio_lock),
@@ -471,6 +474,7 @@ pub fn normalize_config(config: ScrcpyConfig) -> ScrcpyConfig {
         vd_height,
         vd_dpi,
         vd_name,
+        vd_desktop_mode,
         rotation,
         res,
         aspect_ratio_lock,
@@ -501,7 +505,7 @@ impl Serialize for ScrcpyConfig {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
 
-        let mut state = serializer.serialize_struct("ScrcpyConfig", 49)?;
+        let mut state = serializer.serialize_struct("ScrcpyConfig", 50)?;
         state.serialize_field("device", &self.device)?;
         state.serialize_field("sessionMode", &self.session_mode)?;
         if self.bitrate.is_some() {
@@ -578,6 +582,9 @@ impl Serialize for ScrcpyConfig {
         }
         if self.vd_name.is_some() {
             state.serialize_field("vdName", &self.vd_name)?;
+        }
+        if self.vd_desktop_mode.is_some() {
+            state.serialize_field("vdDesktopMode", &self.vd_desktop_mode)?;
         }
         if self.rotation.is_some() {
             state.serialize_field("rotation", &self.rotation)?;
@@ -825,8 +832,23 @@ mod tests {
         assert_eq!(value["sessionMode"], "mirror");
         assert_eq!(value["audioEnabled"], true);
         assert_eq!(value["vdName"], "");
+        assert_eq!(value["vdDesktopMode"], false);
         let parsed: ScrcpyConfig = serde_json::from_value(value).unwrap();
         assert_eq!(parsed, config);
+    }
+
+    #[test]
+    fn vd_desktop_mode_defaults_false_and_round_trips() {
+        let default = ScrcpyConfig::default();
+        assert_eq!(default.vd_desktop_mode, Some(false));
+
+        let enabled = normalize_config_value(&json!({ "vdDesktopMode": true }));
+        assert_eq!(enabled.vd_desktop_mode, Some(true));
+        let value = serde_json::to_value(&enabled).unwrap();
+        assert_eq!(value["vdDesktopMode"], true);
+
+        let invalid = normalize_config_value(&json!({ "vdDesktopMode": "true" }));
+        assert_eq!(invalid.vd_desktop_mode, Some(false));
     }
 
     #[test]

@@ -667,6 +667,29 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
             ),
     );
 
+    // Desktop mode eligibility (Android 17+, scrcpy 5.2+).
+    if view.host_supports("vd-desktop-mode") {
+        let supported = view
+            .active_capabilities()
+            .is_none_or(|caps| caps.supports_virtual_display_desktop_mode());
+        let enabled = supported && view.config.vd_desktop_mode.unwrap_or(false);
+        let hint =
+            (!supported).then(|| view.trf("controlPanel.requiresAndroid", &[("version", "17")]));
+        engine = engine.child(switch_row_state(
+            "vd-desktop-mode",
+            view.tr("controlPanel.vdDesktopMode"),
+            Some(view.tr("controlPanel.vdDesktopModeTooltip")),
+            hint,
+            enabled,
+            !supported,
+            t,
+            cx.listener(|this, checked, _, cx| {
+                this.update_config(|c| c.vd_desktop_mode = Some(*checked));
+                cx.notify();
+            }),
+        ));
+    }
+
     // Display name.
     if view.host_supports("vd-name") {
         engine = engine.child(

@@ -126,9 +126,10 @@ Turn your phone into a professional, hardware-controlled webcam.
 Turn your Android device into a secondary workspace or virtual monitor.
 1. Change **Capture Source** to **Desktop**.
 2. **Display name**: Optional name shown for the virtual display. It is shown and forwarded only when the installed scrcpy reports `--vd-name` (scrcpy 5.1+); older builds hide the field and the option is stripped from the start arguments. Leave blank to keep scrcpy's default name.
-3. **Flex Display**: Toggle ON **Flex Display**. Dragging and resizing the mirror window borders on your computer will dynamically scale the resolution and aspect ratio of your phone's virtual display on the fly to fit your window perfectly with no black bars.
-4. **Background Color**: Customize the window borders or letterbox border colors by typing in a hex value (e.g., `#2b2d42`) with a live preview swatch.
-5. **Keep Active**: Enable **Keep Active** to simulate activity and prevent the virtual display from turning off or sleeping during mirroring sessions.
+3. **Desktop mode** (Android 17+ and scrcpy 5.2+): Enable **Desktop mode** to make the virtual display eligible for Android desktop mode (freeform windows and a taskbar). The switch is disabled on older Android versions, hidden on scrcpy builds without `--vd-desktop-mode`, and the flag is stripped from the effective start config when unsupported.
+4. **Flex Display**: Toggle ON **Flex Display**. Dragging and resizing the mirror window borders on your computer will dynamically scale the resolution and aspect ratio of your phone's virtual display on the fly to fit your window perfectly with no black bars.
+5. **Background Color**: Customize the window borders or letterbox border colors by typing in a hex value (e.g., `#2b2d42`) with a live preview swatch.
+6. **Keep Active**: Enable **Keep Active** to simulate activity and prevent the virtual display from turning off or sleeping during mirroring sessions.
 
 ### 🔊 Audio Forwarding
 The phone's audio is forwarded to the PC by default (scrcpy enables it since v2.0). In **Session Behavior** you can:

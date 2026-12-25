@@ -251,6 +251,8 @@
     "backgroundColorTooltip": "Hex color for the window background/letterbox area (e.g. #1a1a1a). Leave blank for default dark gray. (scrcpy v4+)",
     "virtualDisplayName": "Display name",
     "virtualDisplayNameTooltip": "Name shown for the virtual display (scrcpy 5.1+). Leave blank to use scrcpy's default (\"scrcpy\").",
+    "vdDesktopMode": "Desktop mode",
+    "vdDesktopModeTooltip": "Make the virtual display eligible for Android desktop mode, with freeform windows and a taskbar (Android 17+; scrcpy 5.2+).",
     "backgroundColorNone": "Default",
     "backgroundColorInvalid": "Use #RGB or #RRGGBB.",
     "badgeNew": "New",

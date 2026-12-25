@@ -251,6 +251,8 @@
     "backgroundColorTooltip": "HEX-цвет фона/полос окна (ex. #1a1a1a). Оставьте пустым для тёмно-серого по умолчанию. (scrcpy v4+)",
     "virtualDisplayName": "Имя дисплея",
     "virtualDisplayNameTooltip": "Имя виртуального дисплея (scrcpy 5.1+). Оставьте пустым для стандартного имени scrcpy (\"scrcpy\").",
+    "vdDesktopMode": "Режим рабочего стола",
+    "vdDesktopModeTooltip": "Делает виртуальный экран доступным для режима рабочего стола Android со свободными окнами и панелью задач (Android 17+; scrcpy 5.2+).",
     "backgroundColorNone": "По умолчанию",
     "backgroundColorInvalid": "Используйте #RGB или #RRGGBB.",
     "badgeNew": "НОВОЕ",

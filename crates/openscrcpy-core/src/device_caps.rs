@@ -16,6 +16,8 @@ pub const MIN_AUDIO_ANDROID_SDK: u32 = 30;
 pub const MIN_CAMERA_ANDROID_SDK: u32 = 31;
 /// Android 13 (API 33): playback audio capture and `--audio-dup`.
 pub const MIN_PLAYBACK_AUDIO_ANDROID_SDK: u32 = 33;
+/// Android 17 (API 37): `--vd-desktop-mode` eligibility for virtual displays.
+pub const MIN_VIRTUAL_DISPLAY_DESKTOP_MODE_ANDROID_SDK: u32 = 37;
 
 /// One camera returned by `scrcpy --list-cameras`.
 #[derive(Debug, Clone, PartialEq)]
@@ -97,6 +99,11 @@ impl DeviceCapabilities {
     pub fn supports_virtual_display(&self) -> bool {
         self.android_sdk
             .is_none_or(|sdk| sdk >= MIN_VIRTUAL_DISPLAY_ANDROID_SDK)
+    }
+
+    pub fn supports_virtual_display_desktop_mode(&self) -> bool {
+        self.android_sdk
+            .is_none_or(|sdk| sdk >= MIN_VIRTUAL_DISPLAY_DESKTOP_MODE_ANDROID_SDK)
     }
 
     pub fn supports_playback_audio(&self) -> bool {
@@ -522,11 +529,19 @@ mod tests {
             ..Default::default()
         };
         assert!(android_13.supports_playback_audio());
+        assert!(!android_13.supports_virtual_display_desktop_mode());
+
+        let android_17 = DeviceCapabilities {
+            android_sdk: Some(37),
+            ..Default::default()
+        };
+        assert!(android_17.supports_virtual_display_desktop_mode());
 
         let unknown = DeviceCapabilities::default();
         assert!(unknown.supports_audio());
         assert!(unknown.supports_camera_mode());
         assert!(unknown.supports_virtual_display());
+        assert!(unknown.supports_virtual_display_desktop_mode());
         assert!(unknown.supports_playback_audio());
     }
 

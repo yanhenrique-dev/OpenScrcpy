@@ -18,12 +18,13 @@ use openscrcpy_core::models::SessionStatusEvent;
 use openscrcpy_core::process::create_command;
 use openscrcpy_core::session::{
     RetryGate, RetryOrigin, RetryOutcome, SessionEndReason, StopRequest, WindowPositionSamples,
-    apply_android_audio_gate, apply_android_mode_gate, build_scrcpy_args, bump_session_generation,
-    check_retry_gate, ensure_mode_supported, normalize_mic_source, normalize_mirror_audio,
-    resolve_window_pos_to_persist, retry_gate_outcome, session_audio_enabled, session_end_payload,
-    session_generation_is_current, should_auto_fallback, start_failure_payloads,
-    stop_window_position_samples, tracks_window_position, validate_scrcpy_config,
-    wakes_before_screen_off, wants_virtual_mic, with_current_generation,
+    apply_android_audio_gate, apply_android_desktop_mode_gate, apply_android_mode_gate,
+    build_scrcpy_args, bump_session_generation, check_retry_gate, ensure_mode_supported,
+    normalize_mic_source, normalize_mirror_audio, resolve_window_pos_to_persist,
+    retry_gate_outcome, session_audio_enabled, session_end_payload, session_generation_is_current,
+    should_auto_fallback, start_failure_payloads, stop_window_position_samples,
+    tracks_window_position, validate_scrcpy_config, wakes_before_screen_off, wants_virtual_mic,
+    with_current_generation,
 };
 use openscrcpy_core::validate;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -895,6 +896,9 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
     if let Err(error) = apply_android_mode_gate(&config, android_sdk) {
         release_starting_device(state, &config.device, &start_token);
         return Err(error);
+    }
+    if let Some(message) = apply_android_desktop_mode_gate(&mut config, android_sdk) {
+        state.events.log(message);
     }
     match apply_android_audio_gate(&mut config, android_sdk) {
         Ok(Some(message)) => state.events.log(message),

@@ -83,6 +83,7 @@ const HOST_FLAGS: &[&str] = &[
     "new-display",
     "flex-display",
     "vd-name",
+    "vd-desktop-mode",
     "background-color",
     "camera-torch",
     "camera-zoom",
@@ -233,12 +234,17 @@ fn device_capabilities_gate_modes_options_and_codecs(cx: &mut TestAppContext) {
             view.config.flex_display = Some(true);
             view.config.background_color = Some("#123456".into());
             view.config.vd_name = Some("My Display".into());
+            view.config.vd_desktop_mode = Some(true);
             view.config.ignore_video_encoder_constraints = Some(true);
             let effective = view.effective_config();
             assert_eq!(effective.session_mode, "desktop");
             assert_eq!(effective.flex_display, Some(false));
             assert_eq!(effective.background_color, Some(String::new()));
             assert_eq!(effective.vd_name, Some(String::new()));
+            // Android 12 device cannot use Android 17 desktop-mode eligibility;
+            // the persisted preference is preserved.
+            assert_eq!(view.config.vd_desktop_mode, Some(true));
+            assert_eq!(effective.vd_desktop_mode, Some(false));
             assert_eq!(effective.ignore_video_encoder_constraints, Some(false));
             let _ = cx;
         });
@@ -569,6 +575,10 @@ fn desktop_panel_controls_and_all_capture_modes_render(cx: &mut TestAppContext) 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("vd-preset-select").is_some());
+        assert!(window.try_find("vd-desktop-mode").is_some());
+        window.click("vd-desktop-mode", cx);
+        assert_eq!(view.read(cx).config.vd_desktop_mode, Some(true));
+        window.render_frame(cx);
         window.click("flex-display-btn", cx);
         assert_eq!(view.read(cx).config.flex_display, Some(true));
         window.render_frame(cx);

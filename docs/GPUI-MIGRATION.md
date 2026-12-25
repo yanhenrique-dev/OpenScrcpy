@@ -47,8 +47,8 @@ docs/GPUI-COMPONENT-AUDIT.md component-by-component audit and refinements
 
 Validated in the Rust 1.100.0 toolchain on Linux:
 
-- `cargo test --workspace`: **282 tests passing**
-  (156 core + 61 platform [49 unit + 1 device_tools + 7 mock-binary sessions +
+- `cargo test --workspace`: **285 tests passing**
+  (159 core + 61 platform [49 unit + 1 device_tools + 7 mock-binary sessions +
   4 wireless connect] + 65 GPUI UI/unit tests).
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 - `cargo check -p openscrcpy-gpui` (without test-support) and
@@ -72,7 +72,7 @@ Validated in the Rust 1.100.0 toolchain on Linux:
 
 ### Core (`crates/openscrcpy-core`)
 
-- `config.rs` — `ScrcpyConfig` (49 persisted fields, camelCase wire shape,
+- `config.rs` — `ScrcpyConfig` (50 persisted fields, camelCase wire shape,
   lenient normalization; invalid persisted values are dropped on the trust
   boundary).
 - `validate.rs` — allowlists and bounds for every value that becomes a process
@@ -195,7 +195,7 @@ gaps listed in the notes, **Todo** = not started.
 | ControlPanel | `src/components/ControlPanel.svelte` | `views/control_panel.rs` | Done | Mode TabBar, audio badge, OTG badge, start/stop labels |
 | MirrorPanel | `src/components/ControlPanel/MirrorPanel.svelte` | `views/control_panel.rs` | Done | HID switches, pure-HID disables dependent controls |
 | CameraPanel | `src/components/ControlPanel/CameraPanel.svelte` | `views/control_panel.rs` | Done | Lens scan/select, codec/aspect, torch/zoom, Linux virtual mic, performance/bitrate |
-| DesktopPanel | `src/components/ControlPanel/DesktopPanel.svelte` | `views/control_panel.rs`, `app.rs` | Done | 2-column grid with GPUI Kit sliders for width/height/UI scaling (ratio-lock coupling + preset sync), quick presets, name/background inputs, flex-display/lock toggles, perf/bitrate |
+| DesktopPanel | `src/components/ControlPanel/DesktopPanel.svelte` | `views/control_panel.rs`, `app.rs` | Done | 2-column grid with GPUI Kit sliders for width/height/UI scaling (ratio-lock coupling + preset sync), quick presets, name/background inputs, flex-display/lock toggles, Android 17+ desktop-mode eligibility (`--vd-desktop-mode`, scrcpy 5.2+), perf/bitrate |
 | MicPanel + MicMeter | `src/components/ControlPanel/MicPanel.svelte`, `MicMeter.svelte` | `views/control_panel.rs`, `app.rs` | Done | Source/bitrate/codec/denoise/default-source, destination + dB meter from bus events |
 | PerformanceGrid + selects + BitrateSlider | `src/components/ControlPanel/*` | `views/control_panel.rs` | Done | Shared GPUI Kit `Combobox` selects (`combos.rs` + `combo_row`) |
 | LogPanel | `src/components/LogPanel.svelte` | `views/log_panel.rs` | Done | Console, filter, selectable lines + per-line/full copy, report export (redacted), clear, expand, terminal input, sticky auto-scroll (stops jumping when scrolled up >48 px), focusable/keyboard-scrollable log region, live status indicator |

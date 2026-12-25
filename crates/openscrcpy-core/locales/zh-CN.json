@@ -251,6 +251,8 @@
     "backgroundColorTooltip": "窗口背景/外边区域的十六进制颜色（如 #1a1a1a）。留空则使用默认深灰色。（scrcpy v4+）",
     "virtualDisplayName": "显示器名称",
     "virtualDisplayNameTooltip": "虚拟显示器的名称（scrcpy 5.1+）。留空则使用 scrcpy 默认名称（\"scrcpy\"）。",
+    "vdDesktopMode": "桌面模式",
+    "vdDesktopModeTooltip": "使虚拟显示器支持 Android 桌面模式，可自由排列窗口并显示任务栏（Android 17+；scrcpy 5.2+）。",
     "backgroundColorNone": "默认",
     "backgroundColorInvalid": "请使用 #RGB 或 #RRGGBB。",
     "badgeNew": "新",

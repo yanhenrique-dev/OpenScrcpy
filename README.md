@@ -30,7 +30,7 @@
 ## Features
 
 - **Four capture modes** — screen mirroring, camera/webcam, virtual display (Desktop), and audio-only Microphone bridge.
-- **Device-aware options** — before connecting, OpenScrcpy probes the selected phone's Android SDK/release, declared encoders and cameras (fingers, resolutions, frame rates, zoom range). Impossible modes and obsolete options are disabled with a visible reason and stripped from the effective start config; preferences are preserved when switching phones or scrcpy builds.
+- **Device-aware options** — before connecting, OpenScrcpy probes the selected phone's Android SDK/release, declared encoders and cameras (fingers, resolutions, frame rates, zoom range). Impossible modes and obsolete options are disabled with a visible reason and stripped from the effective start config; preferences are preserved when switching phones or scrcpy builds. Desktop mode eligibility (`--vd-desktop-mode`, Android 17+ / scrcpy 5.2+) is exposed only when supported.
 - **Webcam + virtual microphone (Linux)** — route the camera session's phone mic into a selectable PipeWire/PulseAudio input for OBS or Discord, with optional RNNoise filtering.
 - **Mirror audio control** — choose device output, media playback, microphone, voice-call, or voice-performance audio; playback capture and keep-playing duplicate are gated to Android 13+.
 - **Precision input over HID/OTG** — hardware keyboard and mouse modes, including a pure-HID control-only mode (USB OTG or wireless UHID) with the extra flags filtered per transport.
@@ -57,6 +57,7 @@ The app enforces the same version floors as the scrcpy server and explains each 
 | Audio forwarding / Microphone bridge | Android 11 (API 30) |
 | Camera mode | Android 12 (API 31) |
 | Playback audio capture / `--audio-dup` | Android 13 (API 33) |
+| Eligible desktop mode (`--vd-desktop-mode`) | Android 17 (API 37) |
 
 Wireless debugging also requires Android 11+.
 
