@@ -556,6 +556,7 @@
     "gpsPlaceholder": "خط العرض، خط الطول",
     "applyGps": "تعيين الموقع",
     "batteryLabel": "مستوى البطارية (0–100)",
+    "batteryPlaceholder": "0–100",
     "setBattery": "تعيين البطارية",
     "chargingOn": "الشحن قيد التشغيل",
     "chargingOff": "الشحن متوقف",

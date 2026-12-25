@@ -274,6 +274,45 @@ fn remove_stopping_if_matches(state: &ScrcpyState, device: &str, generation: u64
     }
 }
 
+/// Waits until the stopping marker for this generation disappears. The
+/// completion notification is broadcast by the monitor; registering the
+/// `Notified` future with `enable()` before re-checking the marker also closes
+/// the race between the marker check and the first poll.
+async fn wait_for_stopping_completion(
+    state: &ScrcpyState,
+    device: &str,
+    generation: u64,
+    done: &Notify,
+    limit: Duration,
+) -> bool {
+    loop {
+        let notified = done.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        let still_same = state
+            .stopping_devices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(device)
+            .is_some_and(|entry| entry.generation == generation);
+        if !still_same {
+            return true;
+        }
+        if timeout(limit, notified).await.is_err() {
+            let still_same = state
+                .stopping_devices
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(device)
+                .is_some_and(|entry| entry.generation == generation);
+            if !still_same {
+                return true;
+            }
+            return false;
+        }
+    }
+}
+
 async fn wait_for_stopping_device(state: &ScrcpyState, device: &str) -> Result<(), String> {
     loop {
         let current = {
@@ -288,14 +327,15 @@ async fn wait_for_stopping_device(state: &ScrcpyState, device: &str) -> Result<(
         let Some((generation, done)) = current else {
             return Ok(());
         };
-        let notified = done.notified();
-        let still_same = state
-            .stopping_devices
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(device)
-            .is_some_and(|entry| entry.generation == generation);
-        if still_same && timeout(Duration::from_secs(5), notified).await.is_err() {
+        if !wait_for_stopping_completion(
+            state,
+            device,
+            generation,
+            done.as_ref(),
+            Duration::from_secs(5),
+        )
+        .await
+        {
             return Err("The previous session is still stopping".to_string());
         }
     }
@@ -1030,7 +1070,6 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
                 .unwrap_or_else(|e| e.into_inner());
             bump_session_generation(&mut generations, &config.device);
         }
-        let notified = existing.done.notified();
         let pid = existing.pid.load(Ordering::Relaxed);
         let captured_position = if existing.track_position && pid != 0 {
             capture_window_pos_async(pid).await
@@ -1045,7 +1084,15 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
             position: captured_position.or(samples.last),
         };
         let _ = existing.stop.send(stop_request);
-        if timeout(Duration::from_secs(5), notified).await.is_err() {
+        if !wait_for_stopping_completion(
+            state,
+            &config.device,
+            existing.generation,
+            existing.done.as_ref(),
+            Duration::from_secs(5),
+        )
+        .await
+        {
             // Never kill by cached PID; the monitor owns the child and
             // `kill_on_drop` terminates it if the runtime shuts down.
             let error = "The previous session did not stop in time; refusing to start a duplicate."
@@ -1783,7 +1830,9 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
             }));
         }
         remove_stopping_if_matches(&state_mon, &device_mon, session_generation);
-        session_done.notify_one();
+        // Broadcast: stop_scrcpy, a pending restart and a replacement can all
+        // wait for the same stopping marker.
+        session_done.notify_waiters();
     });
 
     Ok(())
@@ -1814,14 +1863,20 @@ pub async fn stop_scrcpy(state: &ScrcpyState, device: &str) -> Result<(), String
         None
     };
     let stop_request = StopRequest { position };
-    let notified = done.notified();
     let _ = stop.send(stop_request);
-    match timeout(Duration::from_secs(10), notified).await {
-        Ok(_) => {
-            remove_stopping_if_matches(state, device, generation);
-            Ok(())
-        }
-        Err(_) => Err("session did not stop within 10s".to_string()),
+    if wait_for_stopping_completion(
+        state,
+        device,
+        generation,
+        done.as_ref(),
+        Duration::from_secs(10),
+    )
+    .await
+    {
+        remove_stopping_if_matches(state, device, generation);
+        Ok(())
+    } else {
+        Err("session did not stop within 10s".to_string())
     }
 }
 
@@ -2000,5 +2055,47 @@ mod tests {
     async fn stop_scrcpy_is_a_noop_without_a_session() {
         let state = empty_state();
         assert!(stop_scrcpy(&state, "missing").await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn stopping_completion_broadcast_wakes_multiple_waiters() {
+        let state = Arc::new(empty_state());
+        let done = Arc::new(Notify::new());
+        state.stopping_devices.lock().unwrap().insert(
+            "device1".to_string(),
+            StoppingSession {
+                generation: 1,
+                pid: Arc::new(AtomicU32::new(0)),
+                done: Arc::clone(&done),
+            },
+        );
+        let notifier_state = Arc::clone(&state);
+        let notifier_done = Arc::clone(&done);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            remove_stopping_if_matches(&notifier_state, "device1", 1);
+            notifier_done.notify_waiters();
+        });
+        let (first, second) = tokio::join!(
+            wait_for_stopping_completion(
+                &state,
+                "device1",
+                1,
+                done.as_ref(),
+                Duration::from_secs(2)
+            ),
+            wait_for_stopping_completion(
+                &state,
+                "device1",
+                1,
+                done.as_ref(),
+                Duration::from_secs(2)
+            )
+        );
+        assert!(first, "first waiter must wake on completion");
+        assert!(
+            second,
+            "second waiter must also wake on broadcast completion"
+        );
     }
 }

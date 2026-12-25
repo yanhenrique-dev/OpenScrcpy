@@ -556,6 +556,7 @@
     "gpsPlaceholder": "緯度, 經度",
     "applyGps": "設定位置",
     "batteryLabel": "電量（0–100）",
+    "batteryPlaceholder": "0–100",
     "setBattery": "設定電量",
     "chargingOn": "開啟充電",
     "chargingOff": "關閉充電",

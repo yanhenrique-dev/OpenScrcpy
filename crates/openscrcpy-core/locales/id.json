@@ -556,6 +556,7 @@
     "gpsPlaceholder": "lintang, bujur",
     "applyGps": "Atur lokasi",
     "batteryLabel": "Level baterai (0–100)",
+    "batteryPlaceholder": "0–100",
     "setBattery": "Atur baterai",
     "chargingOn": "Pengisian aktif",
     "chargingOff": "Pengisian nonaktif",

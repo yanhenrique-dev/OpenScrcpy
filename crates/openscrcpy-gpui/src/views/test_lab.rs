@@ -68,7 +68,7 @@ impl TestLabUi {
         let link_placeholder = i18n.t("testLab.deepLinkPlaceholder");
         let sms_placeholder = i18n.t("testLab.smsPlaceholder");
         let gps_placeholder = i18n.t("testLab.gpsPlaceholder");
-        let battery_placeholder = "0–100";
+        let battery_placeholder = i18n.t("testLab.batteryPlaceholder");
         let snapshot_placeholder = i18n.t("testLab.snapshotPlaceholder");
         let type_input = cx.new(|cx| InputState::new(window, cx).placeholder(type_placeholder));
         let deep_link_input =
@@ -119,6 +119,7 @@ impl TestLabUi {
             (&self.deep_link_input, "testLab.deepLinkPlaceholder"),
             (&self.sms_input, "testLab.smsPlaceholder"),
             (&self.gps_input, "testLab.gpsPlaceholder"),
+            (&self.battery_input, "testLab.batteryPlaceholder"),
             (&self.snapshot_input, "testLab.snapshotPlaceholder"),
         ] {
             let placeholder = i18n.t(key);
@@ -126,8 +127,6 @@ impl TestLabUi {
                 input.set_placeholder(placeholder, window, cx)
             });
         }
-        self.battery_input
-            .update(cx, |input, cx| input.set_placeholder("0–100", window, cx));
     }
 
     pub fn reset_for_device(&mut self, device: &str) {

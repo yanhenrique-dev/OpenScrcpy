@@ -556,6 +556,7 @@
     "gpsPlaceholder": "latitude, longitude",
     "applyGps": "Set location",
     "batteryLabel": "Battery level (0–100)",
+    "batteryPlaceholder": "0–100",
     "setBattery": "Set battery",
     "chargingOn": "Charging on",
     "chargingOff": "Charging off",

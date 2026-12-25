@@ -556,6 +556,7 @@
     "gpsPlaceholder": "широта, долгота",
     "applyGps": "Задать позицию",
     "batteryLabel": "Заряд батареи (0–100)",
+    "batteryPlaceholder": "0–100",
     "setBattery": "Задать заряд",
     "chargingOn": "Зарядка включена",
     "chargingOff": "Зарядка выключена",

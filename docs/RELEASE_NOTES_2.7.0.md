@@ -80,8 +80,8 @@ updates manually from this page.
 
 - Rust 1.100.0: `cargo fmt --all -- --check`
 - Rust 1.100.0: `cargo clippy --workspace --all-targets -- -D warnings`
-- Rust 1.100.0: `cargo test --workspace` — **286 tests** (159 core + 61 platform
-  [49 unit + 1 device-tools + 7 mock-binary + 4 wireless-connect] + 66 GPUI)
+- Rust 1.100.0: `cargo test --workspace` — **287 tests** (159 core + 62 platform
+  [50 unit + 1 device-tools + 7 mock-binary + 4 wireless-connect] + 66 GPUI)
 - `cargo build --release --locked -p openscrcpy-gpui`
 - `scripts/package-appimage.sh` smoke build with pinned runtime checksum
 - `cargo clippy --all-targets --target x86_64-pc-windows-gnu -- -D warnings`

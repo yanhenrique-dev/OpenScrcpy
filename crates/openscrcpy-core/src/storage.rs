@@ -169,7 +169,7 @@ pub fn redact_diagnostic_text(text: &str) -> String {
     });
     static IPV6: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r"(?i)\[[0-9a-f:]+(?:%[a-z0-9_.-]+)?\](?::\d{1,5})?|(?:[0-9a-f]{1,4}:){1,7}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4})*)?|::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4})*)?(?:%[a-z0-9_.-]+)?",
+            r"(?i)\[[0-9a-f:]+(?:%[a-z0-9_.-]+)?\](?::\d{1,5})?|(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,7}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4})*)?|::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4})*)?(?:%[a-z0-9_.-]+)?",
         )
         .expect("ipv6 regex")
     });
@@ -431,9 +431,12 @@ mod tests {
 
     #[test]
     fn redact_diagnostic_text_hides_bare_ipv6_and_serials() {
-        let redacted = redact_diagnostic_text("link fe80::1 and 2001:db8::42 serial ABCDEFGH12");
+        let redacted = redact_diagnostic_text(
+            "link fe80::1 and 2001:db8::42 and 2001:db8:1:2:3:4:5:6 serial ABCDEFGH12",
+        );
         assert!(!redacted.contains("fe80::1"));
         assert!(!redacted.contains("2001:db8::42"));
+        assert!(!redacted.contains("2001:db8:1:2:3:4:5:6"));
         assert!(!redacted.contains("ABCDEFGH12"));
     }
 
