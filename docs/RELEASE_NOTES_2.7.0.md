@@ -65,7 +65,7 @@ updates manually from this page.
 - **Localization, CI and packaging**:
   - Fixed all 8 locales (canonical log prefixes, Arabic bidi isolation,
     zh-CN/zh-TW onboarding and webcam strings, pt-BR/id/ru terminology,
-    fragment punctuation), keeping key/placeholder parity (544 keys).
+    fragment punctuation), keeping key/placeholder parity (545 keys).
   - Release workflow now requires an existing tag under `refs/tags/` that is an
     ancestor of `main`, pins NSIS 3.13.0, refuses to overwrite an existing
     release or move `latest`, and pins the AppImage runtime to an immutable
