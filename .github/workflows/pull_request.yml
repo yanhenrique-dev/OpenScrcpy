@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest, macos-15-intel]
+        os: [ubuntu-22.04, windows-latest, macos-latest]
     # Keep the required check name "verify (macos-latest)" while running on
     # the available Intel image to avoid macOS arm64 capacity queues.
     runs-on: ${{ matrix.os == 'macos-latest' && 'macos-15-intel' || matrix.os }}
