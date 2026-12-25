@@ -39,7 +39,7 @@ rm -rf "$SLICES"
 rm -rf "$ROOT/target/release"
 cp packaging/macos/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 sed "s/__VERSION__/$VERSION/g" packaging/macos/Info.plist > "$APP/Contents/Info.plist"
-cp README.md LICENSE "$APP/Contents/Resources/"
+cp README.md LICENSE THIRD_PARTY_NOTICES.md "$APP/Contents/Resources/"
 # Ad-hoc sign so the universal arm64 binary runs on Apple Silicon without a
 # developer certificate (Gatekeeper still warns on download).
 codesign --force --deep --sign - "$APP"

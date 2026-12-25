@@ -11,7 +11,7 @@ version = "2.6.2"
 authors = ["yanhenrique-dev"]
 edition = "2024"
 rust-version = "1.100"
-license = "MIT"
+license-file = "LICENSE"
 repository = "https://github.com/yanhenrique-dev/OpenScrcpy"
 
 [workspace.dependencies]
