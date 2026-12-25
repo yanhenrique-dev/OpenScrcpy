@@ -7,8 +7,6 @@
 
 #[cfg(target_os = "linux")]
 use std::path::PathBuf;
-#[cfg(target_os = "linux")]
-use std::sync::OnceLock;
 
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -22,22 +20,34 @@ const TRAY_ICON_PNG: &[u8] = include_bytes!("../../../packaging/appimage/openscr
 
 #[cfg(target_os = "linux")]
 fn tray_icon_file() -> Option<PathBuf> {
-    static ICON_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
-    ICON_PATH
-        .get_or_init(|| {
-            let path = if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") {
-                PathBuf::from(runtime).join("openscrcpy-tray.png")
-            } else if let Some(cache) = std::env::var_os("XDG_CACHE_HOME") {
-                let dir = PathBuf::from(cache).join("openscrcpy");
-                std::fs::create_dir_all(&dir).ok()?;
-                dir.join("tray.png")
-            } else {
-                std::env::temp_dir().join(format!("openscrcpy-tray-{}.png", std::process::id()))
-            };
-            std::fs::write(&path, TRAY_ICON_PNG).ok()?;
-            Some(path)
-        })
-        .clone()
+    let mut candidates = Vec::new();
+    if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") {
+        candidates.push(PathBuf::from(runtime).join("openscrcpy-tray.png"));
+    }
+    if let Some(cache) = std::env::var_os("XDG_CACHE_HOME") {
+        let dir = PathBuf::from(cache).join("openscrcpy");
+        let _ = std::fs::create_dir_all(&dir);
+        candidates.push(dir.join("tray.png"));
+    }
+    candidates.push(std::env::temp_dir().join(format!(
+        "openscrcpy-tray-{}-{}.png",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    )));
+    for path in candidates {
+        if let Some(parent) = path.parent()
+            && std::fs::create_dir_all(parent).is_err()
+        {
+            continue;
+        }
+        if std::fs::write(&path, TRAY_ICON_PNG).is_ok() {
+            return Some(path);
+        }
+    }
+    None
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -217,11 +227,15 @@ impl TrayController {
             if let Some(handle) = &self.handle
                 && !handle.is_closed()
             {
-                handle.update(|tray| {
-                    tray.show_label = show;
-                    tray.quit_label = quit;
+                let updated = handle.update(|tray| {
+                    tray.show_label = show.clone();
+                    tray.quit_label = quit.clone();
                 });
-                return Ok(());
+                if updated.is_some() {
+                    return Ok(());
+                }
+                // The tray service stopped between is_closed and update;
+                // respawn below with the fresh labels.
             }
             if let Some(handle) = self.handle.take() {
                 let _ = handle.shutdown();
@@ -257,18 +271,24 @@ impl TrayController {
 pub fn tray_available() -> bool {
     #[cfg(target_os = "linux")]
     {
-        // StatusNotifierWatcher is the standard SNI host on KDE/GNOME.
-        zbus::blocking::Connection::session()
-            .and_then(|connection| {
-                connection.call_method(
-                    Some("org.kde.StatusNotifierWatcher"),
-                    "/StatusNotifierWatcher",
-                    Some("org.freedesktop.DBus.Peer"),
-                    "Ping",
-                    &(),
-                )
-            })
-            .is_ok()
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            // StatusNotifierWatcher is the standard SNI host on KDE/GNOME.
+            let available = zbus::blocking::Connection::session()
+                .and_then(|connection| {
+                    connection.call_method(
+                        Some("org.kde.StatusNotifierWatcher"),
+                        "/StatusNotifierWatcher",
+                        Some("org.freedesktop.DBus.Peer"),
+                        "Ping",
+                        &(),
+                    )
+                })
+                .is_ok();
+            let _ = tx.send(available);
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(1))
+            .unwrap_or(false)
     }
     #[cfg(not(target_os = "linux"))]
     {

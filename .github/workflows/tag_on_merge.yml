@@ -30,10 +30,27 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.RELEASE_TOKEN }}
 
-      - name: Get version from Cargo.toml
+      - name: Validate bump branch and get version from Cargo.toml
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
+          set -euo pipefail
+          BRANCH="$HEAD_REF"
+          if ! printf '%s' "$BRANCH" | grep -Eq '^chore/version-bump-v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::unexpected bump branch name: $BRANCH"
+            exit 1
+          fi
+          EXPECTED="${BRANCH#chore/version-bump-v}"
           VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           test -n "$VERSION"
+          test "$VERSION" = "$EXPECTED" || {
+            echo "::error::branch expects v$EXPECTED but Cargo.toml has v$VERSION"
+            exit 1
+          }
+          if git ls-remote --exit-code --tags origin "refs/tags/v${VERSION}" >/dev/null 2>&1; then
+            echo "::error::tag v${VERSION} already exists"
+            exit 1
+          fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
       - name: Git Config

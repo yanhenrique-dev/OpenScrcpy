@@ -5,6 +5,7 @@
 //! degrade to memory-only, mirroring the defensive localStorage helpers.
 
 use std::collections::BTreeMap;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -13,6 +14,7 @@ use openscrcpy_core::storage::KeyValueStore;
 pub struct FileStore {
     path: PathBuf,
     entries: Mutex<BTreeMap<String, String>>,
+    persist_lock: Mutex<()>,
     warn_once: Mutex<bool>,
 }
 
@@ -23,6 +25,7 @@ impl FileStore {
         Self {
             path,
             entries: Mutex::new(entries),
+            persist_lock: Mutex::new(()),
             warn_once: Mutex::new(false),
         }
     }
@@ -57,13 +60,23 @@ fn write_entries(path: &Path, entries: &BTreeMap<String, String>) -> std::io::Re
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_extension(format!("json.tmp-{}", std::process::id()));
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = path.with_extension(format!("json.tmp-{}-{unique}", std::process::id()));
     let body = serde_json::to_vec_pretty(entries)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
     let result = (|| -> std::io::Result<()> {
         {
-            use std::io::Write as _;
-            let mut file = std::fs::File::create(&tmp)?;
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut file = options.open(&tmp)?;
             file.write_all(&body)?;
             file.sync_all()?;
         }
@@ -95,15 +108,23 @@ impl KeyValueStore for FileStore {
     }
 
     fn set(&self, key: &str, value: &str) {
-        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        entries.insert(key.to_string(), value.to_string());
-        self.persist(&entries);
+        let _persist = self.persist_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let snapshot = {
+            let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+            entries.insert(key.to_string(), value.to_string());
+            entries.clone()
+        };
+        self.persist(&snapshot);
     }
 
     fn remove(&self, key: &str) {
-        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        entries.remove(key);
-        self.persist(&entries);
+        let _persist = self.persist_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let snapshot = {
+            let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+            entries.remove(key);
+            entries.clone()
+        };
+        self.persist(&snapshot);
     }
 
     fn keys(&self) -> Vec<String> {

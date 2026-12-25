@@ -19,7 +19,7 @@ use crate::theme_switch::ThemeSwitch;
 use crate::views::header::localized_status_message;
 use crate::views::sidebar::render_pairing_modal;
 use crate::views::test_lab;
-use crate::widgets::{caption_text, label_text, modal_title};
+use crate::widgets::{caption_text, join_fragments, label_text, modal_title};
 
 fn color_mode_key(mode: ColorMode) -> &'static str {
     match mode {
@@ -35,7 +35,7 @@ fn settings_section_label(text: impl Into<SharedString>, t: &Tokens) -> Div {
         .line_height(px(16.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(t.text_secondary)
-        .child(text.into())
+        .child(crate::widgets::accessible_text(text))
 }
 
 /// Applies the GPUI focus trap to a modal panel so Tab/Shift-Tab cycle inside
@@ -410,24 +410,23 @@ fn add_onboarding_overlay(
             }
             panel = panel.child(caption_text(view.tr("onboarding.manualSetupFallback"), t));
             panel = panel.child(caption_text(
-                format!(
-                    "{} {} {}",
+                join_fragments(&[
                     view.tr("onboarding.manualSetupBefore"),
                     view.tr("onboarding.manualSetupAdministrator"),
-                    view.tr("onboarding.manualSetupAfter")
-                ),
+                    view.tr("onboarding.manualSetupAfter"),
+                ]),
                 t,
             ));
             panel = panel.child(
                 Button::new("onboarding-releases")
                     .link()
                     .label(view.tr("onboarding.githubReleases"))
+                    .accessibility_label(view.tr("onboarding.githubReleases"))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        let _ = openscrcpy_platform::binaries::open_external_url(
+                        this.open_external_link(
                             "https://github.com/Genymobile/scrcpy/releases/latest",
+                            cx,
                         );
-                        let _ = this;
-                        let _ = cx;
                     })),
             );
         } else {
@@ -448,6 +447,7 @@ fn add_onboarding_overlay(
                 .child(
                     Button::new("onboarding-close")
                         .label(view.tr("common.cancel"))
+                        .disabled(view.is_downloading)
                         .on_click(cx.listener(|this, _, _, cx| this.complete_onboarding(cx))),
                 )
                 .child(if ready {
@@ -534,9 +534,11 @@ fn add_help_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Context
                 .gap_1()
                 .child(caption_text(
                     format!(
-                        "1. {} {}",
-                        view.tr("header.manualStep1"),
-                        view.tr("header.manualStep1Link")
+                        "1. {}",
+                        join_fragments(&[
+                            view.tr("header.manualStep1"),
+                            view.tr("header.manualStep1Link"),
+                        ])
                     ),
                     t,
                 ))
@@ -546,19 +548,23 @@ fn add_help_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Context
                 ))
                 .child(caption_text(
                     format!(
-                        "3. {} {} {}",
-                        view.tr("header.manualStep3Before"),
-                        view.tr("header.manualStep3Browse"),
-                        view.tr("header.manualStep3After")
+                        "3. {}",
+                        join_fragments(&[
+                            view.tr("header.manualStep3Before"),
+                            view.tr("header.manualStep3Browse"),
+                            view.tr("header.manualStep3After"),
+                        ])
                     ),
                     t,
                 ))
                 .child(caption_text(
                     format!(
-                        "4. {} {} {}",
-                        view.tr("header.manualStep4Before"),
-                        view.tr("header.manualStep4Executable"),
-                        view.tr("header.manualStep4After")
+                        "4. {}",
+                        join_fragments(&[
+                            view.tr("header.manualStep4Before"),
+                            view.tr("header.manualStep4Executable"),
+                            view.tr("header.manualStep4After"),
+                        ])
                     ),
                     t,
                 )),
@@ -573,12 +579,12 @@ fn add_help_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Context
                 .child(
                     Button::new("help-releases")
                         .label(view.tr("header.manualStep1Link"))
+                        .accessibility_label(view.tr("header.manualStep1Link"))
                         .on_click(cx.listener(|this, _, _, cx| {
-                            let _ = openscrcpy_platform::binaries::open_external_url(
+                            this.open_external_link(
                                 "https://github.com/Genymobile/scrcpy/releases/latest",
+                                cx,
                             );
-                            let _ = this;
-                            let _ = cx;
                         })),
                 )
                 .child(
@@ -609,88 +615,146 @@ fn add_about_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
         } else {
             view.tr("header.checkAppUpdate")
         };
-        panel = panel
-            .child(modal_title(view.tr("header.aboutTitle"), t))
+        let app_icon = img(ImageSource::Image(std::sync::Arc::new(Image::from_bytes(
+            ImageFormat::Png,
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../packaging/appimage/openscrcpy.png"
+            ))
+            .to_vec(),
+        ))))
+        .size(px(64.))
+        .object_fit(ObjectFit::Contain);
+        let hero = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_1()
+            .w_full()
+            .child(
+                div()
+                    .id("about-app-icon")
+                    .test_support()
+                    .role(Role::Image)
+                    .aria_label("OpenScrcpy")
+                    .size(px(72.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(18.))
+                    .bg(t.bg_input)
+                    .border_1()
+                    .border_color(t.border_base)
+                    .shadow_sm()
+                    .child(app_icon),
+            )
+            .child(
+                modal_title(view.tr("header.aboutTitle"), t)
+                    .text_center()
+                    .w_full(),
+            )
             .child(
                 div()
                     .flex_row_dir(cx)
                     .items_center()
-                    .justify_between()
+                    .justify_center()
+                    .flex_wrap()
                     .gap_2()
                     .child(caption_text(format!("OpenScrcpy V{}", view.app_version), t))
                     .child(
                         Button::new("about-check-update")
+                            .ghost()
+                            .small()
                             .compact()
-                            .label(check_label)
+                            .icon(IconName::RefreshCw)
+                            .label(check_label.clone())
+                            .accessibility_label(check_label)
+                            .loading(checking_update)
                             .disabled(checking_update)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.check_app_update(cx, false);
                             })),
                     ),
+            );
+        let description = div().flex().justify_center().w_full().child(
+            caption_text(view.tr("header.aboutDescription"), t)
+                .max_w(px(360.))
+                .text_center()
+                .text_size(px(13.))
+                .line_height(px(19.))
+                .text_color(t.text_secondary),
+        );
+        let links = div()
+            .flex_row_dir(cx)
+            .items_center()
+            .justify_center()
+            .flex_wrap()
+            .gap_2()
+            .w_full()
+            .child(
+                Button::new("about-repository")
+                    .compact()
+                    .icon(IconName::Github)
+                    .label(view.tr("header.aboutRepository"))
+                    .accessibility_label(view.tr("header.aboutRepository"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_external_link(
+                            "https://github.com/yanhenrique-dev/OpenScrcpy",
+                            cx,
+                        );
+                    })),
             )
-            .child(caption_text(view.tr("header.aboutDescription"), t));
-        panel = panel.child(
-            div()
-                .flex_row_dir(cx)
-                .items_center()
-                .gap_2()
-                .child(
-                    Button::new("about-repository")
-                        .label(view.tr("header.aboutRepository"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let _ = openscrcpy_platform::binaries::open_external_url(
-                                "https://github.com/yanhenrique-dev/OpenScrcpy",
-                            );
-                            let _ = this;
-                            let _ = cx;
-                        })),
-                )
-                .child(
-                    Button::new("about-releases")
-                        .label(view.tr("header.aboutReleases"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let _ = openscrcpy_platform::binaries::open_external_url(
-                                "https://github.com/yanhenrique-dev/OpenScrcpy/releases",
-                            );
-                            let _ = this;
-                            let _ = cx;
-                        })),
-                )
-                .child(
-                    Button::new("about-donate")
-                        .label(view.tr("header.aboutDonate"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let _ = openscrcpy_platform::binaries::open_external_url(
-                                "https://liberapay.com/mryofc/donate",
-                            );
-                            let _ = this;
-                            let _ = cx;
-                        })),
-                ),
-        );
-        panel = panel.child(
-            div()
-                .flex_row_dir(cx)
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(caption_text(view.tr("header.aboutLicense"), t)),
-                )
-                .child(
-                    Button::new("about-close")
-                        .primary()
-                        .label(view.tr("header.gotIt"))
-                        .track_focus(&view.about_action_focus)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.show_about = false;
-                            cx.notify();
-                        })),
-                ),
-        );
+            .child(
+                Button::new("about-releases")
+                    .compact()
+                    .icon(IconName::Rocket)
+                    .label(view.tr("header.aboutReleases"))
+                    .accessibility_label(view.tr("header.aboutReleases"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_external_link(
+                            "https://github.com/yanhenrique-dev/OpenScrcpy/releases",
+                            cx,
+                        );
+                    })),
+            )
+            .child(
+                Button::new("about-donate")
+                    .compact()
+                    .icon(IconName::Heart)
+                    .label(view.tr("header.aboutDonate"))
+                    .accessibility_label(view.tr("header.aboutDonate"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_external_link("https://liberapay.com/mryofc/donate", cx);
+                    })),
+            );
+        let footer = div()
+            .flex_row_dir(cx)
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .w_full()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(caption_text(view.tr("header.aboutLicense"), t)),
+            )
+            .child(
+                Button::new("about-close")
+                    .primary()
+                    .label(view.tr("header.gotIt"))
+                    .track_focus(&view.about_action_focus)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_about = false;
+                        cx.notify();
+                    })),
+            );
+        panel = panel
+            .child(hero)
+            .child(description)
+            .child(links)
+            .child(div().h(px(1.)).w_full().bg(t.border_base.opacity(0.35)))
+            .child(footer);
         layer = layer.child(backdrop().child(trap_modal(view, ModalKind::About, panel)));
     }
 
@@ -707,7 +771,9 @@ fn add_alert_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
             "success" => t.status_ok,
             _ => t.status_info,
         };
-        let mut panel = modal_panel("alert-panel", t, 460.).aria_label(alert.title.clone());
+        let mut panel = modal_panel("alert-panel", t, 460.)
+            .role(Role::AlertDialog)
+            .aria_label(alert.title.clone());
         let kind_icon = match alert.kind.as_str() {
             "error" => IconName::CircleX,
             "warning" => IconName::TriangleAlert,
@@ -726,7 +792,7 @@ fn add_alert_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                             .text_size(px(16.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(color)
-                            .child(alert.title.clone()),
+                            .child(crate::widgets::accessible_text(alert.title.clone())),
                     ),
             )
             .child(
@@ -734,12 +800,13 @@ fn add_alert_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                     .text_size(px(13.))
                     .line_height(px(19.))
                     .text_color(t.text_secondary)
-                    .child(alert.message.clone()),
+                    .child(crate::widgets::accessible_text(alert.message.clone())),
             );
         if let Some(progress) = alert.progress {
             panel = panel.child(
                 Progress::new("alert-progress")
                     .value(progress)
+                    .loading(alert.progress_indeterminate)
                     .accessibility_label(alert.title.clone()),
             );
         }

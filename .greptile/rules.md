@@ -48,6 +48,10 @@ missing tests.
 - Keep updater protections: release asset filename/URL matching, SHA-256
   checksums, version-bound Minisign verification, URL host allowlists, and
   archive extraction protection against traversal/symlink escapes.
+- Release workflows and packaging scripts must validate tags against `main`,
+  pin downloadable tool/runtime versions and checksums, refuse to overwrite an
+  existing GitHub release or move `latest`, and avoid bundling host graphics or
+  display libraries in the AppImage.
 - Diagnostic exports/reports must keep redacting device serials, IP addresses
   and personal paths.
 
@@ -71,8 +75,9 @@ missing tests.
 - Linux, macOS and Windows builds must keep compiling. Gate Unix/Linux-only
   APIs, imports and tests with `#[cfg(unix)]` / `#[cfg(target_os = "linux")]`.
 - Wrap subprocess and network calls with bounded timeouts from
-  `openscrcpy-core/src/process.rs` / `openscrcpy-platform/src/http.rs`; avoid
-  unbounded output for large-output commands (use capped helpers).
+  `openscrcpy-core/src/process.rs`, `openscrcpy-platform/src/binaries.rs` and
+  `openscrcpy-platform/src/updater.rs`; avoid unbounded output for large-output
+  commands (use capped helpers).
 - Be careful with `tokio` task lifetimes, cancellation, stale generations and
   duplicate session/screenshot/operation results.
 

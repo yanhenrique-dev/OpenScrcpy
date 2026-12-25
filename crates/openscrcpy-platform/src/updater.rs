@@ -442,17 +442,16 @@ fn appimage_path_from_candidates(
     base: Option<&Path>,
     mountinfo: Option<&str>,
 ) -> Option<PathBuf> {
+    // Prefer the kernel-backed mount source over inherited environment hints.
+    if let Some(path) = mountinfo.and_then(|info| appimage_from_mountinfo(exe, info, base)) {
+        return Some(path);
+    }
     if let Some(raw) = appimage
         && let Some(path) = resolve_appimage_candidate(raw, base)
     {
         return Some(path);
     }
-    if let Some(raw) = argv0
-        && let Some(path) = resolve_appimage_candidate(raw, base)
-    {
-        return Some(path);
-    }
-    mountinfo.and_then(|info| appimage_from_mountinfo(exe, info, base))
+    argv0.and_then(|raw| resolve_appimage_candidate(raw, base))
 }
 
 #[cfg(target_os = "linux")]
@@ -525,14 +524,22 @@ fn fallback_app_update_target(update: &AppUpdate) -> Result<PathBuf, String> {
         dirs.push(home.to_path_buf());
     }
     dirs.push(paths.app_data_dir);
-    dirs.push(std::env::temp_dir());
     for dir in dirs {
         if std::fs::create_dir_all(&dir).is_err() {
             continue;
         }
-        let target = dir.join(&file_name);
-        if !target.is_dir() {
-            return Ok(target);
+        for counter in 1..=100 {
+            let candidate_name = if counter == 1 {
+                file_name.clone()
+            } else if let Some(stem) = file_name.strip_suffix(".AppImage") {
+                format!("{stem}-{counter}.AppImage")
+            } else {
+                format!("{file_name}-{counter}")
+            };
+            let target = dir.join(candidate_name);
+            if !target.exists() && !target.is_symlink() {
+                return Ok(target);
+            }
         }
     }
     Err("Could not choose a writable folder for the update".to_string())
@@ -569,8 +576,12 @@ fn replace_file_atomically(
         .and_then(|name| name.to_str())
         .unwrap_or("openscrcpy");
     let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
     let temp = parent.join(format!(
-        ".{file_name}.update-{}-{sequence}.tmp",
+        ".{file_name}.update-{}-{sequence}-{nanos}.tmp",
         std::process::id()
     ));
     let existing_mode = std::fs::metadata(target)
@@ -588,7 +599,14 @@ fn replace_file_atomically(
         })
         .unwrap_or(0o755);
     let result = (|| -> Result<bool, String> {
-        let mut file = std::fs::File::create(&temp).map_err(|error| {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temp).map_err(|error| {
             format!(
                 "Could not write the update next to {}: {error}",
                 target.display()
@@ -607,8 +625,11 @@ fn replace_file_atomically(
             return Ok(false);
         }
         #[cfg(unix)]
-        std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(existing_mode))
-            .map_err(|error| error.to_string())?;
+        std::fs::set_permissions(
+            &temp,
+            std::fs::Permissions::from_mode(existing_mode | 0o100),
+        )
+        .map_err(|error| error.to_string())?;
         #[cfg(not(unix))]
         let _ = existing_mode;
         if cancel.load(Ordering::Relaxed) {
@@ -698,6 +719,10 @@ pub async fn download_and_install_app_update(
         ));
     }
     let total = response.content_length();
+    if total.is_some_and(|total| total > MAX_UPDATE_BYTES as u64) {
+        return Err("Update download is larger than the maximum allowed size".to_string());
+    }
+    let started = std::time::Instant::now();
     let mut bytes: Vec<u8> = Vec::with_capacity(
         total
             .unwrap_or(0)
@@ -710,6 +735,9 @@ pub async fn download_and_install_app_update(
     loop {
         if cancel.load(Ordering::Relaxed) {
             return Ok(None);
+        }
+        if started.elapsed() > Duration::from_secs(900) {
+            return Err("Update download exceeded the maximum duration".to_string());
         }
         let chunk = tokio::time::timeout(Duration::from_secs(30), response.chunk())
             .await

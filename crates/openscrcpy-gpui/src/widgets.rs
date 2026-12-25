@@ -7,6 +7,7 @@ use gpui_kit::component::Disableable as _;
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::combobox::Combobox;
+use gpui_kit::component::searchable_list::SearchableListItem as _;
 use gpui_kit::component::tag::{Tag, TagVariant};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _, Size as ComponentSize};
@@ -16,6 +17,82 @@ use gpui_kit::*;
 use crate::app::AppView;
 use crate::combos::SelectState;
 use crate::theme::Tokens;
+
+/// Wraps static visible text in an accesskit Label node with an accessible
+/// value; GPUI drops bare `SharedString` children from the accessibility tree.
+/// The id is stable per call site and text hash.
+#[track_caller]
+pub fn accessible_text(text: impl Into<SharedString>) -> impl IntoElement {
+    use std::hash::{Hash as _, Hasher as _};
+    let text = text.into();
+    let location = std::panic::Location::caller();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    let id = format!(
+        "a11y-{}:{}:{:x}",
+        location.file(),
+        location.line(),
+        hasher.finish()
+    );
+    div()
+        .id(ElementId::Name(id.into()))
+        .role(Role::Label)
+        .aria_value(text.clone())
+        .child(text)
+}
+
+/// Joins localized sentence fragments without inserting a space before
+/// punctuation, and without spaces between adjacent CJK glyphs.
+pub fn join_fragments(parts: &[String]) -> String {
+    fn is_cjk(character: char) -> bool {
+        matches!(
+            character as u32,
+            0x3000..=0x9FFF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF
+        )
+    }
+    let mut out = String::new();
+    for part in parts {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let first = part.chars().next().unwrap_or_default();
+        let no_space_before = matches!(
+            first,
+            '.' | ','
+                | ';'
+                | ':'
+                | '!'
+                | '?'
+                | '…'
+                | '。'
+                | '，'
+                | '、'
+                | '；'
+                | '：'
+                | '！'
+                | '？'
+                | '،'
+                | '؛'
+                | '؟'
+                | ')'
+                | ']'
+                | '}'
+                | '»'
+                | '”'
+                | '’'
+        );
+        let cjk_tight = out
+            .chars()
+            .last()
+            .is_some_and(|last| is_cjk(last) && is_cjk(first));
+        if !out.is_empty() && !no_space_before && !cjk_tight {
+            out.push(' ');
+        }
+        out.push_str(part);
+    }
+    out
+}
 
 pub fn card(t: &Tokens) -> Div {
     div()
@@ -56,7 +133,7 @@ pub fn label_text(text: impl Into<SharedString>, t: &Tokens) -> Div {
         .line_height(px(16.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(t.text_base)
-        .child(text.into())
+        .child(accessible_text(text))
 }
 
 /// Small help affordance carrying a tooltip and accessible description for a
@@ -106,7 +183,7 @@ pub fn caption_text(text: impl Into<SharedString>, t: &Tokens) -> Div {
         .line_height(px(15.))
         .font_weight(FontWeight::NORMAL)
         .text_color(t.text_muted)
-        .child(text.into())
+        .child(accessible_text(text))
 }
 
 /// Title shared by every modal surface so dialogs read as one family.
@@ -116,7 +193,7 @@ pub fn modal_title(text: impl Into<SharedString>, t: &Tokens) -> Div {
         .line_height(px(22.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(t.text_base)
-        .child(text.into())
+        .child(accessible_text(text))
 }
 
 /// Section header with a leading muted icon for card headers.
@@ -135,7 +212,7 @@ pub fn section_header_with_icon(icon: IconName, title: impl Into<SharedString>, 
                 .line_height(px(16.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t.text_base)
-                .child(title.into()),
+                .child(accessible_text(title)),
         )
 }
 
@@ -145,7 +222,7 @@ pub fn status_tag(text: impl Into<SharedString>, variant: TagVariant) -> Tag {
         .with_variant(variant)
         .outline()
         .with_size(ComponentSize::Small)
-        .child(text.into())
+        .child(accessible_text(text))
 }
 
 /// Compact switch row: label, optional short hint, tooltip on the switch, and
@@ -194,7 +271,7 @@ pub fn switch_row_state(
                 .line_height(px(16.))
                 .text_color(t.text_base)
                 .truncate()
-                .child(label_owned.clone()),
+                .child(accessible_text(label_owned.clone())),
         );
     if let Some(hint) = hint {
         label_row = label_row.child(
@@ -204,7 +281,7 @@ pub fn switch_row_state(
                 .line_height(px(13.))
                 .text_color(t.text_muted)
                 .whitespace_nowrap()
-                .child(hint),
+                .child(accessible_text(hint)),
         );
     }
     let label_col = label_row;
@@ -261,17 +338,30 @@ pub fn combo_select(
     state: &SelectState,
     view: &AppView,
     t: &Tokens,
+    cx: &App,
     disabled: bool,
 ) -> impl IntoElement {
     let search_placeholder = view.tr("common.search");
     let no_results = view.tr("common.noResults");
     let muted = t.text_muted;
     let label = label.into();
+    let selected_titles: Vec<SharedString> = state
+        .read(cx)
+        .selection()
+        .iter()
+        .map(|(_, item)| item.title())
+        .collect();
+    let value: SharedString = if selected_titles.is_empty() {
+        "—".into()
+    } else {
+        selected_titles.join(", ").into()
+    };
     div()
         .id(id)
         .test_support()
-        .role(Role::Group)
+        .role(Role::ComboBox)
         .aria_label(label)
+        .aria_value(value)
         .w_full()
         .min_w_0()
         .child(
@@ -308,6 +398,7 @@ pub fn combo_row(
     state: &SelectState,
     view: &AppView,
     t: &Tokens,
+    cx: &App,
     disabled: bool,
 ) -> Div {
     let label: SharedString = label.into();
@@ -324,12 +415,13 @@ pub fn combo_row(
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t.text_base)
                 .truncate()
-                .child(label.clone()),
+                .child(accessible_text(label.clone())),
         )
-        .child(combo_select(id, label, state, view, t, disabled))
+        .child(combo_select(id, label, state, view, t, cx, disabled))
 }
 
 /// Small caption-labeled config select used for nested session settings.
+#[allow(clippy::too_many_arguments)]
 pub fn combo_caption_row(
     id: &'static str,
     label: impl Into<SharedString>,
@@ -337,6 +429,7 @@ pub fn combo_caption_row(
     state: &SelectState,
     view: &AppView,
     t: &Tokens,
+    cx: &App,
     disabled: bool,
 ) -> Div {
     let label: SharedString = label.into();
@@ -361,6 +454,27 @@ pub fn combo_caption_row(
             div()
                 .flex_1()
                 .min_w_0()
-                .child(combo_select(id, label, state, view, t, disabled)),
+                .child(combo_select(id, label, state, view, t, cx, disabled)),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::join_fragments;
+
+    #[test]
+    fn joins_fragments_without_space_before_punctuation_or_between_cjk() {
+        assert_eq!(
+            join_fragments(&["Administrator".into(), ". Alternative".into()]),
+            "Administrator. Alternative"
+        );
+        assert_eq!(
+            join_fragments(&["请以".into(), "管理员".into(), "身份运行。".into(),]),
+            "请以管理员身份运行。"
+        );
+        assert_eq!(
+            join_fragments(&["Select the folder".into(), "scrcpy".into(), ".".into()]),
+            "Select the folder scrcpy."
+        );
+    }
 }

@@ -329,6 +329,21 @@ mod tests {
     }
 
     #[test]
+    fn parses_scrcpy_5_2_vd_desktop_mode_help() {
+        let help = concat!(
+            "scrcpy 5.2 <https://github.com/Genymobile/scrcpy>\n",
+            "    --vd-desktop-mode\n",
+            "        Make the virtual display eligible for desktop mode (Android 17+).\n",
+            "    --vd-name=name\n",
+            "        Set the name of the virtual display created by scrcpy.\n",
+        );
+        let (options, version) = parse_help(help);
+        assert_eq!(version.as_deref(), Some("5.2"));
+        assert!(options.contains("vd-desktop-mode"));
+        assert!(options.contains("vd-name"));
+    }
+
+    #[test]
     fn unknown_help_is_permissive() {
         let caps = Capabilities::default();
         assert!(caps.supports("anything"));

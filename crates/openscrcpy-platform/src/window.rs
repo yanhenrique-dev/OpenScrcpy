@@ -1,11 +1,47 @@
 //! scrcpy window tracking, recentring, child termination and ADB helpers
 //! shared by the session manager and microphone sidecars.
 
-use std::process::Command as StdCommand;
-use std::time::Duration;
+use std::process::{Command as StdCommand, Output, Stdio};
+use std::time::{Duration, Instant};
 
-#[cfg(all(test, unix))]
-use std::process::Stdio;
+/// Runs a short helper (`xdotool`/`osascript`/etc.) with a bounded wait and
+/// kills its process group on timeout so a stuck desktop helper cannot block
+/// the session monitor forever.
+fn command_output_timeout(mut cmd: StdCommand, timeout: Duration) -> Option<Output> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        cmd.process_group(0);
+    }
+    let mut child = cmd.spawn().ok()?;
+    #[cfg(unix)]
+    let pid = child.id();
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            _ => {
+                #[cfg(unix)]
+                unsafe {
+                    libc::kill(-(pid as i32), libc::SIGKILL);
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    child.wait_with_output().ok()
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const WINDOW_HELPER_TIMEOUT: Duration = Duration::from_secs(3);
 
 use openscrcpy_core::process::{create_command, output_with_timeout};
 use openscrcpy_core::session::{
@@ -42,9 +78,9 @@ pub fn try_capture_window_pos(pid: u32) -> Option<(i32, i32)> {
     #[cfg(target_os = "linux")]
     {
         let pid_str = pid.to_string();
-        if let Ok(output) = StdCommand::new("xdotool")
-            .args(["search", "--pid", &pid_str, "getwindowgeometry", "--shell"])
-            .output()
+        let mut cmd = StdCommand::new("xdotool");
+        cmd.args(["search", "--pid", &pid_str, "getwindowgeometry", "--shell"]);
+        if let Some(output) = command_output_timeout(cmd, WINDOW_HELPER_TIMEOUT)
             && output.status.success()
         {
             let text = String::from_utf8_lossy(&output.stdout);
@@ -73,10 +109,9 @@ pub fn try_capture_window_pos(pid: u32) -> Option<(i32, i32)> {
             ),
             pid
         );
-        let output = StdCommand::new("osascript")
-            .args(["-e", &script])
-            .output()
-            .ok()?;
+        let mut cmd = StdCommand::new("osascript");
+        cmd.args(["-e", &script]);
+        let output = command_output_timeout(cmd, WINDOW_HELPER_TIMEOUT)?;
         if output.status.success() {
             let text = String::from_utf8_lossy(&output.stdout);
             let mut parts = text.split_whitespace();
@@ -145,16 +180,20 @@ pub fn recenter_window(pid: u32) {
                 "set win to first window of proc\n",
                 "set {{winW, winH}} to size of win\n",
                 "tell application \"Finder\" to set screenBounds to bounds of window of desktop\n",
-                "set screenW to (item 3 of screenBounds)\n",
-                "set screenH to (item 4 of screenBounds)\n",
-                "set position of win to {{((screenW - winW) / 2), ((screenH - winH) / 2)}}\n",
+                "set screenX to (item 1 of screenBounds)\n",
+                "set screenY to (item 2 of screenBounds)\n",
+                "set screenW to (item 3 of screenBounds) - screenX\n",
+                "set screenH to (item 4 of screenBounds) - screenY\n",
+                "set position of win to {{screenX + ((screenW - winW) / 2), screenY + ((screenH - winH) / 2)}}\n",
                 "set frontmost of proc to true\n",
                 "end try\n",
                 "end tell"
             ),
             pid
         );
-        let _ = StdCommand::new("osascript").args(["-e", &script]).output();
+        let mut cmd = StdCommand::new("osascript");
+        cmd.args(["-e", &script]);
+        let _ = command_output_timeout(cmd, WINDOW_HELPER_TIMEOUT);
     }
     #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
     let _ = pid;
@@ -208,12 +247,45 @@ fn find_window_by_pid(pid: u32) -> Option<windows::Win32::Foundation::HWND> {
 /// X11/XWayland recentre via xdotool. Returns false when the window is not
 /// visible to X11 (native Wayland), so the caller can try KWin instead.
 #[cfg(target_os = "linux")]
+fn parse_xrandr_monitors(text: &str) -> Vec<(i32, i32, i32, i32)> {
+    let mut monitors = Vec::new();
+    for line in text.lines() {
+        let Some(geometry) = line.split_whitespace().find(|part| part.contains('/')) else {
+            continue;
+        };
+        // 1920/344x1080/193+0+0
+        let Some((width_part, rest)) = geometry.split_once('x') else {
+            continue;
+        };
+        let Ok(width) = width_part.split('/').next().unwrap_or("").parse::<i32>() else {
+            continue;
+        };
+        let height = rest.split('/').next().unwrap_or("").parse::<i32>();
+        let Ok(height) = height else {
+            continue;
+        };
+        let Some(first_plus) = rest.find('+') else {
+            continue;
+        };
+        let coords = &rest[first_plus..];
+        let mut nums = coords.split('+').filter(|part| !part.is_empty());
+        let (Some(x), Some(y)) = (
+            nums.next().and_then(|v| v.parse::<i32>().ok()),
+            nums.next().and_then(|v| v.parse::<i32>().ok()),
+        ) else {
+            continue;
+        };
+        monitors.push((x, y, width, height));
+    }
+    monitors
+}
+
+#[cfg(target_os = "linux")]
 fn recenter_window_xdotool(pid: u32) -> bool {
     let pid_str = pid.to_string();
-    let Ok(search_out) = StdCommand::new("xdotool")
-        .args(["search", "--pid", &pid_str])
-        .output()
-    else {
+    let mut search_cmd = StdCommand::new("xdotool");
+    search_cmd.args(["search", "--pid", &pid_str]);
+    let Some(search_out) = command_output_timeout(search_cmd, WINDOW_HELPER_TIMEOUT) else {
         return false;
     };
     let Some(window_id) = String::from_utf8_lossy(&search_out.stdout)
@@ -223,10 +295,9 @@ fn recenter_window_xdotool(pid: u32) -> bool {
     else {
         return false;
     };
-    let Ok(geom_out) = StdCommand::new("xdotool")
-        .args(["getwindowgeometry", "--shell", &window_id])
-        .output()
-    else {
+    let mut geom_cmd = StdCommand::new("xdotool");
+    geom_cmd.args(["getwindowgeometry", "--shell", &window_id]);
+    let Some(geom_out) = command_output_timeout(geom_cmd, WINDOW_HELPER_TIMEOUT) else {
         return false;
     };
     let geom_text = String::from_utf8_lossy(&geom_out.stdout);
@@ -236,28 +307,51 @@ fn recenter_window_xdotool(pid: u32) -> bool {
     ) else {
         return false;
     };
-    let Ok(display_out) = StdCommand::new("xdotool")
-        .arg("getdisplaygeometry")
-        .output()
-    else {
-        return false;
+    let cur_x = parse_shell_var_int(&geom_text, "X").unwrap_or(0);
+    let cur_y = parse_shell_var_int(&geom_text, "Y").unwrap_or(0);
+    let mut monitor = None;
+    let mut xrandr = StdCommand::new("xrandr");
+    xrandr.arg("--listmonitors");
+    if let Some(out) = command_output_timeout(xrandr, WINDOW_HELPER_TIMEOUT) {
+        let monitors = parse_xrandr_monitors(&String::from_utf8_lossy(&out.stdout));
+        let center_x = cur_x + w / 2;
+        let center_y = cur_y + h / 2;
+        monitor = monitors
+            .iter()
+            .copied()
+            .find(|(mx, my, mw, mh)| {
+                center_x >= *mx && center_x <= mx + mw && center_y >= *my && center_y <= my + mh
+            })
+            .or_else(|| monitors.first().copied());
+    }
+    let (mx, my, screen_w, screen_h) = match monitor {
+        Some((mx, my, mw, mh)) => (mx, my, mw, mh),
+        None => {
+            let mut display_cmd = StdCommand::new("xdotool");
+            display_cmd.arg("getdisplaygeometry");
+            let Some(display_out) = command_output_timeout(display_cmd, WINDOW_HELPER_TIMEOUT)
+            else {
+                return false;
+            };
+            let display_text = String::from_utf8_lossy(&display_out.stdout);
+            let mut parts = display_text.split_whitespace();
+            let (Some(Ok(screen_w)), Some(Ok(screen_h))) = (
+                parts.next().map(str::parse::<i32>),
+                parts.next().map(str::parse::<i32>),
+            ) else {
+                return false;
+            };
+            (0, 0, screen_w, screen_h)
+        }
     };
-    let display_text = String::from_utf8_lossy(&display_out.stdout);
-    let mut parts = display_text.split_whitespace();
-    let (Some(Ok(screen_w)), Some(Ok(screen_h))) = (
-        parts.next().map(str::parse::<i32>),
-        parts.next().map(str::parse::<i32>),
-    ) else {
-        return false;
-    };
-    let x = ((screen_w - w).max(0) / 2).to_string();
-    let y = ((screen_h - h).max(0) / 2).to_string();
-    let _ = StdCommand::new("xdotool")
-        .args(["windowmove", &window_id, &x, &y])
-        .output();
-    let _ = StdCommand::new("xdotool")
-        .args(["windowactivate", &window_id])
-        .output();
+    let x = (mx + (screen_w - w).max(0) / 2).to_string();
+    let y = (my + (screen_h - h).max(0) / 2).to_string();
+    let mut move_cmd = StdCommand::new("xdotool");
+    move_cmd.args(["windowmove", &window_id, &x, &y]);
+    let _ = command_output_timeout(move_cmd, WINDOW_HELPER_TIMEOUT);
+    let mut activate = StdCommand::new("xdotool");
+    activate.args(["windowactivate", &window_id]);
+    let _ = command_output_timeout(activate, WINDOW_HELPER_TIMEOUT);
     true
 }
 
@@ -266,13 +360,16 @@ fn recenter_window_xdotool(pid: u32) -> bool {
 pub async fn terminate_child(child: &mut tokio::process::Child, grace: Duration) -> bool {
     #[cfg(target_os = "windows")]
     if let Some(pid) = child.id() {
-        let _ = StdCommand::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/T"])
-            .output();
+        let mut cmd = StdCommand::new("taskkill");
+        cmd.args(["/PID", &pid.to_string(), "/T"]);
+        let _ = command_output_timeout(cmd, Duration::from_secs(1));
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(unix)]
     if let Some(pid) = child.id() {
-        let _ = StdCommand::new("kill").arg(pid.to_string()).output();
+        // Ignore failure and fall back to `start_kill` below.
+        unsafe {
+            libc::kill(pid as i32, libc::SIGTERM);
+        }
     }
     match tokio::time::timeout(grace, child.wait()).await {
         Ok(Ok(_)) => true,
@@ -292,15 +389,18 @@ pub fn force_kill_pid(pid: u32) {
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = StdCommand::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .output();
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
+        if let Ok(handle) = unsafe { OpenProcess(PROCESS_TERMINATE, false, pid) } {
+            let _ = unsafe { TerminateProcess(handle, 1) };
+            let _ = unsafe { CloseHandle(handle) };
+        }
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(unix)]
     {
-        let _ = StdCommand::new("kill")
-            .args(["-9", &pid.to_string()])
-            .output();
+        unsafe {
+            libc::kill(pid as i32, libc::SIGKILL);
+        }
     }
 }
 

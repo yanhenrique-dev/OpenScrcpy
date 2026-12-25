@@ -2,7 +2,7 @@
 
 This audit reviewed every user-facing connection option in the native GPUI
 shell against the argument builder (`openscrcpy-core::session`), the validation
-allowlists (`openscrcpy-core::validate`) and the scrcpy 5.1 server requirements.
+allowlists (`openscrcpy-core::validate`) and the scrcpy 5.2 server requirements.
 Every option now either:
 
 1. has a validated value that reaches scrcpy as a typed argument;
@@ -38,7 +38,7 @@ UI never blocks a working setup; the backend retains its own start-time
 validation. Persisted option preferences are preserved across device/scrcpy
 changes and only stripped from the effective start config.
 
-## Android floors (from scrcpy 5.1 server checks)
+## Android floors (from scrcpy 5.2 server checks)
 
 | Capability | Minimum Android | Rationale |
 | --- | --- | --- |
@@ -48,6 +48,7 @@ changes and only stripped from the effective start config.
 | Microphone bridge | Android 11 (API 30) | audio-only mode (`--audio-source=mic`) |
 | Camera mode | Android 12 (API 31) | `Server.java` rejects camera source below API 31 |
 | Playback audio / keep playing (`--audio-dup`) | Android 13 (API 33) | `AudioPlaybackCapture` floor |
+| Eligible desktop mode (`--vd-desktop-mode`) | Android 17 (API 37) | scrcpy ignores the flag below API 37; the app disables/strips it |
 
 Mode tabs that the selected phone/scrcpy cannot run are disabled and a compact
 line under the tabs explains why (e.g. `Câmera: requer Android 12+`). Switching
@@ -105,6 +106,7 @@ before spawning.
 | Aspect ratio lock | local UI coupling between width/height sliders | app-level | OK |
 | Quick presets | 1080p / 1440p / 4K / 21:9 | app-level | OK |
 | Virtual display name | stripped control chars, max 64; `--vd-name=` | host `vd-name` (scrcpy 5.1+) | fixed: hidden/stripped on older builds |
+| Desktop mode eligibility | boolean; `--vd-desktop-mode` | host `vd-desktop-mode` (scrcpy 5.2+) + Android 17+ (API 37) | added: hidden on older scrcpy, disabled/stripped on older Android; preference preserved |
 | Flex display | `--flex-display` | host `flex-display` | fixed: hidden/stripped on older builds |
 | Background color | `#RGB` / `#RRGGBB`; `--background-color=` | host `background-color` | fixed: hidden/stripped on older builds; live swatch/error |
 | Rotation/FPS/Codec/Renderer/Bitrate | shared options above | host + device | fixed missing Rotation row |

@@ -73,13 +73,23 @@ You must enable **Developer Options** and **USB Debugging** on your phone for Op
 
 ---
 
+## ⚙️ App Settings
+
+Click the **gear icon in the top-right corner** of the window to open the settings popover:
+
+- **Color mode** — choose Light, Dark, or System; the switch applies immediately.
+- **Scrcpy engine** — see whether the engine is ready, click **Install Core** to download verified `scrcpy`/`adb` builds, click **Select Folder** to choose a custom folder, reset the path, or open setup help and About/update controls.
+- **Language** — choose one of the eight bundled locales (English, Português (Brasil), Français, Русский, 简体中文, 繁體中文, Bahasa Indonesia, العربية). The interface updates immediately; Arabic switches the layout to right-to-left.
+
+---
+
 ## 🌐 Connecting Your Device
 
 ### USB Connection (Recommended)
 1. Plug your phone into your PC via USB.
 2. A prompt will appear on your phone: "Allow USB Debugging?".
 3. Check **Always allow from this computer** and tap **Allow**.
-4. In OpenScrcpy, click the **Refresh** button in the header if the device doesn't appear automatically.
+4. In OpenScrcpy, click the **Refresh** button in the sidebar's Device Hub if the device doesn't appear automatically.
 
 ### Wireless Connection (Android 11+)
 1. Ensure both your Phone and PC are on the **same Wi-Fi network**.
@@ -115,10 +125,11 @@ Turn your phone into a professional, hardware-controlled webcam.
 ### 🖥️ Desktop Mode (Virtual Display)
 Turn your Android device into a secondary workspace or virtual monitor.
 1. Change **Capture Source** to **Desktop**.
-2. **Display name**: Optional name shown for the virtual display (requires scrcpy 5.1+; older builds ignore it with a console warning). Leave blank to keep scrcpy's default name.
-3. **Flex Display**: Toggle ON **Flex Display**. Dragging and resizing the mirror window borders on your computer will dynamically scale the resolution and aspect ratio of your phone's virtual display on the fly to fit your window perfectly with no black bars.
-4. **Background Color**: Customize the window borders or letterbox border colors by typing in a hex value (e.g., `#2b2d42`) with a live preview swatch.
-5. **Keep Active**: Enable **Keep Active** to simulate activity and prevent the virtual display from turning off or sleeping during mirroring sessions.
+2. **Display name**: Optional name shown for the virtual display. It is shown and forwarded only when the installed scrcpy reports `--vd-name` (scrcpy 5.1+); older builds hide the field and the option is stripped from the start arguments. Leave blank to keep scrcpy's default name.
+3. **Desktop mode** (Android 17+ and scrcpy 5.2+): Enable **Desktop mode** to make the virtual display eligible for Android desktop mode (freeform windows and a taskbar). The switch is disabled on older Android versions, hidden on scrcpy builds without `--vd-desktop-mode`, and the flag is stripped from the effective start config when unsupported.
+4. **Flex Display**: Toggle ON **Flex Display**. Dragging and resizing the mirror window borders on your computer will dynamically scale the resolution and aspect ratio of your phone's virtual display on the fly to fit your window perfectly with no black bars.
+5. **Background Color**: Customize the window borders or letterbox border colors by typing in a hex value (e.g., `#2b2d42`) with a live preview swatch.
+6. **Keep Active**: Enable **Keep Active** to simulate activity and prevent the virtual display from turning off or sleeping during mirroring sessions.
 
 ### 🔊 Audio Forwarding
 The phone's audio is forwarded to the PC by default (scrcpy enables it since v2.0). In **Session Behavior** you can:
@@ -232,7 +243,7 @@ window.
 - **Laggy video?**: Lower the **Bitrate** (8M-12M is usually perfect) or the **Resolution**.
 - **No audio?**: Check the `[AUDIO]` line in the console and the audio badge. Unlock the phone (Android 11), confirm it runs Android 11+, and try forcing the **AAC** codec. Some apps block audio capture; enable **Require audio** to make the failure explicit instead of silent.
 - **ADB Error?**: If commands are failing, click the **Kill ADB** button in the sidebar. This resets the connection bridge without closing the app.
-- **Binary Error?**: If the app says it cannot find the core binary, use the **Downloader** in the top right corner.
+- **Binary Error?**: If the app says it cannot find the core binary, open the **gear icon in the top-right corner** and click **Install Core**, or click **Select Folder** to point to an existing scrcpy/adb installation.
 - **Unsupported option?**: OpenScrcpy checks the configured scrcpy with `--help`. Camera, microphone and desktop modes stop with a clear message when a required option is missing; cosmetic options are skipped with a console warning. Update scrcpy or use Mirror mode.
 
 ---

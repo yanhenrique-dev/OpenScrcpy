@@ -1,12 +1,16 @@
 # Releasing OpenScrcpy
 
-The release path is tag-driven: pushing a `vX.Y.Z` tag runs
-`.github/workflows/gpui-release.yml`, which checks formatting/lints/tests and
-the tag/version match, then builds the native GPUI app on Linux, macOS and
-Windows in parallel. The Linux AppImage is signed with the project Minisign
-key; macOS produces a universal `.dmg`/`.zip` and Windows produces a portable
-`.zip` plus NSIS installer. A final publish job downloads all artifacts,
-generates a unified `SHA256SUMS.txt` and publishes the GitHub release (latest).
+The release path is tag-driven: pushing a `vX.Y.Z` tag (or dispatching the
+workflow for an existing `vX.Y.Z` tag) runs `.github/workflows/gpui-release.yml`.
+A validation job first requires the tag to exist under `refs/tags/` and to be
+an ancestor of `main`, then the workflow checks formatting/lints/tests and the
+tag/version match, and builds the native GPUI app on Linux, macOS and Windows
+in parallel. The Linux AppImage is signed with the project Minisign key and
+bundles pinned checksummed `appimagetool` / immutable type2-runtime artifacts;
+macOS produces a universal `.dmg`/`.zip` and Windows produces a portable `.zip`
+plus an NSIS 3.13.0 installer. A final publish job downloads all artifacts,
+generates a unified `SHA256SUMS.txt` and creates the GitHub release; it refuses
+to overwrite an existing release or move `latest`.
 `.github/workflows/gpui-ci.yml` runs the workspace test/lint/build matrix on
 Linux, Windows and macOS.
 
@@ -107,7 +111,8 @@ triggered. Save the token as `RELEASE_TOKEN` under **Settings > Secrets and
 variables > Actions**. Without it, both workflows stop immediately with an
 explanatory error; use the manual path below. The bump workflow updates
 `Cargo.toml` and `Cargo.lock` and opens a `chore/version-bump-v<version>` PR;
-merging that PR creates the tag.
+merging that PR validates that the branch suffix matches the version in
+`Cargo.toml`, refuses an already-existing tag, and creates and pushes the tag.
 
 ## Manual release
 
@@ -115,7 +120,7 @@ merging that PR creates the tag.
    `Cargo.lock` (the three `openscrcpy-*` packages):
 
    ```bash
-   VERSION=2.3.1
+   VERSION=2.6.3
    sed -i "s/^version = \"[^\"]*\"/version = \"$VERSION\"/" Cargo.toml
    for pkg in openscrcpy-core openscrcpy-gpui openscrcpy-platform; do
      sed -i "/^name = \"$pkg\"$/ { n; s/^version = \".*\"/version = \"$VERSION\"/ }" Cargo.lock
@@ -166,5 +171,8 @@ merging that PR creates the tag.
   On macOS and Windows the update dialog opens the direct release download for
   the matching `.dmg`/installer/`.zip`, and users install it manually for now.
 - The AppImage is built by `scripts/package-appimage.sh`; it bundles non-system
-  shared libraries discovered with `ldd`, so verify the AppImage on a clean
-  desktop before publishing.
+  shared libraries discovered with `ldd` (failing on unresolved `not found`
+  entries) while excluding host graphics/display libraries (GL/EGL/Vulkan,
+  DRM/GBM, X11/xcb and Wayland), so verify the AppImage on a clean desktop
+  before publishing. The publish job also refuses to overwrite an existing
+  GitHub release or to move `latest` automatically.

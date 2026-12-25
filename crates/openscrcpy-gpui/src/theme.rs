@@ -51,7 +51,7 @@ pub fn tokens(cx: &App) -> Tokens {
             text_base: c(0xFAFAFA),
             text_secondary: c(0xEEEEEE),
             text_muted: c(0xAEAEAE),
-            border_base: c(0x5C5C5C),
+            border_base: c(0x808080),
             status_info: c(0x8FA6FF),
             status_ok: c(0x57D06F),
             status_warn: c(0xE0C559),
@@ -76,7 +76,7 @@ pub fn tokens(cx: &App) -> Tokens {
             text_base: c(0x2E2E2E),
             text_secondary: c(0x5C5C5C),
             text_muted: c(0x636363),
-            border_base: c(0xAEAEAE),
+            border_base: c(0x858585),
             status_info: c(0x3B5CF6),
             status_ok: c(0x1E7F3C),
             status_warn: c(0x8A5A00),
@@ -171,8 +171,21 @@ pub fn apply_color_mode(mode: ColorMode, cx: &mut App) {
         theme.colors.accent = t.bg_input;
         theme.colors.accent_foreground = t.text_base;
         theme.colors.success = t.status_ok;
+        theme.colors.success_foreground = t.on_primary;
+        theme.colors.success_hover = t.status_ok;
+        theme.colors.success_active = t.status_ok;
         theme.colors.warning = t.status_warn;
+        theme.colors.warning_foreground = t.on_primary;
+        theme.colors.warning_hover = t.status_warn;
+        theme.colors.warning_active = t.status_warn;
         theme.colors.danger = t.status_err;
+        theme.colors.danger_foreground = t.on_primary;
+        theme.colors.danger_hover = t.status_err;
+        theme.colors.danger_active = t.status_err;
+        theme.colors.info = t.status_info;
+        theme.colors.info_foreground = t.on_primary;
+        theme.colors.info_hover = t.status_info;
+        theme.colors.info_active = t.status_info;
         theme.colors.sidebar = t.bg_surface;
         theme.colors.title_bar = t.bg_surface;
         theme.colors.tab_bar = t.bg_input;
@@ -191,6 +204,22 @@ pub fn apply_color_mode(mode: ColorMode, cx: &mut App) {
         theme.colors.button_secondary_foreground = t.text_base;
         theme.colors.button_secondary_hover = neutral_hover;
         theme.colors.button_secondary_active = t.bg_base;
+        theme.colors.button_success = t.status_ok;
+        theme.colors.button_success_foreground = t.on_primary;
+        theme.colors.button_success_hover = t.status_ok;
+        theme.colors.button_success_active = t.status_ok;
+        theme.colors.button_warning = t.status_warn;
+        theme.colors.button_warning_foreground = t.on_primary;
+        theme.colors.button_warning_hover = t.status_warn;
+        theme.colors.button_warning_active = t.status_warn;
+        theme.colors.button_danger = t.status_err;
+        theme.colors.button_danger_foreground = t.on_primary;
+        theme.colors.button_danger_hover = t.status_err;
+        theme.colors.button_danger_active = t.status_err;
+        theme.colors.button_info = t.status_info;
+        theme.colors.button_info_foreground = t.on_primary;
+        theme.colors.button_info_hover = t.status_info;
+        theme.colors.button_info_active = t.status_info;
         theme.font_size = px(15.);
         theme.radius = px(4.);
         theme.radius_lg = px(6.);

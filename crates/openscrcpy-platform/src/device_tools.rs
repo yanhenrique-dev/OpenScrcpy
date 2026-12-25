@@ -13,7 +13,7 @@ use openscrcpy_core::device_tools::{
     parse_wm_density, read_state_script, set_display_scale_command, set_font_scale_command,
     type_text_command,
 };
-use openscrcpy_core::process::{create_command, output_with_timeout};
+use openscrcpy_core::process::{create_command, output_with_timeout_capped};
 use openscrcpy_core::validate;
 
 use crate::binaries::get_binary_path;
@@ -24,6 +24,25 @@ const UI_DUMP_TIMEOUT: Duration = Duration::from_secs(25);
 const EMULATOR_TIMEOUT: Duration = Duration::from_secs(30);
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(300);
 const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(20);
+const MAX_SHELL_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
+const MAX_EMULATOR_OUTPUT_BYTES: usize = 1024 * 1024;
+const MAX_SCREENSHOT_BYTES: usize = 32 * 1024 * 1024;
+
+async fn output_bounded(
+    cmd: tokio::process::Command,
+    timeout: Duration,
+    cap: usize,
+) -> Result<std::process::Output, String> {
+    let (output, stdout_truncated, stderr_truncated) =
+        output_with_timeout_capped(cmd, timeout, cap).await?;
+    if stdout_truncated || stderr_truncated {
+        return Err(format!(
+            "Command output exceeded the {} byte safety limit.",
+            cap
+        ));
+    }
+    Ok(output)
+}
 
 fn output_detail(stdout: &[u8], stderr: &[u8], fallback: String) -> String {
     let stderr = String::from_utf8_lossy(stderr).trim().to_string();
@@ -47,7 +66,7 @@ async fn run_shell_timeout(
     let adb = get_binary_path("adb", custom_path);
     let mut cmd = create_command(&adb);
     cmd.arg("-s").arg(device).arg("shell").arg(command);
-    let output = output_with_timeout(cmd, timeout).await?;
+    let output = output_bounded(cmd, timeout, MAX_SHELL_OUTPUT_BYTES).await?;
     if !output.status.success() {
         return Err(output_detail(
             &output.stdout,
@@ -88,7 +107,8 @@ pub async fn set_font_scale(
     scale: f32,
     custom_path: Option<String>,
 ) -> Result<String, String> {
-    run_shell(device, &set_font_scale_command(scale), custom_path).await
+    let command = set_font_scale_command(scale)?;
+    run_shell(device, &command, custom_path).await
 }
 
 pub async fn set_display_scale(
@@ -148,7 +168,7 @@ async fn run_emulator(
     let adb = get_binary_path("adb", custom_path);
     let mut cmd = create_command(&adb);
     cmd.arg("-s").arg(device).arg("emu").args(args);
-    let output = output_with_timeout(cmd, timeout).await?;
+    let output = output_bounded(cmd, timeout, MAX_EMULATOR_OUTPUT_BYTES).await?;
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
     if !output.status.success() {
@@ -219,7 +239,7 @@ pub async fn capture_screenshot(
         .arg("exec-out")
         .arg("screencap")
         .arg("-p");
-    let output = output_with_timeout(cmd, SCREENSHOT_TIMEOUT).await?;
+    let output = output_bounded(cmd, SCREENSHOT_TIMEOUT, MAX_SCREENSHOT_BYTES).await?;
     if !output.status.success() {
         return Err(output_detail(
             &output.stdout,
@@ -234,15 +254,33 @@ pub async fn capture_screenshot(
         .map_err(|error| format!("Could not create {}: {error}", directory.display()))?;
     let stamp = chrono::Local::now().format("%Y-%m-%d at %H.%M.%S");
     let base = format!("Screenshot {stamp}");
-    let mut path = directory.join(format!("{base}.png"));
-    let mut counter = 2;
-    while path.exists() {
-        path = directory.join(format!("{base} {counter}.png"));
-        counter += 1;
+    let mut counter = 1;
+    loop {
+        let name = if counter == 1 {
+            format!("{base}.png")
+        } else {
+            format!("{base} {counter}.png")
+        };
+        let path = directory.join(name);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                use std::io::Write as _;
+                file.write_all(png)
+                    .map_err(|error| format!("Could not save {}: {error}", path.display()))?;
+                return Ok(path);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                counter += 1;
+            }
+            Err(error) => {
+                return Err(format!("Could not save {}: {error}", path.display()));
+            }
+        }
     }
-    std::fs::write(&path, png)
-        .map_err(|error| format!("Could not save {}: {error}", path.display()))?;
-    Ok(path)
 }
 
 pub async fn run_accessibility_audit(

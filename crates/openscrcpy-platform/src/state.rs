@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use openscrcpy_core::session::StopRequest;
+use openscrcpy_core::session::{StopRequest, WindowPositionSamples};
 use tokio::sync::{Notify, oneshot};
 
 use crate::events::EventBus;
@@ -21,10 +21,21 @@ pub struct SessionHandle {
     pub pid: Arc<AtomicU32>,
     pub stop: oneshot::Sender<StopRequest>,
     pub done: Arc<Notify>,
+    pub window_samples: Arc<Mutex<WindowPositionSamples>>,
+}
+
+/// A session whose child is still being stopped or replaced. Kept visible so
+/// another start and app teardown cannot spawn a duplicate or lose the child.
+#[derive(Clone)]
+pub struct StoppingSession {
+    pub generation: u64,
+    pub pid: Arc<AtomicU32>,
+    pub done: Arc<Notify>,
 }
 
 pub struct ScrcpyState {
     pub sessions: Mutex<HashMap<String, SessionHandle>>,
+    pub stopping_devices: Mutex<HashMap<String, StoppingSession>>,
     pub starting_devices: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub binary_swap: tokio::sync::Mutex<()>,
     pub download_lock: tokio::sync::Mutex<()>,
@@ -35,6 +46,7 @@ pub struct ScrcpyState {
     pub session_generations: Mutex<HashMap<String, u64>>,
     pub active_device: Mutex<Option<String>>,
     pub background_mode: AtomicBool,
+    pub teardown_complete: AtomicBool,
     pub events: EventBus,
     pub paths: HostPaths,
 }
@@ -43,6 +55,7 @@ impl ScrcpyState {
     pub fn new(paths: HostPaths) -> Self {
         Self {
             sessions: Mutex::new(HashMap::new()),
+            stopping_devices: Mutex::new(HashMap::new()),
             starting_devices: Mutex::new(HashMap::new()),
             binary_swap: tokio::sync::Mutex::new(()),
             download_lock: tokio::sync::Mutex::new(()),
@@ -53,6 +66,7 @@ impl ScrcpyState {
             session_generations: Mutex::new(HashMap::new()),
             active_device: Mutex::new(None),
             background_mode: AtomicBool::new(false),
+            teardown_complete: AtomicBool::new(false),
             events: EventBus::new(),
             paths,
         }

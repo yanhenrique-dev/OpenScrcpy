@@ -25,8 +25,8 @@ pub fn binary_name(base: &str) -> String {
 }
 
 /// Resolves a binary in priority order: custom folder, portable folder next
-/// to the executable, install dir resolved at startup, current working
-/// directory `scrcpy-bin`, then the system PATH (bare name).
+/// to the executable, install dir resolved at startup, then the system PATH
+/// (bare name). The current working directory is never searched implicitly.
 pub fn get_binary_path(name: &str, custom_folder: Option<String>) -> String {
     let binary_filename = binary_name(name);
 
@@ -58,13 +58,6 @@ pub fn get_binary_path(name: &str, custom_folder: Option<String>) -> String {
         let installed = dir.join(&binary_filename);
         if is_file(&installed) {
             return installed.to_string_lossy().to_string();
-        }
-    }
-
-    if let Ok(current_dir) = std::env::current_dir() {
-        let local_bin = current_dir.join("scrcpy-bin").join(&binary_filename);
-        if is_file(&local_bin) {
-            return local_bin.to_string_lossy().to_string();
         }
     }
 
@@ -304,37 +297,83 @@ pub async fn get_latest_scrcpy_version() -> Result<String, String> {
     Ok(tag_name)
 }
 
-pub fn compare_versions(local: &str, remote: &str) -> bool {
-    let local_parts: Vec<u32> = local
-        .split('.')
-        .filter_map(|s| {
-            s.chars()
-                .take_while(|c| c.is_ascii_digit())
-                .collect::<String>()
-                .parse()
-                .ok()
-        })
-        .collect();
-    let remote_parts: Vec<u32> = remote
-        .split('.')
-        .filter_map(|s| {
-            s.chars()
-                .take_while(|c| c.is_ascii_digit())
-                .collect::<String>()
-                .parse()
-                .ok()
-        })
-        .collect();
-    for i in 0..std::cmp::max(local_parts.len(), remote_parts.len()) {
-        let local_val = local_parts.get(i).copied().unwrap_or(0);
-        let remote_val = remote_parts.get(i).copied().unwrap_or(0);
-        if remote_val > local_val {
-            return true;
-        } else if local_val > remote_val {
-            return false;
-        }
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PreRelease {
+    Stable,
+    Tags(Vec<String>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SemVer {
+    major: u64,
+    minor: u64,
+    patch: u64,
+    pre: PreRelease,
+}
+
+impl Ord for SemVer {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (self.major, self.minor, self.patch)
+            .cmp(&(other.major, other.minor, other.patch))
+            .then_with(|| match (&self.pre, &other.pre) {
+                (PreRelease::Stable, PreRelease::Stable) => std::cmp::Ordering::Equal,
+                (PreRelease::Stable, PreRelease::Tags(_)) => std::cmp::Ordering::Greater,
+                (PreRelease::Tags(_), PreRelease::Stable) => std::cmp::Ordering::Less,
+                (PreRelease::Tags(left), PreRelease::Tags(right)) => {
+                    for (a, b) in left.iter().zip(right.iter()) {
+                        let ordering = match (a.parse::<u64>(), b.parse::<u64>()) {
+                            (Ok(x), Ok(y)) => x.cmp(&y),
+                            (Ok(_), Err(_)) => std::cmp::Ordering::Less,
+                            (Err(_), Ok(_)) => std::cmp::Ordering::Greater,
+                            (Err(_), Err(_)) => a.cmp(b),
+                        };
+                        if ordering != std::cmp::Ordering::Equal {
+                            return ordering;
+                        }
+                    }
+                    left.len().cmp(&right.len())
+                }
+            })
     }
-    false
+}
+
+impl PartialOrd for SemVer {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+fn parse_semver(value: &str) -> Option<SemVer> {
+    let value = value.trim().trim_start_matches('v');
+    let (without_build, _build) = value.split_once('+').unwrap_or((value, ""));
+    let (core, pre) = without_build
+        .split_once('-')
+        .map_or((without_build, None), |(core, pre)| (core, Some(pre)));
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let pre = match pre {
+        None => PreRelease::Stable,
+        Some("") => return None,
+        Some(pre) => PreRelease::Tags(pre.split('.').map(str::to_string).collect()),
+    };
+    Some(SemVer {
+        major,
+        minor,
+        patch,
+        pre,
+    })
+}
+
+pub fn compare_versions(local: &str, remote: &str) -> bool {
+    match (parse_semver(local), parse_semver(remote)) {
+        (Some(local), Some(remote)) => remote > local,
+        _ => false,
+    }
 }
 
 pub async fn check_scrcpy_update(custom_path: Option<String>) -> serde_json::Value {
@@ -414,12 +453,20 @@ pub async fn download_scrcpy(state: &ScrcpyState) -> Result<(), String> {
                     for asset in assets {
                         let name = asset["name"].as_str().unwrap_or("");
                         if name.contains(arch_tag) && name.ends_with(extension) {
-                            download_url = asset["browser_download_url"]
-                                .as_str()
-                                .unwrap_or("")
-                                .to_string();
-                            filename = name.to_string();
-                            break;
+                            let Some(url) = asset["browser_download_url"].as_str() else {
+                                continue;
+                            };
+                            let expected_suffix = format!("/{}", name);
+                            if is_expected_asset_name(name, extension)
+                                && url.starts_with(
+                                    "https://github.com/Genymobile/scrcpy/releases/download/",
+                                )
+                                && url.ends_with(&expected_suffix)
+                            {
+                                download_url = url.to_string();
+                                filename = name.to_string();
+                                break;
+                            }
                         }
                     }
                 }
@@ -441,10 +488,20 @@ pub async fn download_scrcpy(state: &ScrcpyState) -> Result<(), String> {
             .send()
             .await
             .map_err(|e| format!("Fallback failed: {}", e))?;
+        if !redirect_res.status().is_success() {
+            return Err(format!(
+                "Fallback failed with HTTP {}",
+                redirect_res.status()
+            ));
+        }
         let final_url = redirect_res.url().as_str();
-        if let Some(tag) = final_url.split('/').next_back()
-            && tag.starts_with('v')
-        {
+        let tag = final_url.split('/').next_back().unwrap_or("");
+        let valid_tag = tag.starts_with('v')
+            && tag.len() <= 64
+            && tag
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+        if valid_tag {
             filename = format!("scrcpy-{}-{}{}", arch_tag, tag, extension);
             download_url = format!(
                 "https://github.com/Genymobile/scrcpy/releases/download/{}/{}",
@@ -507,10 +564,15 @@ pub async fn download_scrcpy(state: &ScrcpyState) -> Result<(), String> {
         .map_err(|e| format!("Failed to create install directory: {}", e))?;
 
     let pid = std::process::id();
-    let temp_archive_path = install_parent.join(format!("scrcpy-bin.tmp-{}{}", pid, extension));
-    let temp_extract_dir = install_parent.join(format!("scrcpy-bin.extract-{}", pid));
-    let new_dir = install_path.with_file_name("scrcpy-bin.new");
-    let old_dir = install_path.with_file_name("scrcpy-bin.old");
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    cleanup_stale_staging(&install_parent);
+    let temp_archive_path = install_parent.join(format!("scrcpy-bin.tmp-{pid}-{nonce}{extension}"));
+    let temp_extract_dir = install_parent.join(format!("scrcpy-bin.extract-{pid}-{nonce}"));
+    let new_dir = install_path.with_file_name(format!("scrcpy-bin.new-{pid}-{nonce}"));
+    let old_dir = install_path.with_file_name(format!("scrcpy-bin.old-{pid}-{nonce}"));
     let mut cleanup = download::TempCleanup::new(vec![
         temp_archive_path.clone(),
         temp_extract_dir.clone(),
@@ -519,9 +581,17 @@ pub async fn download_scrcpy(state: &ScrcpyState) -> Result<(), String> {
 
     {
         use tokio::io::AsyncWriteExt as _;
-        let mut file = tokio::fs::File::create(&temp_archive_path)
-            .await
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let std_file = options
+            .open(&temp_archive_path)
             .map_err(|e| format!("Failed to create archive file: {}", e))?;
+        let mut file = tokio::fs::File::from_std(std_file);
         let mut download_resp =
             tokio::time::timeout(Duration::from_secs(30), client.get(&download_url).send())
                 .await
@@ -645,13 +715,22 @@ pub async fn download_scrcpy(state: &ScrcpyState) -> Result<(), String> {
         false
     };
     if let Err(error) = std::fs::rename(&new_dir, &install_path) {
-        if backup {
-            let _ = std::fs::rename(&old_dir, &install_path);
+        let mut message = format!("Failed to install scrcpy binaries: {}", error);
+        if backup && let Err(rollback) = std::fs::rename(&old_dir, &install_path) {
+            message.push_str(&format!(
+                "; rollback failed: {} (previous binaries remain at {})",
+                rollback,
+                old_dir.display()
+            ));
         }
-        return Err(format!("Failed to install scrcpy binaries: {}", error));
+        return Err(message);
     }
-    if backup {
-        let _ = std::fs::remove_dir_all(&old_dir);
+    if backup && let Err(error) = std::fs::remove_dir_all(&old_dir) {
+        state.events.log(format!(
+            "[SYSTEM] Could not remove previous scrcpy backup {}: {}",
+            old_dir.display(),
+            error
+        ));
     }
     let _ = std::fs::remove_file(&temp_archive_path);
     let _ = std::fs::remove_dir_all(&temp_extract_dir);
@@ -661,6 +740,27 @@ pub async fn download_scrcpy(state: &ScrcpyState) -> Result<(), String> {
         install_path.to_string_lossy().to_string(),
     ));
     Ok(())
+}
+
+fn cleanup_stale_staging(install_parent: &Path) {
+    let Ok(entries) = std::fs::read_dir(install_parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("scrcpy-bin.tmp-")
+            || name.starts_with("scrcpy-bin.extract-")
+            || name.starts_with("scrcpy-bin.new-")
+        {
+            let path = entry.path();
+            if path.is_dir() {
+                let _ = std::fs::remove_dir_all(path);
+            } else {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -674,6 +774,11 @@ mod tests {
         assert!(!compare_versions("2.7", "2.7"));
         assert!(compare_versions("2.7.1", "2.7.2"));
         assert!(compare_versions("2.7", "3"));
+        assert!(!compare_versions("2.7.0", "2.7.0-rc.1"));
+        assert!(compare_versions("2.7.0-rc.1", "2.7.0"));
+        assert!(compare_versions("2.7.0-rc.1", "2.7.0-rc.2"));
+        assert!(!compare_versions("2.7.0", "2.7.0+build.5"));
+        assert!(!compare_versions("2.7.0", "999999999999999999999999"));
     }
 
     #[test]

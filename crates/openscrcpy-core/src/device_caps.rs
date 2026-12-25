@@ -16,6 +16,8 @@ pub const MIN_AUDIO_ANDROID_SDK: u32 = 30;
 pub const MIN_CAMERA_ANDROID_SDK: u32 = 31;
 /// Android 13 (API 33): playback audio capture and `--audio-dup`.
 pub const MIN_PLAYBACK_AUDIO_ANDROID_SDK: u32 = 33;
+/// Android 17 (API 37): `--vd-desktop-mode` eligibility for virtual displays.
+pub const MIN_VIRTUAL_DISPLAY_DESKTOP_MODE_ANDROID_SDK: u32 = 37;
 
 /// One camera returned by `scrcpy --list-cameras`.
 #[derive(Debug, Clone, PartialEq)]
@@ -99,6 +101,11 @@ impl DeviceCapabilities {
             .is_none_or(|sdk| sdk >= MIN_VIRTUAL_DISPLAY_ANDROID_SDK)
     }
 
+    pub fn supports_virtual_display_desktop_mode(&self) -> bool {
+        self.android_sdk
+            .is_none_or(|sdk| sdk >= MIN_VIRTUAL_DISPLAY_DESKTOP_MODE_ANDROID_SDK)
+    }
+
     pub fn supports_playback_audio(&self) -> bool {
         self.android_sdk
             .is_none_or(|sdk| sdk >= MIN_PLAYBACK_AUDIO_ANDROID_SDK)
@@ -174,6 +181,24 @@ pub fn parse_android_props(output: &str) -> (Option<u32>, Option<String>) {
         .map(|line| line.trim().trim_end_matches('\r'))
         .filter(|line| !line.is_empty())
         .collect();
+    // New probes print explicit labels so an empty SDK field can never be
+    // confused with a numeric Android release.
+    let labeled = lines
+        .iter()
+        .any(|line| line.starts_with("sdk=") || line.starts_with("release="));
+    if labeled {
+        let mut sdk = None;
+        let mut release = None;
+        for line in &lines {
+            if let Some(value) = line.strip_prefix("sdk=") {
+                sdk = parse_android_sdk(value.trim());
+            } else if let Some(value) = line.strip_prefix("release=") {
+                let trimmed = value.trim().trim_start_matches("Android ").trim();
+                release = (!trimmed.is_empty()).then(|| trimmed.to_string());
+            }
+        }
+        return (sdk, release);
+    }
     let sdk_index = lines
         .iter()
         .position(|line| parse_android_sdk(line).is_some());
@@ -228,10 +253,14 @@ pub fn parse_camera_list(output: &str, fallback_label: &str) -> Option<Vec<Camer
             cameras.push(camera);
         }
     }
-    if cameras.is_empty() && !has_header {
-        None
-    } else {
+    if !cameras.is_empty() {
         Some(cameras)
+    } else {
+        let explicit_none = output.lines().any(|line| {
+            let line = line.trim().to_ascii_lowercase();
+            line == "(none)" || line.contains("no cameras")
+        });
+        (has_header && explicit_none).then_some(cameras)
     }
 }
 
@@ -500,11 +529,19 @@ mod tests {
             ..Default::default()
         };
         assert!(android_13.supports_playback_audio());
+        assert!(!android_13.supports_virtual_display_desktop_mode());
+
+        let android_17 = DeviceCapabilities {
+            android_sdk: Some(37),
+            ..Default::default()
+        };
+        assert!(android_17.supports_virtual_display_desktop_mode());
 
         let unknown = DeviceCapabilities::default();
         assert!(unknown.supports_audio());
         assert!(unknown.supports_camera_mode());
         assert!(unknown.supports_virtual_display());
+        assert!(unknown.supports_virtual_display_desktop_mode());
         assert!(unknown.supports_playback_audio());
     }
 
@@ -634,5 +671,20 @@ List of audio encoders:
         assert!(unknown.supports_video_codec("av1"));
         assert!(unknown.supports_audio_codec("aac"));
         assert!(unknown.supports_audio_codec("raw"));
+    }
+    #[test]
+    fn labeled_props_and_unparsed_camera_headers_are_safe() {
+        assert_eq!(
+            parse_android_props("sdk=\nrelease=14\n"),
+            (None, Some("14".to_string()))
+        );
+        assert_eq!(
+            parse_android_props("sdk=34\nrelease=14\n"),
+            (Some(34), Some("14".to_string()))
+        );
+        assert_eq!(
+            parse_camera_list("List of cameras:\n  unexpected format\n", "Camera"),
+            None
+        );
     }
 }

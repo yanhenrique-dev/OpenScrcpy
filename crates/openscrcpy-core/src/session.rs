@@ -20,7 +20,7 @@ pub const DISPLAY_POWER_QUERY_TIMEOUT_SECS: u64 = 3;
 pub const ADB_WAKE_TIMEOUT_SECS: u64 = 5;
 pub const DISPLAY_WAKE_SETTLE_TIMEOUT_SECS: u64 = 3;
 pub const DISPLAY_WAKE_POLL_INTERVAL_MS: u64 = 150;
-pub const MIN_AUDIO_ANDROID_SDK: u32 = 30;
+pub const MIN_AUDIO_ANDROID_SDK: u32 = crate::device_caps::MIN_AUDIO_ANDROID_SDK;
 /// Extra client-side audio buffering for wireless sessions: Wi-Fi jitter at
 /// scrcpy's 50 ms default causes audio underruns/glitches.
 pub const WIRELESS_AUDIO_BUFFER_MS: u32 = 200;
@@ -178,7 +178,15 @@ pub fn session_mode_label(mode: &str) -> &'static str {
 }
 
 pub fn is_wireless_device(device: &str) -> bool {
-    device.contains('.') || device.contains(':')
+    crate::models::is_wireless_serial(device)
+}
+
+fn has_camera_aspect_ratio(config: &ScrcpyConfig) -> bool {
+    config
+        .camera_ar
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|ar| !ar.is_empty() && ar != "0")
 }
 
 pub fn parse_android_sdk(text: &str) -> Option<u32> {
@@ -256,6 +264,12 @@ pub fn apply_android_audio_gate(
                 sdk
             ));
         }
+        if config.require_audio.unwrap_or(false) {
+            return Err(format!(
+                "Audio is required but Android SDK {} does not support audio forwarding (Android 11+ required).",
+                sdk
+            ));
+        }
         config.audio_enabled = Some(false);
         return Ok(Some(format!(
             "[AUDIO] Android SDK {} does not support audio forwarding (Android 11+ required); starting without audio.",
@@ -310,11 +324,39 @@ pub fn apply_android_mode_gate(config: &ScrcpyConfig, sdk: Option<u32>) -> Resul
     }
 }
 
+/// `--vd-desktop-mode` is only honored by scrcpy on Android 17+ (API 37). On
+/// older devices the flag is dropped with a warning so desktop mode still
+/// starts normally (matching the scrcpy server behavior).
+pub fn apply_android_desktop_mode_gate(
+    config: &mut ScrcpyConfig,
+    sdk: Option<u32>,
+) -> Option<String> {
+    if config.session_mode != "desktop" || !config.vd_desktop_mode.unwrap_or(false) {
+        return None;
+    }
+    let sdk = sdk?;
+    if sdk >= crate::device_caps::MIN_VIRTUAL_DISPLAY_DESKTOP_MODE_ANDROID_SDK {
+        return None;
+    }
+    config.vd_desktop_mode = Some(false);
+    Some(format!(
+        "[SYSTEM] --vd-desktop-mode requires Android 17+ (device reports SDK {sdk}); starting desktop mode without it."
+    ))
+}
+
 /// Fails before spawning when the selected mode needs a flag this scrcpy build
 /// does not have. Cosmetic flags are filtered separately with a warning.
 pub fn ensure_mode_supported(config: &ScrcpyConfig, caps: &Capabilities) -> Result<(), String> {
     let mut required: Vec<&str> = match config.session_mode.as_str() {
-        "camera" => vec!["video-source", "camera-size"],
+        "camera" => {
+            let mut flags = vec!["video-source"];
+            if has_camera_aspect_ratio(config) {
+                flags.push("camera-ar");
+            } else {
+                flags.push("camera-size");
+            }
+            flags
+        }
         "mic" => vec!["no-window", "no-video", "audio-source"],
         "desktop" => vec!["new-display"],
         _ => Vec::new(),
@@ -669,7 +711,15 @@ pub fn build_scrcpy_args(
                 args.push(format!("--camera-facing={}", facing));
             }
 
-            if let Some(res) = &config.res {
+            let camera_ar = config
+                .camera_ar
+                .as_deref()
+                .map(str::trim)
+                .filter(|ar| !ar.is_empty() && *ar != "0");
+            if let Some(ar) = camera_ar {
+                // scrcpy rejects --camera-size together with --camera-ar.
+                args.push(format!("--camera-ar={}", ar));
+            } else if let Some(res) = &config.res {
                 if res != "0" {
                     let camera_size = match res.as_str() {
                         "3840" => "3840x2160",
@@ -687,12 +737,6 @@ pub fn build_scrcpy_args(
                 }
             } else {
                 args.push("--camera-size=1920x1080".to_string());
-            }
-
-            if let Some(ar) = &config.camera_ar
-                && ar != "0"
-            {
-                args.push(format!("--camera-ar={}", ar));
             }
             if let Some(chs) = config.camera_high_speed
                 && chs
@@ -712,6 +756,9 @@ pub fn build_scrcpy_args(
             let h = config.vd_height.unwrap_or(1080);
             let dpi = config.vd_dpi.unwrap_or(420);
             args.push(format!("--new-display={}x{}/{}", w, h, dpi));
+            if config.vd_desktop_mode.unwrap_or(false) {
+                args.push("--vd-desktop-mode".to_string());
+            }
             if let Some(name) = config
                 .vd_name
                 .as_deref()
@@ -752,10 +799,18 @@ pub fn build_scrcpy_args(
             && rec
         {
             let mut path = config.record_path.clone().unwrap_or_default();
-            if path.trim().is_empty() {
-                path = video_dir_fallback.unwrap_or_else(|| ".".to_string());
-            }
-            let safe_device = sanitize_filename_component(&config.device);
+            let trimmed_path = path.trim();
+            path = if trimmed_path.is_empty() {
+                video_dir_fallback.unwrap_or_else(|| ".".to_string())
+            } else {
+                trimmed_path.to_string()
+            };
+            // Keep room for the timestamp/extension and avoid NAME_MAX on
+            // long device serials accepted by validation.
+            let safe_device: String = sanitize_filename_component(&config.device)
+                .chars()
+                .take(80)
+                .collect();
             let filename = format!(
                 "scrcpy_{}_{}.mkv",
                 safe_device,
@@ -829,7 +884,9 @@ pub fn with_current_generation(
     generation: u64,
     action: impl FnOnce(),
 ) -> bool {
-    let generations = generations.lock().unwrap_or_else(|e| e.into_inner());
+    let generations = generations
+        .lock()
+        .expect("session generation lock poisoned");
     if !session_generation_is_current(&generations, device, generation) {
         return false;
     }
@@ -906,6 +963,7 @@ mod tests {
             vd_height: None,
             vd_dpi: None,
             vd_name: None,
+            vd_desktop_mode: None,
             rotation: None,
             res: None,
             hid_keyboard: None,
@@ -1547,6 +1605,35 @@ mod tests {
         mirror.vd_name = Some("Desktop".to_string());
         let args = build_scrcpy_args(&mirror, None, None);
         assert!(!args.iter().any(|arg| arg.starts_with("--vd-name")));
+
+        let mut desktop_mode = base_config("desktop");
+        desktop_mode.vd_desktop_mode = Some(true);
+        let args = build_scrcpy_args(&desktop_mode, None, None);
+        assert!(args.contains(&"--vd-desktop-mode".to_string()));
+        let mut mirror_mode = base_config("mirror");
+        mirror_mode.vd_desktop_mode = Some(true);
+        let args = build_scrcpy_args(&mirror_mode, None, None);
+        assert!(!args.contains(&"--vd-desktop-mode".to_string()));
+    }
+
+    #[test]
+    fn desktop_mode_flag_requires_android_17() {
+        let mut config = base_config("desktop");
+        config.vd_desktop_mode = Some(true);
+        assert!(apply_android_desktop_mode_gate(&mut config, None).is_none());
+        assert_eq!(config.vd_desktop_mode, Some(true));
+        assert!(apply_android_desktop_mode_gate(&mut config, Some(37)).is_none());
+        assert_eq!(config.vd_desktop_mode, Some(true));
+
+        let warning = apply_android_desktop_mode_gate(&mut config, Some(36))
+            .expect("Android 16 must drop the desktop-mode flag");
+        assert!(warning.contains("Android 17"));
+        assert_eq!(config.vd_desktop_mode, Some(false));
+
+        let mut mirror = base_config("mirror");
+        mirror.vd_desktop_mode = Some(true);
+        assert!(apply_android_desktop_mode_gate(&mut mirror, Some(30)).is_none());
+        assert_eq!(mirror.vd_desktop_mode, Some(true));
     }
 
     #[test]

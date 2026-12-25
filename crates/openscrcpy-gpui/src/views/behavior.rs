@@ -126,6 +126,7 @@ pub fn render_session_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppV
                 &view.combos.audio_codec.state,
                 view,
                 t,
+                cx,
                 false,
             ));
 
@@ -137,6 +138,7 @@ pub fn render_session_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppV
                     &view.combos.audio_source.state,
                     view,
                     t,
+                    cx,
                     false,
                 ));
                 if view.config.mirror_audio_source.as_deref() == Some("playback")

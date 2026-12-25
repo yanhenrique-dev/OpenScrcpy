@@ -55,6 +55,7 @@ fn state_for(base: &Path) -> Arc<ScrcpyState> {
 }
 
 fn plant_adb(dir: &Path, log: &Path) -> String {
+    let connected = dir.join(".wireless-connected");
     let script = format!(
         r#"#!/bin/sh
 printf '%s\n' "$*" >> "{log}"
@@ -62,6 +63,9 @@ case "$*" in
   *"devices -l"*)
     printf 'List of devices attached\n'
     printf 'device1 device usb:1-1 product:test model:Pixel_8 transport_id:1\n'
+    if [ -f "{connected}" ]; then
+      printf '192.168.1.20:5555 device product:test model:Pixel_8 transport_id:2\n'
+    fi
     ;;
   *"mdns services"*)
     printf 'List of discovered mdns services\n'
@@ -71,6 +75,7 @@ case "$*" in
     printf 'Successfully paired to 192.168.1.20:37099 [guid=adb-test]\n'
     ;;
   *"connect "*)
+    : > "{connected}"
     printf 'connected to 192.168.1.20:5555\n'
     ;;
   *"shell getprop ro.build.version.sdk"*)
@@ -105,7 +110,8 @@ case "$*" in
     ;;
 esac
 "#,
-        log = log.display()
+        log = log.display(),
+        connected = connected.display()
     );
     write_script(dir, "adb", &script);
     dir.join("adb").to_string_lossy().to_string()

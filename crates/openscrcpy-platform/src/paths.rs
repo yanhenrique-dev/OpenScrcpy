@@ -58,7 +58,55 @@ fn app_data_dir() -> PathBuf {
     if let Some(home) = home_dir() {
         return home.join(".local").join("share").join("openscrcpy");
     }
-    std::env::temp_dir().join("openscrcpy")
+    private_temp_app_dir()
+}
+
+fn private_temp_app_dir() -> PathBuf {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+
+        let uid = unsafe { libc::getuid() };
+        let base = std::env::temp_dir();
+        let candidate = base.join(format!("openscrcpy-{uid}"));
+        let _ = std::fs::DirBuilder::new().mode(0o700).create(&candidate);
+        let ok = std::fs::symlink_metadata(&candidate)
+            .ok()
+            .filter(|meta| meta.is_dir() && !meta.file_type().is_symlink() && meta.uid() == uid)
+            .map(|meta| {
+                let _ =
+                    std::fs::set_permissions(&candidate, std::fs::Permissions::from_mode(0o700));
+                let _ = meta;
+                true
+            })
+            .unwrap_or(false);
+        if ok {
+            return candidate;
+        }
+        let unique = base.join(format!(
+            "openscrcpy-{uid}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::DirBuilder::new().mode(0o700).create(&unique);
+        unique
+    }
+    #[cfg(not(unix))]
+    {
+        let unique = std::env::temp_dir().join(format!(
+            "openscrcpy-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::create_dir_all(&unique);
+        unique
+    }
 }
 
 /// Reads `XDG_VIDEOS_DIR`/`XDG_DOWNLOAD_DIR` from `user-dirs.dirs`, e.g.
@@ -129,10 +177,15 @@ impl HostPaths {
     pub fn resolve() -> Self {
         let app_data_dir = app_data_dir();
         let state_file = app_data_dir.join("storage.json");
+        let video_dir = video_dir();
+        let download_dir = download_dir();
+        // scrcpy/FFmpeg cannot create the parent recording directory itself.
+        let _ = std::fs::create_dir_all(&video_dir);
+        let _ = std::fs::create_dir_all(&download_dir);
         Self {
             app_data_dir,
-            video_dir: video_dir(),
-            download_dir: download_dir(),
+            video_dir,
+            download_dir,
             state_file,
         }
     }

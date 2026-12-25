@@ -101,6 +101,7 @@ const KNOWN_ADB_STATES: &[&str] = &[
     "sideload",
     "host",
     "connecting",
+    "rescue",
 ];
 
 /// Returns the ADB device state starting at `tokens[index]`, including the
@@ -236,10 +237,15 @@ pub fn parse_adb_connect_result(
     ];
     let failed_line = combined.lines().any(|line| {
         let line = line.trim_start().to_ascii_lowercase();
-        line.starts_with("failed") || line.starts_with("error:") || line.starts_with("adb: error")
+        line.starts_with("failed")
+            || line.starts_with("error:")
+            || line.starts_with("adb: error")
+            || line.starts_with("adb: failed")
     });
-    let failed =
-        !success_exit || failed_line || FAILURE_PHRASES.iter().any(|needle| lower.contains(needle));
+    let failed = !success_exit
+        || combined.is_empty()
+        || failed_line
+        || FAILURE_PHRASES.iter().any(|needle| lower.contains(needle));
     if failed {
         return Err(if combined.is_empty() {
             "adb connect failed".to_string()
@@ -468,6 +474,28 @@ mod tests {
                 ""
             )
             .is_err()
+        );
+    }
+    #[test]
+    fn connect_result_rejects_empty_and_adb_failed_output() {
+        assert!(parse_adb_connect_result(true, "", "").is_err());
+        assert!(
+            parse_adb_connect_result(true, "adb: failed to connect to 1.2.3.4:5555", "").is_err()
+        );
+        assert_eq!(
+            parse_adb_connect_result(true, "connected to 1.2.3.4:5555", "").unwrap(),
+            "connected to 1.2.3.4:5555"
+        );
+    }
+
+    #[test]
+    fn adb_devices_reports_rescue_state_as_unavailable() {
+        let list = parse_adb_devices("List of devices attached\nSERIAL1 rescue\n");
+        assert!(list.devices.is_empty());
+        assert!(
+            list.unavailable
+                .iter()
+                .any(|u| u.serial == "SERIAL1" && u.state == "rescue")
         );
     }
 }

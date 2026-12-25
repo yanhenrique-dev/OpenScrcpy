@@ -30,14 +30,14 @@
 ## Features
 
 - **Four capture modes** — screen mirroring, camera/webcam, virtual display (Desktop), and audio-only Microphone bridge.
-- **Device-aware options** — before connecting, OpenScrcpy probes the selected phone's Android SDK/release, declared encoders and cameras (fingers, resolutions, frame rates, zoom range). Impossible modes and obsolete options are disabled with a visible reason and stripped from the effective start config; preferences are preserved when switching phones or scrcpy builds.
+- **Device-aware options** — before connecting, OpenScrcpy probes the selected phone's Android SDK/release, declared encoders and cameras (fingers, resolutions, frame rates, zoom range). Impossible modes and obsolete options are disabled with a visible reason and stripped from the effective start config; preferences are preserved when switching phones or scrcpy builds. Desktop mode eligibility (`--vd-desktop-mode`, Android 17+ / scrcpy 5.2+) is exposed only when supported.
 - **Webcam + virtual microphone (Linux)** — route the camera session's phone mic into a selectable PipeWire/PulseAudio input for OBS or Discord, with optional RNNoise filtering.
 - **Mirror audio control** — choose device output, media playback, microphone, voice-call, or voice-performance audio; playback capture and keep-playing duplicate are gated to Android 13+.
 - **Precision input over HID/OTG** — hardware keyboard and mouse modes, including a pure-HID control-only mode (USB OTG or wireless UHID) with the extra flags filtered per transport.
 - **Wireless pairing with history** — pair Android 11+ devices over Wi-Fi, reconnect from history, and switch a USB connection to Wi-Fi with a clear USB→Wi-Fi handoff (no false disconnect error/notification).
 - **One-click core setup and signed updates** — downloads and verifies `adb`/`scrcpy` (SHA-256 checksums), checks for engine and app updates on launch and every 6 hours, shows cancellable update progress, verifies the embedded Minisign signature/version and atomically replaces the Linux AppImage; macOS and Windows offer a direct download for the matching release package.
 - **Capability-aware rendering** — graphics driver selection filtered by scrcpy support and host OS.
-- **Clean system console** — localized session/device/microphone logs, filtered harmless SDL/xkbcommon/adb noise, multi-line log selection/copy, diagnostic report export, and a restricted command input for `adb`/`scrcpy` commands.
+- **Clean system console** — localized session/device/microphone logs with canonical severity prefixes, harmless SDL/xkbcommon/adb noise filtered out, selectable log lines with filter and per-line copy, full copy, diagnostic report export, and a restricted command input for `adb`/`scrcpy` commands.
 - **Files by drag and drop** — drop an APK to install it or push any file to `/sdcard/Download/`.
 - **Background and notifications** — minimize to the system tray on Linux, keep sessions alive, and receive native notifications for device events, session endings and updates.
 - **Test Lab** — header flask button with ADB developer tools for the active device: display/accessibility toggles, font and display scaling, radios, navigation keys, ASCII text input, deep links, screenshots, emulator console actions (network profiles, rotation, GPS, battery/charging, fingerprint, call/SMS, snapshots) and a TalkBack/48 dp accessibility audit with copyable report.
@@ -57,6 +57,7 @@ The app enforces the same version floors as the scrcpy server and explains each 
 | Audio forwarding / Microphone bridge | Android 11 (API 30) |
 | Camera mode | Android 12 (API 31) |
 | Playback audio capture / `--audio-dup` | Android 13 (API 33) |
+| Eligible desktop mode (`--vd-desktop-mode`) | Android 17 (API 37) |
 
 Wireless debugging also requires Android 11+.
 
@@ -137,7 +138,7 @@ Packaging scripts (they write into `dist/`):
 bash scripts/package-appimage.sh
 # macOS universal .app/.zip/.dmg (requires macOS with Xcode command line tools; builds its own slices)
 bash scripts/package-macos.sh
-# Windows .zip + NSIS installer (requires Windows/Git Bash, zip/7z or PowerShell, and NSIS)
+# Windows .zip + NSIS installer (requires Windows/Git Bash, zip/7z or PowerShell, NSIS 3.13.0)
 bash scripts/package-windows.sh
 ```
 
@@ -185,7 +186,7 @@ Keep the classic compact layout and palette: prefer one-line rows, remove redund
 
 ### Updates and releases
 
-Pushing a `vX.Y.Z` tag triggers `.github/workflows/gpui-release.yml`, which checks formatting/lints/tests and version consistency, then builds the native GPUI app on Linux, macOS and Windows in parallel. The Linux AppImage is signed with the project Minisign key (version-bound trusted comment); macOS is packaged as a universal `.dmg`/`.zip` and Windows as an x64 NSIS installer/`.zip`. A final publish job collects every artifact, generates a unified `SHA256SUMS.txt` and creates the GitHub release. `GPUI CI` runs the workspace test/lint/build matrix on all three platforms. The updater reads the GitHub releases API (with transient-failure retry and strict asset URL/filename matching), selects the Linux, macOS or Windows package for the host, verifies the version-bound Minisign signature on Linux and atomically replaces the AppImage.
+Pushing a `vX.Y.Z` tag (or dispatching the workflow for an existing tag that is an ancestor of `main`) triggers `.github/workflows/gpui-release.yml`, which first validates the tag, then checks formatting/lints/tests/version consistency and builds the native GPUI app on Linux, macOS and Windows in parallel. The Linux AppImage is signed with the project Minisign key (version-bound trusted comment) and bundles a pinned `appimagetool` and immutable type2-runtime release; macOS is packaged as a universal `.dmg`/`.zip` and Windows as an x64 NSIS 3.13.0 installer/`.zip`. A final publish job collects every artifact, generates a unified `SHA256SUMS.txt` and creates a new GitHub release; it refuses to overwrite an existing release or force-move `latest`. `GPUI CI` runs the workspace test/lint/build matrix on all three platforms. The updater reads the GitHub releases API (with transient-failure retry and strict asset URL/filename matching), selects the Linux, macOS or Windows package for the host, verifies the version-bound Minisign signature on Linux and atomically replaces the AppImage.
 
 The app version is defined once in `Cargo.toml` (`[workspace.package]`) and kept in sync in `Cargo.lock`; `scripts` and the release workflow read it from there. See [docs/RELEASING.md](docs/RELEASING.md) for the full process.
 

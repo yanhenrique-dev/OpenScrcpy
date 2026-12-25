@@ -127,12 +127,15 @@ jobs:
       - name: Build release GPUI shell
         run: cargo build --release --locked -p openscrcpy-gpui
 
-      - name: Install NSIS
+      - name: Install NSIS 3.13.0
         shell: pwsh
         run: |
-          if (-not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
-            choco install nsis --no-progress -y
+          $nsis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          $version = if (Test-Path $nsis) { (& $nsis /VERSION) -join " " } else { "" }
+          if ($version -notmatch "3\.13\.0") {
+            choco install nsis --version=3.13.0 --force --no-progress -y
           }
+          & $nsis /VERSION | Select-String "3\.13\.0"
 
       - name: Package Windows zip and installer
         shell: bash
@@ -147,7 +150,9 @@ jobs:
 
   macos:
     name: macOS workspace
-    runs-on: macos-latest
+    # The universal app is built from explicit x86_64/arm64 slices; the Intel
+    # runner avoids recurring macOS arm64 capacity queues on hosted runners.
+    runs-on: macos-15-intel
     env:
       CARGO_TERM_COLOR: always
     steps:

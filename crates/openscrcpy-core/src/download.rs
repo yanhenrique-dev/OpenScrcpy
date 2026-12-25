@@ -94,9 +94,29 @@ pub fn init_install_dir(app_data_dir: Option<PathBuf>) -> PathBuf {
         .map(|dir| dir.join("scrcpy-bin"));
     let chosen = portable
         .or_else(|| app_data_dir.map(|dir| dir.join("scrcpy-bin")))
-        .unwrap_or_else(|| std::env::temp_dir().join("openscrcpy").join("scrcpy-bin"));
+        .unwrap_or_else(|| unique_private_temp_dir().join("scrcpy-bin"));
     let _ = INSTALL_DIR.set(chosen.clone());
     chosen
+}
+
+/// Creates a private per-process directory in the temporary folder instead of
+/// sharing a predictable fixed path with other local users.
+fn unique_private_temp_dir() -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!("openscrcpy-{}-{nanos}", std::process::id()));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        let _ = std::fs::DirBuilder::new().mode(0o700).create(&dir);
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = std::fs::create_dir_all(&dir);
+    }
+    dir
 }
 
 pub fn install_dir() -> Option<&'static Path> {
@@ -107,9 +127,23 @@ fn is_writable(dir: &Path) -> bool {
     if std::fs::create_dir_all(dir).is_err() {
         return false;
     }
-    let probe = dir.join(format!(".write-test-{}", std::process::id()));
-    match std::fs::write(&probe, b"") {
-        Ok(()) => {
+    if std::fs::symlink_metadata(dir)
+        .map(|metadata| metadata.file_type().is_symlink() || !metadata.file_type().is_dir())
+        .unwrap_or(true)
+    {
+        return false;
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let probe = dir.join(format!(".write-test-{}-{nanos}", std::process::id()));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(_) => {
             let _ = std::fs::remove_file(&probe);
             true
         }
@@ -119,7 +153,39 @@ fn is_writable(dir: &Path) -> bool {
 
 const MAX_ARCHIVE_ENTRIES: usize = 10_000;
 const MAX_ARCHIVE_UNCOMPRESSED_BYTES: u64 = 512 * 1024 * 1024;
+/// Decompressed stream bound includes tar headers and GNU/PAX metadata that
+/// `tar::Archive` buffers while resolving entries.
+const MAX_TAR_STREAM_BYTES: u64 = MAX_ARCHIVE_UNCOMPRESSED_BYTES + 64 * 1024 * 1024;
 const MAX_INSTALLED_BYTES: u64 = 1024 * 1024 * 1024;
+
+struct LimitedReader<R> {
+    inner: R,
+    remaining: u64,
+}
+
+impl<R: Read> LimitedReader<R> {
+    fn new(inner: R, limit: u64) -> Self {
+        Self {
+            inner,
+            remaining: limit,
+        }
+    }
+}
+
+impl<R: Read> Read for LimitedReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.remaining == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "Downloaded archive is too large",
+            ));
+        }
+        let max = buf.len().min(self.remaining as usize);
+        let read = self.inner.read(&mut buf[..max])?;
+        self.remaining -= read as u64;
+        Ok(read)
+    }
+}
 
 fn validate_entry_path(path: &Path) -> Result<(), String> {
     use std::path::Component;
@@ -177,8 +243,14 @@ fn validate_zip_archive(archive: &mut zip::ZipArchive<std::fs::File>) -> Result<
 }
 
 fn validate_tar_archive(archive: &Path) -> Result<(), String> {
-    let file = std::fs::File::open(archive).map_err(|e| format!("Failed to open tar.gz: {}", e))?;
-    let mut archive = Archive::new(GzDecoder::new(file));
+    validate_tar_archive_with_limit(archive, MAX_TAR_STREAM_BYTES)
+}
+
+fn validate_tar_archive_with_limit(archive_path: &Path, stream_limit: u64) -> Result<(), String> {
+    let file =
+        std::fs::File::open(archive_path).map_err(|e| format!("Failed to open tar.gz: {}", e))?;
+    let limited = LimitedReader::new(GzDecoder::new(file), stream_limit);
+    let mut archive = Archive::new(limited);
     let entries = archive
         .entries()
         .map_err(|e| format!("Failed to read tar archive: {}", e))?;
@@ -229,7 +301,7 @@ pub fn extract_archive(archive: &Path, dest: &Path, extension: &str) -> Result<(
         validate_tar_archive(archive)?;
         let file =
             std::fs::File::open(archive).map_err(|e| format!("Failed to open tar.gz: {}", e))?;
-        let tar = GzDecoder::new(file);
+        let tar = LimitedReader::new(GzDecoder::new(file), MAX_TAR_STREAM_BYTES);
         let mut archive = Archive::new(tar);
         archive
             .unpack(dest)
@@ -578,6 +650,41 @@ aaaabbbbccccddddeeeeffff0000111122223333444455556666777788889999  scrcpy-linux-x
             let error = validate_extracted(&base, false).unwrap_err();
             assert!(error.contains("symbolic link"), "unexpected error: {error}");
         }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+    #[test]
+    fn tar_metadata_is_bounded_by_stream_limit() {
+        use flate2::write::GzEncoder;
+        let base = std::env::temp_dir().join(format!(
+            "openscrcpy-tar-limit-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let archive_path = base.join("metadata.tar.gz");
+        let encoder = GzEncoder::new(
+            std::fs::File::create(&archive_path).unwrap(),
+            flate2::Compression::fast(),
+        );
+        let mut builder = tar::Builder::new(encoder);
+        let long_name = format!("scrcpy-bin/{}.txt", "a".repeat(20_000));
+        let mut header = tar::Header::new_gnu();
+        header.set_size(4);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, long_name, &b"data"[..])
+            .unwrap();
+        builder.into_inner().unwrap().finish().unwrap();
+        let err = validate_tar_archive_with_limit(&archive_path, 1024).unwrap_err();
+        assert!(
+            err.contains("too large") || err.contains("Failed to read tar"),
+            "unexpected error: {err}"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 }

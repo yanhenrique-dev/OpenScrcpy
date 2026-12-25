@@ -47,9 +47,9 @@ docs/GPUI-COMPONENT-AUDIT.md component-by-component audit and refinements
 
 Validated in the Rust 1.100.0 toolchain on Linux:
 
-- `cargo test --workspace`: **232 tests passing**
-  (132 core + 46 platform [42 unit + 4 mock-binary integration] + 54 GPUI
-  UI/unit tests).
+- `cargo test --workspace`: **287 tests passing**
+  (159 core + 62 platform [50 unit + 1 device_tools + 7 mock-binary sessions +
+  4 wireless connect] + 66 GPUI UI/unit tests).
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 - `cargo check -p openscrcpy-gpui` (without test-support) and
   `cargo build -p openscrcpy-gpui`: compile cleanly.
@@ -72,7 +72,7 @@ Validated in the Rust 1.100.0 toolchain on Linux:
 
 ### Core (`crates/openscrcpy-core`)
 
-- `config.rs` — `ScrcpyConfig` (49 persisted fields, camelCase wire shape,
+- `config.rs` — `ScrcpyConfig` (50 persisted fields, camelCase wire shape,
   lenient normalization; invalid persisted values are dropped on the trust
   boundary).
 - `validate.rs` — allowlists and bounds for every value that becomes a process
@@ -114,13 +114,13 @@ Locale JSON files under `crates/openscrcpy-core/locales/` are embedded with
 | Area | Implemented modules |
 | --- | --- |
 | Events | `events.rs`: typed `AppEvent` bus replacing Tauri `emit`/`listen` (logs, status/download, audio status, window position, mic route/level) |
-| Paths/storage | `paths.rs` (XDG/standard dirs), `storage.rs` (`FileStore` JSON key/value store with atomic writes) |
+| Paths/storage | `paths.rs` (XDG/standard dirs, private `0700` temp fallback), `storage.rs` (`FileStore` JSON key/value store with lock + atomic write/fsync) |
 | Binaries/engine | `binaries.rs`: binary resolution, `check_scrcpy`, `list_scrcpy_options`, render drivers, local/latest version + update check, SHA-256 verified download/install with swap/backup, external URL allowlist opener, report save |
 | Devices | `devices.rs`: `get_devices`, mDNS services, `adb_connect` (stale-connection retry is driven by `app.rs`), `adb_pair`, `adb_shell`, `kill_adb`, `goto_wireless`, `run_terminal_command`, `push_file`, `install_apk` |
-| Sessions | `session.rs`: `run_scrcpy` (validation, capability/SDK gates, replacement, cancellation, wake-before-screen-off, mic sink reservation, stream readers), monitor loop with audio codec fallback chain, stop with fresh window capture, app-exit teardown |
-| Microphone (Linux) | `mic.rs`: `pactl` sink create/unload (RNNoise fallback), default input save/restore, route watcher, `parec` RMS level meter |
+| Sessions | `session.rs`: `run_scrcpy` (validation, capability/SDK gates, generation-based start/stop replacements, `starting_devices` reservations, wake-before-screen-off, mic sink reservation, bounded stream readers), monitor loop with audio codec fallback chain, graceful stop with 10 s deadline and fresh window capture, app-exit teardown |
+| Microphone (Linux) | `mic.rs`: `pactl` sink create/unload, explicit warning when RNNoise cannot be loaded through `pactl`, default input save/restore, deduplicated route watcher, `parec` RMS level meter |
 | Window/process | `window.rs`: position capture (xdotool/KWin/Windows/macOS), recentre, display wake, graceful/forced termination, force kill; `kwin.rs`: KWin D-Bus position service and scripts |
-| Desktop | `tray.rs` (freedesktop StatusNotifierItem via `ksni`, Linux-only; availability error), `shortcuts.rs` (Linux-only global Ctrl+Alt+Shift+C via `global-hotkey`), `notifications.rs` (`notify-rust` backend), `single_instance.rs` (Unix socket activation), `updater.rs` (GitHub app release check + notes cleanup) |
+| Desktop | `tray.rs` (freedesktop StatusNotifierItem via `ksni`, Linux-only; availability error), `shortcuts.rs` (Linux-only global Ctrl+Alt+Shift+C via `global-hotkey`), `notifications.rs` (`notify-rust` backend with bounded timeout), `single_instance.rs` (fail-closed file lock, private runtime directory, `0600` Unix socket activation with response timeout), `updater.rs` (GitHub app release check, mountinfo-first AppImage discovery, bounded download/install) |
 
 ### GPUI shell (`crates/openscrcpy-gpui`)
 
@@ -148,17 +148,23 @@ Locale JSON files under `crates/openscrcpy-core/locales/` are embedded with
   select (resolution, codec, FPS, rotation, camera/aspect, renderer, mic
   source/bitrate/codec, virtual-display preset, audio codec/source) plus the
   localized option/value builders synchronised from `AppView::sync_combos`.
-- `widgets.rs` — cards/panels/insets, labels, compact one-line switch rows
-  (inline hint + label tooltip, disabled state), labeled GPUI Kit `Combobox`
-  wrappers (`combo_select`, `combo_row`, inline `combo_caption_row`), status
-  `Tag` (`status_tag`), `Alert` inline errors (`inline_error`) and shared
+- `widgets.rs` — cards/panels/insets, accessible static labels
+  (`accessible_text`), compact one-line switch rows (inline hint + label
+  tooltip, disabled state), labeled GPUI Kit `Combobox` wrappers
+  (`combo_select`, `combo_row`, inline `combo_caption_row`) exposing
+  `Role::ComboBox` name/value, status `Tag` (`status_tag`), `Alert` inline
+  errors (`inline_error`), punctuation/CJK-safe `join_fragments` and shared
   modal titles.
-- Views: `header.rs`, `sidebar.rs` (device groups, transport switch, mDNS
-  pairing, history, file drop), `control_panel.rs` (mode tabs + mirror/camera/
-  desktop/mic panels, performance grid, bitrate/zoom sliders, start/stop),
-  `log_panel.rs` (console, copy/clear/report/expand, terminal input),
-  `behavior.rs` (app behavior, session behavior, shortcuts), `overlays.rs`
-  (alert host, onboarding, pairing, settings popover, help/about). Buttons use
+- Views: `header.rs`, `sidebar.rs` (device groups with Live status and
+  transport switch, validated IP/pairing forms, mDNS pairing, history, file
+  drop), `control_panel.rs` (mode tabs + mirror/camera/desktop/mic panels,
+  performance grid including camera resolution, dynamic zoom range and
+  accessible mic meter, bitrate/zoom sliders, start/stop), `log_panel.rs`
+  (console, live status, filter, selectable lines + per-line/full copy,
+  clear/report/expand, terminal input), `behavior.rs` (app behavior, session
+  behavior, shortcuts), `overlays.rs` (alert host with `AlertDialog` and
+  indeterminate progress, onboarding, pairing, settings popover with trigger
+  focus restore, help/about, visible external-link errors). Buttons use
   GPUI Kit `Button` variants consistently: default bordered buttons for neutral
   actions, `primary`/`danger` for main actions, `outline` + `ButtonGroup` for
   the USB/Wi-Fi transport switch, `link` for external links, `ghost` for
@@ -189,15 +195,16 @@ gaps listed in the notes, **Todo** = not started.
 | ControlPanel | `src/components/ControlPanel.svelte` | `views/control_panel.rs` | Done | Mode TabBar, audio badge, OTG badge, start/stop labels |
 | MirrorPanel | `src/components/ControlPanel/MirrorPanel.svelte` | `views/control_panel.rs` | Done | HID switches, pure-HID disables dependent controls |
 | CameraPanel | `src/components/ControlPanel/CameraPanel.svelte` | `views/control_panel.rs` | Done | Lens scan/select, codec/aspect, torch/zoom, Linux virtual mic, performance/bitrate |
-| DesktopPanel | `src/components/ControlPanel/DesktopPanel.svelte` | `views/control_panel.rs`, `app.rs` | Done | 2-column grid with GPUI Kit sliders for width/height/UI scaling (ratio-lock coupling + preset sync), quick presets, name/background inputs, flex-display/lock toggles, perf/bitrate |
+| DesktopPanel | `src/components/ControlPanel/DesktopPanel.svelte` | `views/control_panel.rs`, `app.rs` | Done | 2-column grid with GPUI Kit sliders for width/height/UI scaling (ratio-lock coupling + preset sync), quick presets, name/background inputs, flex-display/lock toggles, Android 17+ desktop-mode eligibility (`--vd-desktop-mode`, scrcpy 5.2+), perf/bitrate |
 | MicPanel + MicMeter | `src/components/ControlPanel/MicPanel.svelte`, `MicMeter.svelte` | `views/control_panel.rs`, `app.rs` | Done | Source/bitrate/codec/denoise/default-source, destination + dB meter from bus events |
 | PerformanceGrid + selects + BitrateSlider | `src/components/ControlPanel/*` | `views/control_panel.rs` | Done | Shared GPUI Kit `Combobox` selects (`combos.rs` + `combo_row`) |
-| LogPanel | `src/components/LogPanel.svelte` | `views/log_panel.rs` | Done | Console, report export (redacted), copy, clear, expand, terminal input, sticky auto-scroll (stops jumping when scrolled up >48 px), focusable/keyboard-scrollable log region |
+| LogPanel | `src/components/LogPanel.svelte` | `views/log_panel.rs` | Done | Console, filter, selectable lines + per-line/full copy, report export (redacted), clear, expand, terminal input, sticky auto-scroll (stops jumping when scrolled up >48 px), focusable/keyboard-scrollable log region, live status indicator |
 | AppBehavior + SessionBehavior | `src/components/AppBehavior.svelte`, `SessionBehavior.svelte` | `views/behavior.rs` | Done | Background mode (tray error reverts + alert), notifications, session/audio/window/record switches, folder picker |
 | ShortcutsPanel | `src/components/ShortcutsPanel.svelte` | `views/behavior.rs` | Done | 8 shortcut tiles with accessible labels |
 | Window chrome | `src/components/WindowButtons.svelte` | GPUI Kit `TitleBar` (CSD) | Partial | Custom title bar renders window controls on client-side decorated Wayland sessions; edge resize relies on GPUI/compositor rather than explicit resize grips |
 | OnboardingModal | `src/components/OnboardingModal.svelte` | `views/overlays.rs` | Done | Download/progress/error, manual fallback link, continue when ready |
 | AlertHost | `src/components/AlertHost.svelte` | `views/overlays.rs` | Done | Title/eyebrow/message/kind colors, progress, primary/secondary/cancel actions |
+| About modal | About section in `Header.svelte` | `views/overlays.rs` | Done | Centered app icon/brand block, version + update action row, centered description and external-link actions, divider footer with license and primary close action |
 
 ### Primitive components
 
@@ -283,11 +290,12 @@ A component may move from **Partial** to **Done** in manual sign-off only when:
   compositor. Explicit frameless resize grips are not drawn; resizing relies
   on GPUI/compositor edges.
 - **Modal accessibility**: focus trap, initial action focus and focus restore
-  are in place for every modal, config selects use GPUI Kit `Combobox` (role,
-  searchable popup and keyboard focus) and the console exposes `Role::Log` with
-  a focusable, keyboard-scrollable viewport; GPUI 0.3 does not expose an
-  `aria-live` region, so polite log announcements still require a manual
-  screen-reader pass.
+  are in place for every modal, config selects expose `Role::ComboBox` with
+  name/value wrappers, alerts use `Role::AlertDialog`, and the console exposes
+  `Role::Log` with a focusable, keyboard-scrollable viewport, live `Role::Status`
+  indicator and selectable lines; GPUI 0.3 does not expose an `aria-live`
+  region, so polite live announcements still require a manual screen-reader
+  pass.
 - **Settings storage**: settings live in
   `~/.local/share/openscrcpy/storage.json` (`FileStore`), which also serves
   existing installations; there is no webview local storage anymore.

@@ -14,7 +14,7 @@ mod widgets;
 #[cfg(test)]
 mod tests;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use gpui_kit::component::TitleBar;
@@ -93,6 +93,54 @@ fn panic_payload_message(payload: &(dyn std::any::Any + Send)) -> String {
     }
 }
 
+static PANIC_BACKTRACE: std::sync::OnceLock<std::sync::Mutex<Option<String>>> =
+    std::sync::OnceLock::new();
+
+fn panic_backtrace() -> &'static std::sync::Mutex<Option<String>> {
+    PANIC_BACKTRACE.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        let location = info
+            .location()
+            .map(|location| {
+                format!(
+                    "{}:{}:{}",
+                    location.file(),
+                    location.line(),
+                    location.column()
+                )
+            })
+            .unwrap_or_else(|| "unknown location".to_string());
+        let payload = info.payload();
+        let message = payload
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+            .unwrap_or_else(|| "Unknown panic".to_string());
+        let stack = format!(
+            "panic at {location}: {message}\n{}",
+            std::backtrace::Backtrace::force_capture()
+        );
+        if let Ok(mut slot) = panic_backtrace().lock() {
+            *slot = Some(stack);
+        }
+        eprintln!(
+            "OpenScrcpy panicked at {location}: {}",
+            openscrcpy_core::storage::redact_diagnostic_text(&message)
+        );
+    }));
+}
+
+fn take_panic_backtrace() -> String {
+    panic_backtrace()
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.take())
+        .unwrap_or_else(|| std::backtrace::Backtrace::force_capture().to_string())
+}
+
 fn write_crash_report(app_data_dir: &std::path::Path, message: &str) {
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -108,19 +156,31 @@ fn write_crash_report(app_data_dir: &std::path::Path, message: &str) {
             std::env::consts::ARCH
         ),
         "error": openscrcpy_core::storage::redact_diagnostic_text(message),
-        "stack": openscrcpy_core::storage::redact_diagnostic_text(
-            &std::backtrace::Backtrace::force_capture().to_string()
-        ),
+        "stack": openscrcpy_core::storage::redact_diagnostic_text(&take_panic_backtrace()),
     });
     let path = app_data_dir.join(format!("openscrcpy-crash-{timestamp}.json"));
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+    let bytes = match serde_json::to_vec_pretty(&report) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            eprintln!(
+                "OpenScrcpy crashed: {} (could not serialize crash report: {error})",
+                openscrcpy_core::storage::redact_diagnostic_text(message)
+            );
+            return;
+        }
+    };
+    let result = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&path, bytes));
+    eprintln!(
+        "OpenScrcpy crashed: {}",
+        openscrcpy_core::storage::redact_diagnostic_text(message)
+    );
+    match result {
+        Ok(()) => eprintln!("Crash report written to {}", path.display()),
+        Err(error) => eprintln!("Could not write crash report {}: {error}", path.display()),
     }
-    if let Ok(bytes) = serde_json::to_vec_pretty(&report) {
-        let _ = std::fs::write(&path, bytes);
-    }
-    eprintln!("OpenScrcpy crashed: {message}");
-    eprintln!("Crash report written to {}", path.display());
 }
 
 /// Relaunches the current binary (or the backing AppImage) with the same
@@ -130,9 +190,7 @@ pub(crate) fn restart_process(program: Option<&Path>) -> Result<(), String> {
     let program = match program {
         Some(path) => path.to_path_buf(),
         None => openscrcpy_platform::updater::current_update_target()
-            .ok()
-            .or_else(|| std::env::current_exe().ok())
-            .unwrap_or_else(|| PathBuf::from("openscrcpy")),
+            .map_err(|error| format!("Could not resolve the application to restart: {error}"))?,
     };
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     #[cfg(unix)]
@@ -153,8 +211,40 @@ pub(crate) fn restart_process(program: Option<&Path>) -> Result<(), String> {
     }
     #[cfg(not(unix))]
     {
-        std::process::Command::new(program)
-            .args(&args)
+        // Wait for this process to exit before launching the replacement so
+        // the new instance can acquire the single-instance lock. Data is
+        // passed through environment variables so paths/arguments are never
+        // interpolated into PowerShell source.
+        let args_json = serde_json::to_string(
+            &args
+                .iter()
+                .map(|arg| arg.to_string_lossy().to_string())
+                .collect::<Vec<_>>(),
+        )
+        .unwrap_or_else(|_| "[]".to_string());
+        let script = "$pidToWait = [int]$env:OPENSCRCPY_RESTART_PID; try { Wait-Process -Id $pidToWait -Timeout 15 -ErrorAction SilentlyContinue } catch {}; $argvList = @(); if ($env:OPENSCRCPY_RESTART_ARGS) { $argvList = ConvertFrom-Json $env:OPENSCRCPY_RESTART_ARGS }; & $env:OPENSCRCPY_RESTART_PROGRAM @argvList";
+        let mut command = std::process::Command::new("powershell");
+        command
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                script,
+            ])
+            .env("OPENSCRCPY_RESTART_PID", std::process::id().to_string())
+            .env(
+                "OPENSCRCPY_RESTART_PROGRAM",
+                program.to_string_lossy().to_string(),
+            )
+            .env("OPENSCRCPY_RESTART_ARGS", args_json);
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000);
+        }
+        command
             .spawn()
             .map(|_| ())
             .map_err(|error| format!("Could not restart OpenScrcpy: {error}"))
@@ -162,6 +252,7 @@ pub(crate) fn restart_process(program: Option<&Path>) -> Result<(), String> {
 }
 
 fn main() {
+    install_panic_hook();
     let paths = HostPaths::resolve();
     let app_data_dir = paths.app_data_dir.clone();
     download::init_install_dir(Some(paths.app_data_dir.clone()));
@@ -276,7 +367,8 @@ fn main() {
         write_crash_report(&app_data_dir, &message);
     }
 
-    // Application loop finished: make sure no child survives.
+    // Application loop finished: make sure no child survives and never
+    // block shutdown on stuck blocking tasks.
     session::teardown_sessions(&state);
-    drop(runtime);
+    runtime.shutdown_timeout(std::time::Duration::from_secs(2));
 }

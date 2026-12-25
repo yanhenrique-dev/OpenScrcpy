@@ -76,6 +76,8 @@ impl AppView {
             self.capabilities_attempts.remove(&device);
             self.capabilities_next_at.remove(&device);
         }
+        self.combos_dirty = true;
+        self.list_options_generation = self.list_options_generation.wrapping_add(1);
         self.reconcile_with_capabilities(cx);
         cx.notify();
     }
@@ -112,17 +114,40 @@ impl AppView {
     }
 
     pub fn active_camera_fps(&self) -> Option<Vec<u32>> {
-        let camera_id = self.config.camera_id.as_deref();
-        self.active_capabilities()?.camera_fps(camera_id)
+        let caps = self.active_capabilities()?;
+        let camera_id = self.config.camera_id.as_deref().filter(|id| {
+            id.is_empty()
+                || caps
+                    .cameras
+                    .as_ref()
+                    .is_some_and(|cameras| cameras.iter().any(|camera| camera.id == *id))
+        });
+        caps.camera_fps(camera_id)
     }
 
     pub fn active_camera_zoom_max(&self) -> Option<f32> {
-        let camera_id = self.config.camera_id.as_deref();
-        self.active_capabilities()?.camera_zoom_max(camera_id)
+        let caps = self.active_capabilities()?;
+        let camera_id = self.config.camera_id.as_deref().filter(|id| {
+            id.is_empty()
+                || caps
+                    .cameras
+                    .as_ref()
+                    .is_some_and(|cameras| cameras.iter().any(|camera| camera.id == *id))
+        });
+        caps.camera_zoom_max(camera_id)
     }
 
     pub fn host_supports(&self, flag: &str) -> bool {
         self.scrcpy_capabilities.supports(flag)
+    }
+
+    /// True when the installed scrcpy advertises `--vd-desktop-mode` and the
+    /// selected phone is known to support Android 17+ desktop mode.
+    pub fn vd_desktop_mode_available(&self) -> bool {
+        self.host_supports("vd-desktop-mode")
+            && self
+                .active_capabilities()
+                .is_none_or(DeviceCapabilities::supports_virtual_display_desktop_mode)
     }
 
     fn device_supports_audio(&self) -> bool {
@@ -356,12 +381,15 @@ impl AppView {
 
     pub(crate) fn reconcile_with_capabilities(&mut self, cx: &mut Context<Self>) {
         if self.reconcile_config_fields() {
+            self.mark_config_dirty();
             cx.notify();
         }
     }
 
     pub(crate) fn reconcile_with_capabilities_quiet(&mut self) {
-        let _ = self.reconcile_config_fields();
+        if self.reconcile_config_fields() {
+            self.mark_config_dirty();
+        }
     }
 
     /// Capability reconciliation only changes values that are impossible to
@@ -441,6 +469,9 @@ impl AppView {
         if !self.host_supports("vd-name") {
             config.vd_name = Some(String::new());
         }
+        if !self.vd_desktop_mode_available() {
+            config.vd_desktop_mode = Some(false);
+        }
         config.background_color = Some(validate::normalize_background_color(
             config.background_color.as_deref(),
         ));
@@ -450,7 +481,7 @@ impl AppView {
         config.vd_name = Some(validate::normalize_virtual_display_name(
             config.vd_name.as_deref(),
         ));
-        if config.session_mode != "mirror" {
+        if matches!(config.session_mode.as_str(), "desktop" | "mic") {
             config.res = Some("0".to_string());
         }
         if !self.host_supports("camera-torch") {
@@ -542,11 +573,9 @@ impl AppView {
                 config.fps = None;
             }
             if let Some(max_zoom) = self.active_camera_zoom_max() {
-                let allowed = (max_zoom.max(1.0) * 10.0).round() / 10.0;
-                if let Some(zoom) = config.camera_zoom
-                    && zoom > allowed
-                {
-                    config.camera_zoom = Some(allowed);
+                let allowed = ((max_zoom.max(1.0) * 10.0).floor() / 10.0).max(1.0);
+                if let Some(zoom) = config.camera_zoom {
+                    config.camera_zoom = Some(zoom.min(allowed).clamp(1.0, allowed));
                 }
             }
         }

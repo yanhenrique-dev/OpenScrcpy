@@ -16,8 +16,8 @@ use gpui_kit::*;
 use crate::app::AppView;
 use crate::theme::Tokens;
 use crate::widgets::{
-    caption_text, card, combo_row, combo_select, label_text, label_with_tooltip, panel, status_tag,
-    switch_row, switch_row_state,
+    caption_text, card, combo_row, combo_select, join_fragments, label_text, label_with_tooltip,
+    panel, status_tag, switch_row, switch_row_state,
 };
 
 fn pure_hid_active(view: &AppView) -> bool {
@@ -91,10 +91,12 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     let pure_hid = pure_hid_active(view);
     let mut badges = div().flex_row_dir(cx).items_center().gap_1();
     if view.config.session_mode == "mirror" && pure_hid {
-        badges = badges.child(status_tag(
-            view.tr("controlPanel.otgOnly"),
-            TagVariant::Secondary,
-        ));
+        let key = if openscrcpy_core::session::is_wireless_device(&view.active_device) {
+            "controlPanel.pureHid"
+        } else {
+            "controlPanel.otgOnly"
+        };
+        badges = badges.child(status_tag(view.tr(key), TagVariant::Secondary));
     }
     badges = badges.child(status_tag(
         if is_running {
@@ -160,7 +162,11 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         "desktop" => view.tr("controlPanel.ejectToDesktop"),
         _ => {
             if pure_hid {
-                view.tr("controlPanel.initializeOtg")
+                if openscrcpy_core::session::is_wireless_device(&view.active_device) {
+                    view.tr("controlPanel.pureHid")
+                } else {
+                    view.tr("controlPanel.initializeOtg")
+                }
             } else {
                 view.tr("controlPanel.startMission")
             }
@@ -293,14 +299,13 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     let mut section = div().flex().flex_col().gap_3();
 
     // Webcam pro tip.
-    let tip_description = format!(
-        "{} {} {} {} {}",
+    let tip_description = join_fragments(&[
         view.tr("controlPanel.webcamProTipTextBefore"),
         view.tr("controlPanel.webcamProTipObs"),
         view.tr("controlPanel.webcamProTipAndStart"),
         view.tr("controlPanel.webcamProTipVirtualCamera"),
         view.tr("controlPanel.webcamProTipTextAfter"),
-    );
+    ]);
     let tip = panel(t)
         .p_2()
         .flex_row_dir(cx)
@@ -330,11 +335,8 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                             Button::new("get-obs-btn")
                                 .link()
                                 .label(view.tr("controlPanel.getObs"))
-                                .on_click(cx.listener(|this, _, _, _| {
-                                    let _ = openscrcpy_platform::binaries::open_external_url(
-                                        "https://obsproject.com/",
-                                    );
-                                    let _ = this;
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.open_external_link("https://obsproject.com/", cx);
                                 })),
                         ),
                 )
@@ -368,6 +370,7 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 &view.combos.camera_id.state,
                 view,
                 t,
+                cx,
                 false,
             )));
         }
@@ -379,7 +382,8 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                     .icon(IconName::RefreshCw)
                     .tooltip(view.tr("controlPanel.refreshLensesTooltip"))
                     .accessibility_label(refresh_label)
-                    .disabled(view.active_device.is_empty())
+                    .loading(view.camera_refresh_in_flight)
+                    .disabled(view.active_device.is_empty() || view.camera_refresh_in_flight)
                     .on_click(cx.listener(|this, _, _, cx| {
                         let device = this.active_device.clone();
                         this.list_scrcpy_options(device, "--list-cameras".into(), cx);
@@ -401,6 +405,7 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 &view.combos.codec.state,
                 view,
                 t,
+                cx,
                 false,
             )));
         }
@@ -411,6 +416,7 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 &view.combos.camera_aspect.state,
                 view,
                 t,
+                cx,
                 false,
             )));
         }
@@ -458,10 +464,10 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                                 caption_text(
                                     format!(
                                         "{:.1}x",
-                                        view.config
-                                            .camera_zoom
-                                            .unwrap_or(1.0)
-                                            .min(zoom_max.max(1.0))
+                                        view.config.camera_zoom.unwrap_or(1.0).clamp(
+                                            1.0,
+                                            ((zoom_max.max(1.0) * 10.0).floor() / 10.0).max(1.0),
+                                        )
                                     ),
                                     t,
                                 )
@@ -493,7 +499,7 @@ fn render_camera(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
         ));
     }
 
-    section = section.child(performance_grid(view, t, cx, false, false, false));
+    section = section.child(performance_grid(view, t, cx, true, false, false));
     if view.host_supports("video-bit-rate") {
         section = section.child(bitrate_slider(view, t, cx, false));
     }
@@ -600,7 +606,10 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
         "vd-width",
         view.tr("controlPanel.width"),
         None,
-        format!("{}px", view.config.vd_width.unwrap_or(1920)),
+        format!(
+            "{}px",
+            view.config.vd_width.unwrap_or(1920).clamp(480, 3840)
+        ),
         &view.vd_width_slider,
         t,
         cx,
@@ -609,7 +618,10 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
         "vd-height",
         view.tr("controlPanel.height"),
         None,
-        format!("{}px", view.config.vd_height.unwrap_or(1080)),
+        format!(
+            "{}px",
+            view.config.vd_height.unwrap_or(1080).clamp(360, 2160)
+        ),
         &view.vd_height_slider,
         t,
         cx,
@@ -618,7 +630,7 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
         "vd-dpi",
         view.tr("controlPanel.uiScaling"),
         Some(view.tr("controlPanel.uiScalingTooltip")),
-        format!("{} DPI", view.config.vd_dpi.unwrap_or(420)),
+        format!("{} DPI", view.config.vd_dpi.unwrap_or(420).clamp(120, 640)),
         &view.vd_dpi_slider,
         t,
         cx,
@@ -629,6 +641,7 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
         &view.combos.vd_preset.state,
         view,
         t,
+        cx,
         false,
     );
     engine = engine.child(
@@ -653,6 +666,29 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
                     .child(div().flex_1().min_w_0().child(preset_select)),
             ),
     );
+
+    // Desktop mode eligibility (Android 17+, scrcpy 5.2+).
+    if view.host_supports("vd-desktop-mode") {
+        let supported = view
+            .active_capabilities()
+            .is_none_or(|caps| caps.supports_virtual_display_desktop_mode());
+        let enabled = supported && view.config.vd_desktop_mode.unwrap_or(false);
+        let hint =
+            (!supported).then(|| view.trf("controlPanel.requiresAndroid", &[("version", "17")]));
+        engine = engine.child(switch_row_state(
+            "vd-desktop-mode",
+            view.tr("controlPanel.vdDesktopMode"),
+            Some(view.tr("controlPanel.vdDesktopModeTooltip")),
+            hint,
+            enabled,
+            !supported,
+            t,
+            cx.listener(|this, checked, _, cx| {
+                this.update_config(|c| c.vd_desktop_mode = Some(*checked));
+                cx.notify();
+            }),
+        ));
+    }
 
     // Display name.
     if view.host_supports("vd-name") {
@@ -801,13 +837,20 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     bridge = bridge.child(title_row);
 
     // Mic meter: destination + level.
+    let linux_routing = cfg!(target_os = "linux");
     let route = view.mic_routes.get(&view.active_device).cloned();
     let dest_text = if !is_running {
         caption_text(view.tr("controlPanel.micDestIdle"), t).text_color(t.text_muted)
+    } else if !linux_routing {
+        caption_text(view.tr("controlPanel.micDestOther"), t).text_color(t.text_muted)
     } else {
         match route {
             Some((sink, ok)) if !sink.is_empty() => {
-                let label = if ok { sink } else { format!("{sink} *") };
+                let label = if ok {
+                    sink
+                } else {
+                    format!("{} ({})", sink, view.tr("controlPanel.audioWarning"))
+                };
                 caption_text(label, t).text_color(if ok { t.status_ok } else { t.status_warn })
             }
             _ => caption_text(view.tr("controlPanel.micDestSearching"), t).text_color(t.text_muted),
@@ -821,7 +864,7 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             .child(caption_text(view.tr("controlPanel.micDestLabel"), t))
             .child(dest_text),
     );
-    if is_running {
+    if is_running && linux_routing {
         let level = view.mic_levels.get(&view.active_device).copied();
         let width_pct = level
             .map(|db| (((db + 60) as f32) / 60.0).clamp(0.0, 1.0) * 100.0)
@@ -846,6 +889,14 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 )
                 .child(
                     div()
+                        .id("mic-level-meter")
+                        .role(Role::ProgressIndicator)
+                        .aria_label(view.tr("controlPanel.micLevelLabel"))
+                        .aria_value(
+                            level
+                                .map(|db| format!("{db} dB"))
+                                .unwrap_or_else(|| "—".into()),
+                        )
                         .h(px(8.))
                         .w_full()
                         .rounded(px(9999.))
@@ -877,6 +928,7 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                         &view.combos.mic_source.state,
                         view,
                         t,
+                        cx,
                         false,
                     )))
                     .child(div().flex_1().min_w_0().child(combo_row(
@@ -885,6 +937,7 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                         &view.combos.mic_bitrate.state,
                         view,
                         t,
+                        cx,
                         false,
                     ))),
             )
@@ -898,11 +951,27 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                         &view.combos.mic_codec.state,
                         view,
                         t,
+                        cx,
                         false,
                     )))
                     .child(div().flex_1()),
             ),
     );
+
+    if view.host_supports("stay-awake") {
+        bridge = bridge.child(switch_row(
+            "mic-stay-awake",
+            view.tr("sessionBehavior.stayAwake"),
+            Some(view.tr("sessionBehavior.stayAwakeTooltip")),
+            None,
+            view.config.stay_awake.unwrap_or(false),
+            t,
+            cx.listener(|this, checked, _, cx| {
+                this.update_config(|c| c.stay_awake = Some(*checked));
+                cx.notify();
+            }),
+        ));
+    }
 
     if view.host_supports("keep-active") {
         bridge = bridge.child(switch_row(
@@ -956,7 +1025,9 @@ fn render_mic(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             .flex()
             .flex_col()
             .gap(px(2.))
-            .child(caption_text(view.tr("controlPanel.micBridgeDesc"), t))
+            .when(cfg!(target_os = "linux"), |this| {
+                this.child(caption_text(view.tr("controlPanel.micBridgeDesc"), t))
+            })
             .child(caption_text(view.tr("controlPanel.micAndroidReq"), t))
             .child(caption_text(mic_destination_note, t)),
     );
@@ -984,13 +1055,19 @@ fn performance_grid(
     let mut grid = div().flex().flex_col().gap_2();
     let mode = view.config.session_mode.as_str();
     let mut fields: Vec<Div> = Vec::new();
-    if show_resolution && view.host_supports("max-size") {
+    let resolution_supported = if mode == "camera" {
+        view.host_supports("camera-size")
+    } else {
+        view.host_supports("max-size")
+    };
+    if show_resolution && resolution_supported {
         fields.push(div().flex_1().min_w_0().child(combo_row(
             "res-select",
             view.tr("controlPanel.resolution"),
             &view.combos.resolution.state,
             view,
             t,
+            cx,
             disabled,
         )));
     }
@@ -1001,6 +1078,7 @@ fn performance_grid(
             &view.combos.codec.state,
             view,
             t,
+            cx,
             disabled,
         )));
     }
@@ -1016,6 +1094,7 @@ fn performance_grid(
             &view.combos.fps.state,
             view,
             t,
+            cx,
             disabled,
         )));
     }
@@ -1026,6 +1105,7 @@ fn performance_grid(
             &view.combos.rotation.state,
             view,
             t,
+            cx,
             disabled,
         )));
     }
@@ -1039,6 +1119,7 @@ fn performance_grid(
             &view.combos.renderer.state,
             view,
             t,
+            cx,
             disabled,
         )));
     }

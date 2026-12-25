@@ -26,37 +26,60 @@ pub fn create_command<S: AsRef<std::ffi::OsStr>>(program: S) -> Command {
     cmd
 }
 
-/// Runs `cmd` to completion. If it exceeds `limit`, the child is killed and a
-/// timeout error is returned. `kill_on_drop` is what turns the cancelled wait
-/// into a real SIGKILL instead of an orphan process.
-pub async fn output_with_timeout(mut cmd: Command, limit: Duration) -> Result<Output, String> {
-    cmd.kill_on_drop(true)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let child = cmd
-        .spawn()
-        .map_err(|e| format!("failed to start process: {e}"))?;
+/// Bounded collection for helpers that must keep the complete output.
+pub const MAX_OUTPUT_BYTES: usize = 64 * 1024 * 1024;
 
-    match tokio::time::timeout(limit, child.wait_with_output()).await {
-        Ok(Ok(output)) => Ok(output),
-        Ok(Err(e)) => Err(e.to_string()),
-        Err(_) => Err(format!("command timed out after {}s", limit.as_secs())),
+#[cfg(unix)]
+fn kill_process_group(pid: Option<u32>) {
+    if let Some(pid) = pid {
+        // `process_group(0)` made the child the leader of its own group.
+        unsafe {
+            libc::kill(-(pid as i32), libc::SIGKILL);
+        }
     }
 }
 
-/// Like [`output_with_timeout`], but stops collecting each stream after
-/// `max_bytes` and closes that pipe. Returns `(output, stdout_truncated, stderr_truncated)`.
+#[cfg(not(unix))]
+fn kill_process_group(_pid: Option<u32>) {}
+
+fn configure_process(cmd: &mut Command) {
+    cmd.kill_on_drop(true)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        cmd.process_group(0);
+    }
+}
+
+/// Runs `cmd` to completion with a memory cap. If it exceeds `limit`, the
+/// child process group is killed and a timeout error is returned.
+pub async fn output_with_timeout(cmd: Command, limit: Duration) -> Result<Output, String> {
+    let (output, stdout_truncated, stderr_truncated) =
+        output_with_timeout_capped(cmd, limit, MAX_OUTPUT_BYTES).await?;
+    if stdout_truncated || stderr_truncated {
+        return Err(format!(
+            "command output exceeded the {} byte limit",
+            MAX_OUTPUT_BYTES
+        ));
+    }
+    Ok(output)
+}
+
+/// Like [`output_with_timeout`], but keeps collecting only up to `max_bytes`
+/// per stream (draining the rest so the child never sees EPIPE). Returns
+/// `(output, stdout_truncated, stderr_truncated)`.
 pub async fn output_with_timeout_capped(
     mut cmd: Command,
     limit: Duration,
     max_bytes: usize,
 ) -> Result<(Output, bool, bool), String> {
-    cmd.kill_on_drop(true)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    configure_process(&mut cmd);
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("failed to start process: {e}"))?;
+    let pid = child.id();
     let stdout = child
         .stdout
         .take()
@@ -88,7 +111,10 @@ pub async fn output_with_timeout_capped(
     match tokio::time::timeout(limit, work).await {
         Ok(Ok(output)) => Ok(output),
         Ok(Err(e)) => Err(e.to_string()),
-        Err(_) => Err(format!("command timed out after {}s", limit.as_secs())),
+        Err(_) => {
+            kill_process_group(pid);
+            Err(format!("command timed out after {}s", limit.as_secs()))
+        }
     }
 }
 
@@ -98,25 +124,23 @@ async fn read_capped<R: AsyncRead + Unpin>(
 ) -> std::io::Result<(Vec<u8>, bool)> {
     let mut out = Vec::with_capacity(cap.min(64 * 1024));
     let mut buf = [0u8; 8 * 1024];
+    let mut truncated = false;
     loop {
         let read = reader.read(&mut buf).await?;
         if read == 0 {
-            return Ok((out, false));
+            return Ok((out, truncated));
         }
-        let remaining = cap.saturating_sub(out.len());
-        if read > remaining {
-            out.extend_from_slice(&buf[..remaining]);
-            return Ok((out, true));
-        }
-        out.extend_from_slice(&buf[..read]);
-        if out.len() == cap {
-            // Exactly at the cap is only truncation if more bytes follow.
-            let extra = reader.read(&mut buf).await?;
-            if extra > 0 {
-                return Ok((out, true));
+        if !truncated {
+            let remaining = cap.saturating_sub(out.len());
+            if read > remaining {
+                out.extend_from_slice(&buf[..remaining]);
+                truncated = true;
+            } else {
+                out.extend_from_slice(&buf[..read]);
             }
-            return Ok((out, false));
         }
+        // After reaching the cap keep draining to EOF so the writer is not
+        // killed by SIGPIPE/EPIPE just because we stopped storing output.
     }
 }
 
@@ -215,5 +239,43 @@ mod tests {
                 .expect("command should finish");
         assert_eq!(out.stdout.len(), 1024);
         assert!(stdout_truncated);
+        assert!(out.status.success(), "draining prevents EPIPE: {out:?}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn timeout_kills_child_process_group_descendants() {
+        let base = std::env::temp_dir().join(format!(
+            "openscrcpy-timeout-group-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&base).unwrap();
+        let child_pid_file = base.join("child.pid");
+        let script = format!("sleep 30 & echo $! > {}; wait", child_pid_file.display());
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", &script]);
+        let err = output_with_timeout(cmd, Duration::from_millis(500))
+            .await
+            .expect_err("the command should time out");
+        assert!(err.contains("timed out"));
+        let child_pid: u32 = std::fs::read_to_string(&child_pid_file)
+            .unwrap_or_default()
+            .trim()
+            .parse()
+            .unwrap_or(0);
+        let mut alive = child_pid != 0;
+        for _ in 0..20 {
+            if child_pid == 0 || !pid_is_alive(child_pid).await {
+                alive = false;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(!alive, "descendant {child_pid} survived the timeout");
     }
 }
