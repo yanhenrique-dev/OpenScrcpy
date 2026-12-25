@@ -47,9 +47,9 @@ docs/GPUI-COMPONENT-AUDIT.md component-by-component audit and refinements
 
 Validated in the Rust 1.100.0 toolchain on Linux:
 
-- `cargo test --workspace`: **285 tests passing**
+- `cargo test --workspace`: **286 tests passing**
   (159 core + 61 platform [49 unit + 1 device_tools + 7 mock-binary sessions +
-  4 wireless connect] + 65 GPUI UI/unit tests).
+  4 wireless connect] + 66 GPUI UI/unit tests).
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 - `cargo check -p openscrcpy-gpui` (without test-support) and
   `cargo build -p openscrcpy-gpui`: compile cleanly.
@@ -204,6 +204,7 @@ gaps listed in the notes, **Todo** = not started.
 | Window chrome | `src/components/WindowButtons.svelte` | GPUI Kit `TitleBar` (CSD) | Partial | Custom title bar renders window controls on client-side decorated Wayland sessions; edge resize relies on GPUI/compositor rather than explicit resize grips |
 | OnboardingModal | `src/components/OnboardingModal.svelte` | `views/overlays.rs` | Done | Download/progress/error, manual fallback link, continue when ready |
 | AlertHost | `src/components/AlertHost.svelte` | `views/overlays.rs` | Done | Title/eyebrow/message/kind colors, progress, primary/secondary/cancel actions |
+| About modal | About section in `Header.svelte` | `views/overlays.rs` | Done | Centered app icon/brand block, version + update action row, centered description and external-link actions, divider footer with license and primary close action |
 
 ### Primitive components
 

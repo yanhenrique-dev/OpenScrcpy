@@ -2265,3 +2265,52 @@ fn log_filter_limits_visible_lines_and_per_line_copy_updates_state(cx: &mut Test
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn about_modal_centers_brand_content_and_exposes_app_icon(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.show_about = true;
+            view.app_update_checking = false;
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let panel = window.find("about-panel").bounds();
+        let icon = window.find("about-app-icon");
+        assert_eq!(icon.role(), Some(gpui_kit::Role::Image));
+        assert_eq!(icon.label(), Some("OpenScrcpy"));
+        let icon_bounds = icon.bounds();
+        assert_eq!(icon_bounds.size.width, gpui_kit::px(72.));
+        assert_eq!(icon_bounds.size.height, gpui_kit::px(72.));
+        let panel_center = panel.center().x;
+        let icon_center = icon_bounds.center().x;
+        assert!(
+            (panel_center - icon_center).abs() <= gpui_kit::px(1.),
+            "app icon must be horizontally centered in the modal ({panel_center:?} vs {icon_center:?})"
+        );
+
+        let repository = window.find("about-repository").bounds();
+        let releases = window.find("about-releases").bounds();
+        let donate = window.find("about-donate").bounds();
+        let row_center = (repository.left().min(releases.left()).min(donate.left())
+            + repository.right().max(releases.right()).max(donate.right()))
+            / 2.0;
+        assert!(
+            (panel_center - row_center).abs() <= gpui_kit::px(1.),
+            "link actions must be centered in the modal ({panel_center:?} vs {row_center:?})"
+        );
+        assert_eq!(repository.center().y, releases.center().y);
+        assert_eq!(releases.center().y, donate.center().y);
+
+        let close = window.find("about-close").bounds();
+        assert!(close.right() <= panel.right());
+        assert!(close.bottom() <= panel.bottom());
+        window.click("about-close", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("about-panel").is_none());
+    })
+    .unwrap();
+}
