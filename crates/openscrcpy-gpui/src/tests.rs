@@ -328,6 +328,123 @@ fn switches_and_settings_language_work(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn escape_closes_language_picker_before_settings_menu(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("settings-btn", cx);
+        window.render_frame(cx);
+        window.click("language-select", cx);
+        window.render_frame(cx);
+        let combo_id = view.read(cx).combos.language.state.entity_id();
+        assert_eq!(
+            window.find(("multi-combo-box", combo_id)).expanded(),
+            Some(true)
+        );
+    })
+    .unwrap();
+
+    cx.simulate_input(handle, "fr");
+    cx.simulate_keystrokes(handle, "escape");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let combo_id = view.read(cx).combos.language.state.entity_id();
+        assert_eq!(
+            window.find(("multi-combo-box", combo_id)).expanded(),
+            Some(false),
+            "Escape must close the language dropdown first"
+        );
+        assert!(
+            window.try_find("settings-menu").is_some(),
+            "closing the language dropdown must keep settings open"
+        );
+        assert_eq!(view.read(cx).i18n.locale(), Locale::En);
+    })
+    .unwrap();
+
+    cx.simulate_keystrokes(handle, "escape");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.try_find("settings-menu").is_none(),
+            "a second Escape must close the settings menu"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn log_copy_buttons_reveal_only_on_hover_or_keyboard_focus(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    let ids = cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.logs.add("alpha entry", None);
+            view.logs.add("beta entry", None);
+            cx.notify();
+        });
+        view.read(cx)
+            .visible_logs()
+            .iter()
+            .map(|entry| entry.id)
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(ids.len(), 2);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        for id in &ids {
+            assert!(
+                !window.find(("log-copy-line", *id)).visible(),
+                "per-line copy starts hidden"
+            );
+        }
+
+        // Hovering one row reveals only that row's copy button.
+        window.hover(("log-line-row", ids[0]), cx);
+        window.render_frame(cx);
+        assert!(window.find(("log-copy-line", ids[0])).visible());
+        assert!(
+            !window.find(("log-copy-line", ids[1])).visible(),
+            "only the hovered row reveals its copy button"
+        );
+
+        // Move focus away from the pointer so keyboard focus is the only
+        // reason a copy button can become visible.
+        window.hover("log-copy-btn", cx);
+        window.render_frame(cx);
+        assert!(!window.find(("log-copy-line", ids[0])).visible());
+
+        let mut focused_copy = None;
+        for _ in 0..96 {
+            window.focus_next(cx);
+            window.render_frame(cx);
+            if let Some(id) = ids
+                .iter()
+                .find(|id| window.find(("log-copy-line", **id)).visible())
+            {
+                focused_copy = Some(*id);
+                break;
+            }
+        }
+        let focused_copy = focused_copy.expect("tabbing reaches a per-line copy button");
+        assert!(
+            window.find(("log-copy-line", focused_copy)).visible(),
+            "keyboard focus must reveal the focused copy button"
+        );
+        let other = ids
+            .iter()
+            .find(|id| **id != focused_copy)
+            .expect("second log row");
+        assert!(
+            !window.find(("log-copy-line", *other)).visible(),
+            "keyboard focus must not reveal other rows"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn alert_overlay_renders_and_closes(cx: &mut TestAppContext) {
     let (handle, view) = test_view(cx);
     cx.update(|cx| {

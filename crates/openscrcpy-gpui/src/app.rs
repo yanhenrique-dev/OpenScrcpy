@@ -370,6 +370,9 @@ pub struct AppView {
     pub window_bounds_change_at: Option<Instant>,
     pub sidebar_tab: SidebarTab,
     pub combos: Combos,
+    /// Focus handle of the closed language combobox trigger. While its popup is
+    /// open the state's focus handle points to the popup search input instead.
+    language_trigger_focus: FocusHandle,
     pub alert: AlertState,
     pub show_help: bool,
     pub show_about: bool,
@@ -636,6 +639,10 @@ impl AppView {
         let about_action_focus = cx.focus_handle();
         let onboarding_action_focus = cx.focus_handle();
         let combos = Combos::new(window, cx);
+        let language_trigger_focus = combos
+            .language
+            .state
+            .read_with(cx, |state, cx| state.focus_handle(cx).clone());
 
         let initial_active_device = config.device.clone();
         let mut view = Self {
@@ -732,6 +739,7 @@ impl AppView {
             window_bounds_change_at: None,
             sidebar_tab: SidebarTab::Usb,
             combos,
+            language_trigger_focus,
             alert: AlertState::default(),
             show_help: false,
             show_about: false,
@@ -4088,6 +4096,17 @@ impl AppView {
             return true;
         }
         if self.show_settings_menu && key == "escape" {
+            // Let an open language combobox consume Escape first so the user
+            // can dismiss the picker without closing the whole settings menu.
+            let language_popup_open = {
+                let state = self.combos.language.state.read(cx);
+                let handle = state.focus_handle(cx);
+                handle != self.language_trigger_focus
+                    && window.focused(cx).is_some_and(|focused| focused == handle)
+            };
+            if language_popup_open {
+                return false;
+            }
             self.close_settings_menu(window, cx);
             return true;
         }

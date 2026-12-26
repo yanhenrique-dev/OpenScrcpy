@@ -32,18 +32,19 @@ updates manually from this page.
     copy icons while keeping the header copy-all action.
   - The language picker is now a searchable combobox matching the other config
     selects, filtering locales as you type and updating the UI immediately.
+    Escape closes the open language dropdown before closing the settings menu.
   - Folder, reset, help and About actions now sit aligned inside the
     **Configuração do Motor** header as compact ghost buttons.
 - **Regression coverage**:
   - Added WCAG contrast coverage for semantic buttons in both themes and
-    updated component/UI tests for the language combobox and hover-only
-    per-line copy action.
+    updated component/UI tests for the language combobox, Escape handling and
+    hover/keyboard-only per-line copy actions.
 
 ### Validation
 
 - Rust 1.100.0: `cargo fmt --all -- --check`
 - Rust 1.100.0: `cargo clippy --workspace --all-targets -- -D warnings`
-- Rust 1.100.0: `cargo test --workspace` — **288 tests** (159 core + 62 platform
-  [50 unit + 1 device-tools + 7 mock-binary + 4 wireless-connect] + 67 GPUI)
+- Rust 1.100.0: `cargo test --workspace` — **290 tests** (159 core + 62 platform
+  [50 unit + 1 device-tools + 7 mock-binary + 4 wireless-connect] + 69 GPUI)
 - `cargo build --release --locked -p openscrcpy-gpui`
 - CI matrix: Linux, Windows and macOS
