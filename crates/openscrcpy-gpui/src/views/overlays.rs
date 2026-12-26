@@ -9,7 +9,7 @@ use gpui_kit::component::Icon;
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
-use gpui_kit::component::{Selectable as _, Sizable as _, Size as ComponentSize};
+use gpui_kit::component::{Sizable as _, Size as ComponentSize};
 use gpui_kit::*;
 use openscrcpy_core::ColorMode;
 
@@ -19,7 +19,7 @@ use crate::theme_switch::ThemeSwitch;
 use crate::views::header::localized_status_message;
 use crate::views::sidebar::render_pairing_modal;
 use crate::views::test_lab;
-use crate::widgets::{caption_text, join_fragments, label_text, modal_title};
+use crate::widgets::{caption_text, combo_select, join_fragments, label_text, modal_title};
 
 fn color_mode_key(mode: ColorMode) -> &'static str {
     match mode {
@@ -193,28 +193,108 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
         } else {
             t.text_secondary
         };
-        let mut engine = div()
-            .flex()
-            .flex_col()
-            .gap_2()
+        let select_folder = view.tr("header.selectFolder");
+        let reset_path = view.tr("header.resetPath");
+        let setup_help = view.tr("header.setupHelpTitle");
+        let about_title = view.tr("header.aboutTitle");
+        let actions = div()
+            .flex_row_dir(cx)
+            .items_center()
+            .justify_flex_end()
+            .flex_none()
+            .gap_1()
             .child(
-                settings_section_label(view.tr("controlPanel.engineConfiguration"), t)
-                    .id("settings-engine-title")
-                    .test_support(),
+                Button::new("engine-select-folder")
+                    .ghost()
+                    .small()
+                    .compact()
+                    .icon(IconName::FolderOpen)
+                    .tooltip(select_folder.clone())
+                    .accessibility_label(select_folder)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.show_settings_menu = false;
+                        this.focus_handle.focus(window, cx);
+                        this.pick_scrcpy_path(cx);
+                    })),
             )
             .child(
-                // Keep the status text on the same left margin as the
-                // section label; the status is conveyed by its text and
-                // colour instead of a leading dot that indented the text.
-                div()
-                    .id("settings-engine-status")
-                    .test_support()
-                    .min_w_0()
-                    .text_size(px(13.))
-                    .line_height(px(17.))
-                    .text_color(status_color)
-                    .child(status_text),
+                Button::new("engine-reset-path")
+                    .ghost()
+                    .small()
+                    .compact()
+                    .icon(IconName::RefreshCcw)
+                    .tooltip(reset_path.clone())
+                    .accessibility_label(reset_path)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.show_settings_menu = false;
+                        this.focus_handle.focus(window, cx);
+                        this.reset_scrcpy_path(cx);
+                    })),
+            )
+            .child(
+                Button::new("engine-help")
+                    .ghost()
+                    .small()
+                    .compact()
+                    .icon(IconName::CircleQuestionMark)
+                    .tooltip(setup_help.clone())
+                    .accessibility_label(setup_help)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.show_settings_menu = false;
+                        this.focus_handle.focus(window, cx);
+                        this.show_help = true;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("engine-about")
+                    .ghost()
+                    .small()
+                    .compact()
+                    .icon(IconName::Info)
+                    .tooltip(about_title.clone())
+                    .accessibility_label(about_title)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.show_settings_menu = false;
+                        this.focus_handle.focus(window, cx);
+                        this.show_about = true;
+                        cx.notify();
+                    })),
             );
+        let mut engine = div().flex().flex_col().gap_2().child(
+            div()
+                .flex_row_dir(cx)
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            settings_section_label(view.tr("controlPanel.engineConfiguration"), t)
+                                .id("settings-engine-title")
+                                .test_support(),
+                        )
+                        .child(
+                            // Keep the status text on the same left margin as the
+                            // section label; the status is conveyed by its text and
+                            // colour instead of a leading dot that indented the text.
+                            div()
+                                .id("settings-engine-status")
+                                .test_support()
+                                .min_w_0()
+                                .text_size(px(13.))
+                                .line_height(px(17.))
+                                .text_color(status_color)
+                                .child(status_text),
+                        ),
+                )
+                .child(actions),
+        );
         if view.is_downloading {
             engine = engine.child(
                 Progress::new("engine-download-progress")
@@ -233,104 +313,24 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                     })),
             );
         }
-        let select_folder = view.tr("header.selectFolder");
-        let reset_path = view.tr("header.resetPath");
-        let setup_help = view.tr("header.setupHelpTitle");
-        let about_title = view.tr("header.aboutTitle");
-        let actions = div()
-            .flex_row_dir(cx)
-            .items_center()
-            .justify_flex_end()
-            .gap_2()
-            .child(
-                Button::new("engine-select-folder")
-                    .small()
-                    .icon(IconName::FolderOpen)
-                    .tooltip(select_folder.clone())
-                    .accessibility_label(select_folder)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.show_settings_menu = false;
-                        this.focus_handle.focus(window, cx);
-                        this.pick_scrcpy_path(cx);
-                    })),
-            )
-            .child(
-                Button::new("engine-reset-path")
-                    .small()
-                    .icon(IconName::RefreshCcw)
-                    .tooltip(reset_path.clone())
-                    .accessibility_label(reset_path)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.show_settings_menu = false;
-                        this.focus_handle.focus(window, cx);
-                        this.reset_scrcpy_path(cx);
-                    })),
-            )
-            .child(
-                Button::new("engine-help")
-                    .small()
-                    .icon(IconName::CircleQuestionMark)
-                    .tooltip(setup_help.clone())
-                    .accessibility_label(setup_help)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.show_settings_menu = false;
-                        this.focus_handle.focus(window, cx);
-                        this.show_help = true;
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("engine-about")
-                    .small()
-                    .icon(IconName::Info)
-                    .tooltip(about_title.clone())
-                    .accessibility_label(about_title)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.show_settings_menu = false;
-                        this.focus_handle.focus(window, cx);
-                        this.show_about = true;
-                        cx.notify();
-                    })),
-            );
-        engine = engine.child(actions);
         panel = panel.child(engine);
 
-        // Language picker (two-column grid keeps the panel compact).
-        let locales = view.available_locales();
-        let mut language = div()
+        // Language picker: searchable combobox, matching the config selects.
+        let language_label = view.tr("header.languageLabel");
+        let language = div()
             .flex()
             .flex_col()
             .gap_2()
-            .child(settings_section_label(view.tr("header.languageLabel"), t));
-        let mut rows = div().flex().flex_col().gap_2();
-        for pair in locales.chunks(2) {
-            let mut row = div().flex_row_dir(cx).items_center().gap_2();
-            for (locale, label) in pair {
-                let selected = view.i18n.locale() == *locale;
-                let locale = *locale;
-                let mut button =
-                    Button::new(ElementId::Name(format!("lang-{}", locale.code()).into()))
-                        .small()
-                        .compact()
-                        .w_full()
-                        .label(label.clone())
-                        .accessibility_label(label.clone())
-                        .toggled(selected);
-                if selected {
-                    button = button.primary().selected(true);
-                }
-                row = row.child(div().flex_1().min_w_0().child(button.on_click(cx.listener(
-                    move |this, _, window, cx| {
-                        this.set_locale(locale, window, cx);
-                    },
-                ))));
-            }
-            if pair.len() == 1 {
-                row = row.child(div().flex_1());
-            }
-            rows = rows.child(row);
-        }
-        language = language.child(rows);
+            .child(settings_section_label(language_label.clone(), t))
+            .child(combo_select(
+                "language-select",
+                language_label,
+                &view.combos.language.state,
+                view,
+                t,
+                cx,
+                false,
+            ));
         panel = panel.child(language);
 
         let outside = div()

@@ -298,8 +298,19 @@ fn switches_and_settings_language_work(cx: &mut TestAppContext) {
         window.click("settings-btn", cx);
         window.render_frame(cx);
         assert!(window.try_find("settings-menu").is_some());
-        window.click("lang-pt-BR", cx);
-        assert_eq!(view.read(cx).i18n.locale(), Locale::PtBr);
+        window.click("language-select", cx);
+        window.render_frame(cx);
+        let combo_id = view.read(cx).combos.language.state.entity_id();
+        assert_eq!(
+            window.find(("multi-combo-box", combo_id)).expanded(),
+            Some(true)
+        );
+    })
+    .unwrap();
+    cx.simulate_input(handle, "pt-BR");
+    cx.simulate_keystrokes(handle, "enter");
+    assert_eq!(cx.update(|cx| view.read(cx).i18n.locale()), Locale::PtBr);
+    cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("settings-menu").is_some());
         assert_eq!(
@@ -312,6 +323,123 @@ fn switches_and_settings_language_work(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("settings-menu").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn escape_closes_language_picker_before_settings_menu(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("settings-btn", cx);
+        window.render_frame(cx);
+        window.click("language-select", cx);
+        window.render_frame(cx);
+        let combo_id = view.read(cx).combos.language.state.entity_id();
+        assert_eq!(
+            window.find(("multi-combo-box", combo_id)).expanded(),
+            Some(true)
+        );
+    })
+    .unwrap();
+
+    cx.simulate_input(handle, "fr");
+    cx.simulate_keystrokes(handle, "escape");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let combo_id = view.read(cx).combos.language.state.entity_id();
+        assert_eq!(
+            window.find(("multi-combo-box", combo_id)).expanded(),
+            Some(false),
+            "Escape must close the language dropdown first"
+        );
+        assert!(
+            window.try_find("settings-menu").is_some(),
+            "closing the language dropdown must keep settings open"
+        );
+        assert_eq!(view.read(cx).i18n.locale(), Locale::En);
+    })
+    .unwrap();
+
+    cx.simulate_keystrokes(handle, "escape");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.try_find("settings-menu").is_none(),
+            "a second Escape must close the settings menu"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn log_copy_buttons_reveal_only_on_hover_or_keyboard_focus(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    let ids = cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.logs.add("alpha entry", None);
+            view.logs.add("beta entry", None);
+            cx.notify();
+        });
+        view.read(cx)
+            .visible_logs()
+            .iter()
+            .map(|entry| entry.id)
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(ids.len(), 2);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        for id in &ids {
+            assert!(
+                !window.find(("log-copy-line", *id)).visible(),
+                "per-line copy starts hidden"
+            );
+        }
+
+        // Hovering one row reveals only that row's copy button.
+        window.hover(("log-line-row", ids[0]), cx);
+        window.render_frame(cx);
+        assert!(window.find(("log-copy-line", ids[0])).visible());
+        assert!(
+            !window.find(("log-copy-line", ids[1])).visible(),
+            "only the hovered row reveals its copy button"
+        );
+
+        // Move focus away from the pointer so keyboard focus is the only
+        // reason a copy button can become visible.
+        window.hover("log-copy-btn", cx);
+        window.render_frame(cx);
+        assert!(!window.find(("log-copy-line", ids[0])).visible());
+
+        let mut focused_copy = None;
+        for _ in 0..96 {
+            window.focus_next(cx);
+            window.render_frame(cx);
+            if let Some(id) = ids
+                .iter()
+                .find(|id| window.find(("log-copy-line", **id)).visible())
+            {
+                focused_copy = Some(*id);
+                break;
+            }
+        }
+        let focused_copy = focused_copy.expect("tabbing reaches a per-line copy button");
+        assert!(
+            window.find(("log-copy-line", focused_copy)).visible(),
+            "keyboard focus must reveal the focused copy button"
+        );
+        let other = ids
+            .iter()
+            .find(|id| **id != focused_copy)
+            .expect("second log row");
+        assert!(
+            !window.find(("log-copy-line", *other)).visible(),
+            "keyboard focus must not reveal other rows"
+        );
     })
     .unwrap();
 }
@@ -1259,6 +1387,118 @@ fn original_theme_palette_is_preserved(cx: &mut TestAppContext) {
         assert_eq!(cx.theme().colors.input, dark.border_base);
         assert_eq!(cx.theme().colors.link, dark.accent_text);
         assert_eq!(cx.theme().colors.info, dark.status_info);
+    });
+}
+
+#[gpui_kit::test]
+fn semantic_button_colors_meet_wcag_aa_contrast(cx: &mut TestAppContext) {
+    use gpui_kit::component::ActiveTheme as _;
+
+    fn relative_luminance(color: gpui_kit::Hsla) -> f32 {
+        let rgb = color.to_rgb();
+        let linear = |channel: f32| {
+            if channel <= 0.04045 {
+                channel / 12.92
+            } else {
+                ((channel + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(rgb.r) + 0.7152 * linear(rgb.g) + 0.0722 * linear(rgb.b)
+    }
+    fn contrast(a: gpui_kit::Hsla, b: gpui_kit::Hsla) -> f32 {
+        let (lighter, darker) = {
+            let (la, lb) = (relative_luminance(a), relative_luminance(b));
+            if la >= lb { (la, lb) } else { (lb, la) }
+        };
+        (lighter + 0.05) / (darker + 0.05)
+    }
+
+    let (_handle, _view) = test_view(cx);
+    cx.update(|cx| {
+        for mode in [ColorMode::Dark, ColorMode::Light] {
+            crate::theme::apply_color_mode(mode, cx);
+            let colors = cx.theme().colors;
+            let variants = [
+                (
+                    "danger",
+                    colors.button_danger,
+                    colors.button_danger_foreground,
+                ),
+                (
+                    "danger hover",
+                    colors.button_danger_hover,
+                    colors.button_danger_foreground,
+                ),
+                (
+                    "danger active",
+                    colors.button_danger_active,
+                    colors.button_danger_foreground,
+                ),
+                (
+                    "success",
+                    colors.button_success,
+                    colors.button_success_foreground,
+                ),
+                (
+                    "success hover",
+                    colors.button_success_hover,
+                    colors.button_success_foreground,
+                ),
+                (
+                    "success active",
+                    colors.button_success_active,
+                    colors.button_success_foreground,
+                ),
+                (
+                    "warning",
+                    colors.button_warning,
+                    colors.button_warning_foreground,
+                ),
+                (
+                    "warning hover",
+                    colors.button_warning_hover,
+                    colors.button_warning_foreground,
+                ),
+                (
+                    "warning active",
+                    colors.button_warning_active,
+                    colors.button_warning_foreground,
+                ),
+                ("info", colors.button_info, colors.button_info_foreground),
+                (
+                    "info hover",
+                    colors.button_info_hover,
+                    colors.button_info_foreground,
+                ),
+                (
+                    "info active",
+                    colors.button_info_active,
+                    colors.button_info_foreground,
+                ),
+                (
+                    "primary",
+                    colors.button_primary,
+                    colors.button_primary_foreground,
+                ),
+                (
+                    "primary hover",
+                    colors.button_primary_hover,
+                    colors.button_primary_foreground,
+                ),
+                (
+                    "primary active",
+                    colors.button_primary_active,
+                    colors.button_primary_foreground,
+                ),
+            ];
+            for (name, background, foreground) in variants {
+                let ratio = contrast(background, foreground);
+                assert!(
+                    ratio >= 4.5,
+                    "{mode:?} {name} button contrast {ratio:.2} is below WCAG AA"
+                );
+            }
+        }
     });
 }
 
@@ -2259,6 +2499,10 @@ fn log_filter_limits_visible_lines_and_per_line_copy_updates_state(cx: &mut Test
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("log-filter-input").is_some());
+        // Per-line copy is revealed on hover; move the pointer to the row
+        // before activating it.
+        window.hover(("log-line-row", copied_id), cx);
+        window.render_frame(cx);
         window.click(("log-copy-line", copied_id), cx);
         window.render_frame(cx);
         assert!(view.read(cx).log_copied);

@@ -119,6 +119,37 @@ pub fn apply_color_mode(mode: ColorMode, cx: &mut App) {
         l: (t.primary.l - 0.10).max(0.0),
         ..t.primary
     };
+    // Solid semantic buttons use white text, so their fills must be dark
+    // enough for WCAG AA in both themes. The lighter status_* tokens remain
+    // reserved for text, icons and outline badges.
+    let dark = theme_mode.is_dark();
+    let shade = |color: Hsla, delta: f32| Hsla {
+        l: (color.l - delta).max(0.0),
+        ..color
+    };
+    let (button_danger, button_danger_hover, button_danger_active) = if dark {
+        let base = c(0xC62828);
+        (base, shade(base, 0.05), shade(base, 0.10))
+    } else {
+        let base = t.status_err;
+        (base, shade(base, 0.04), shade(base, 0.08))
+    };
+    let (button_success, button_success_hover, button_success_active) = if dark {
+        let base = c(0x1E7F3C);
+        (base, shade(base, 0.04), shade(base, 0.08))
+    } else {
+        let base = t.status_ok;
+        (base, shade(base, 0.04), shade(base, 0.08))
+    };
+    let (button_warning, button_warning_hover, button_warning_active) = if dark {
+        let base = c(0x8A5A00);
+        (base, shade(base, 0.05), shade(base, 0.10))
+    } else {
+        let base = t.status_warn;
+        (base, shade(base, 0.04), shade(base, 0.08))
+    };
+    let (button_info, button_info_hover, button_info_active) =
+        (t.primary, primary_hover, primary_active);
     let neutral_hover = if theme_mode.is_dark() {
         Hsla {
             l: (t.bg_input.l + 0.06).min(1.0),
@@ -204,22 +235,22 @@ pub fn apply_color_mode(mode: ColorMode, cx: &mut App) {
         theme.colors.button_secondary_foreground = t.text_base;
         theme.colors.button_secondary_hover = neutral_hover;
         theme.colors.button_secondary_active = t.bg_base;
-        theme.colors.button_success = t.status_ok;
+        theme.colors.button_success = button_success;
         theme.colors.button_success_foreground = t.on_primary;
-        theme.colors.button_success_hover = t.status_ok;
-        theme.colors.button_success_active = t.status_ok;
-        theme.colors.button_warning = t.status_warn;
+        theme.colors.button_success_hover = button_success_hover;
+        theme.colors.button_success_active = button_success_active;
+        theme.colors.button_warning = button_warning;
         theme.colors.button_warning_foreground = t.on_primary;
-        theme.colors.button_warning_hover = t.status_warn;
-        theme.colors.button_warning_active = t.status_warn;
-        theme.colors.button_danger = t.status_err;
+        theme.colors.button_warning_hover = button_warning_hover;
+        theme.colors.button_warning_active = button_warning_active;
+        theme.colors.button_danger = button_danger;
         theme.colors.button_danger_foreground = t.on_primary;
-        theme.colors.button_danger_hover = t.status_err;
-        theme.colors.button_danger_active = t.status_err;
-        theme.colors.button_info = t.status_info;
+        theme.colors.button_danger_hover = button_danger_hover;
+        theme.colors.button_danger_active = button_danger_active;
+        theme.colors.button_info = button_info;
         theme.colors.button_info_foreground = t.on_primary;
-        theme.colors.button_info_hover = t.status_info;
-        theme.colors.button_info_active = t.status_info;
+        theme.colors.button_info_hover = button_info_hover;
+        theme.colors.button_info_active = button_info_active;
         theme.font_size = px(15.);
         theme.radius = px(4.);
         theme.radius_lg = px(6.);
