@@ -16,8 +16,8 @@ use openscrcpy_platform::{HostPaths, ScrcpyState};
 use tokio::sync::mpsc::unbounded_channel;
 
 use crate::app::{
-    AlertAction, AlertState, AppView, UiMessage, device_groups, format_device_label,
-    unique_unconnected_mdns, upgrade_pairing_target,
+    AlertState, AppView, UiMessage, device_groups, format_device_label, unique_unconnected_mdns,
+    upgrade_pairing_target,
 };
 
 fn test_view(cx: &mut TestAppContext) -> (gpui_kit::AnyWindowHandle, Entity<AppView>) {
@@ -868,7 +868,7 @@ fn render_panic_shows_error_boundary_and_exports_diagnostics(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
-fn stale_update_check_results_are_ignored(cx: &mut TestAppContext) {
+fn stale_update_check_results_are_ignored_and_checks_wait_for_install(cx: &mut TestAppContext) {
     let (_handle, view) = test_view(cx);
     let update = openscrcpy_platform::updater::AppUpdate {
         latest: "2.4.0".into(),
@@ -880,10 +880,10 @@ fn stale_update_check_results_are_ignored(cx: &mut TestAppContext) {
     };
     cx.update(|cx| {
         view.update(cx, |view, cx| {
-            view.app_update_checking = true;
-            view.app_update_check_generation = 2;
+            view.app_update_check_generation = 1;
             view.check_app_update(cx, false);
             assert_eq!(view.app_update_check_generation, 2);
+            assert!(view.app_update_checking);
             view.handle_app_update(Ok(Some(update.clone())), true, 1, cx);
             assert!(view.app_update.is_none());
             assert!(view.app_update_checking);
@@ -893,38 +893,36 @@ fn stale_update_check_results_are_ignored(cx: &mut TestAppContext) {
                 Some("2.4.0")
             );
             assert!(!view.app_update_checking);
+
+            view.is_updating_app = true;
+            let generation = view.app_update_check_generation;
+            view.check_app_update(cx, false);
+            assert_eq!(view.app_update_check_generation, generation);
+            assert!(!view.app_update_checking);
         });
     });
 }
 
 #[gpui_kit::test]
-fn manual_platform_update_uses_direct_download_and_checking_button_state(cx: &mut TestAppContext) {
+fn manual_platform_update_renders_inline_in_about_modal(cx: &mut TestAppContext) {
     let (handle, view) = test_view(cx);
     let download_url =
         "https://github.com/yanhenrique-dev/OpenScrcpy/releases/download/v2.4.0/OpenScrcpy_2.4.0_macos-universal.dmg"
             .to_string();
     let update = openscrcpy_platform::updater::AppUpdate {
         latest: "2.4.0".into(),
-        notes: "- Notes".into(),
+        notes: "### Highlights\n\n- Faster updates".into(),
         url: "https://github.com/yanhenrique-dev/OpenScrcpy/releases/tag/v2.4.0".into(),
-        download_url: Some(download_url.clone()),
+        download_url: Some(download_url),
         signature: None,
         asset_name: Some("OpenScrcpy_2.4.0_macos-universal.dmg".into()),
     };
     cx.update(|cx| {
         view.update(cx, |view, cx| {
-            view.open_app_update_modal(update);
-            assert_eq!(
-                view.alert.action,
-                Some(AlertAction::OpenUrl(download_url.clone()))
-            );
-            assert_eq!(
-                view.alert.action_label.as_deref(),
-                Some(view.tr("alerts.updateDownloadBtn").as_str())
-            );
-            view.alert = AlertState::default();
-            view.show_about = true;
+            view.open_app_update_view();
+            view.app_update = Some(update);
             view.app_update_checking = true;
+            assert!(!view.alert.open);
             cx.notify();
         });
     });
@@ -936,6 +934,14 @@ fn manual_platform_update_uses_direct_download_and_checking_button_state(cx: &mu
             button.label(),
             Some(view.read(cx).tr("header.checkingAppUpdate").as_str())
         );
+        assert!(window.try_find("about-update-panel").is_some());
+        assert!(window.try_find("alert-panel").is_none());
+        let action = window.find("about-update-action");
+        assert_eq!(
+            action.label(),
+            Some(view.read(cx).tr("alerts.updateDownloadBtn").as_str())
+        );
+        assert!(window.try_find("about-update-github").is_some());
     })
     .unwrap();
 }
@@ -946,39 +952,37 @@ fn update_progress_handles_unknown_size_and_cancel_action(cx: &mut TestAppContex
     let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
     cx.update(|cx| {
         view.update(cx, |view, cx| {
+            view.show_about = true;
+            view.app_update = Some(openscrcpy_platform::updater::AppUpdate {
+                latest: "9.9.9".into(),
+                notes: String::new(),
+                url: "https://github.com/yanhenrique-dev/OpenScrcpy/releases/tag/v9.9.9".into(),
+                download_url: None,
+                signature: None,
+                asset_name: None,
+            });
             view.is_updating_app = true;
             view.app_update_install_generation = 4;
             view.app_update_cancel = Some(cancel.clone());
-            view.alert = AlertState {
-                open: true,
-                title: "Downloading".into(),
-                message: "Starting".into(),
-                progress: Some(0.0),
-                show_cancel: true,
-                cancel_label: Some("Cancel".into()),
-                cancel_action: Some(AlertAction::CancelAppUpdate),
-                ..AlertState::default()
-            };
             view.handle_app_update_progress(2 * 1024 * 1024, None, 4, cx);
-            assert!(view.alert.message.contains("2.0"));
-            // Unknown total renders an indeterminate indicator, not 0%.
-            assert_eq!(view.alert.progress, Some(0.0));
-            assert!(view.alert.progress_indeterminate);
+            assert_eq!(view.app_update_downloaded, 2 * 1024 * 1024);
+            assert_eq!(view.app_update_total, None);
             view.handle_app_update_progress(1024 * 1024, Some(4 * 1024 * 1024), 4, cx);
-            assert_eq!(view.alert.progress, Some(25.0));
-            assert!(!view.alert.progress_indeterminate);
-            assert!(view.alert.message.contains("25"));
+            assert_eq!(view.app_update_downloaded, 1024 * 1024);
+            assert_eq!(view.app_update_total, Some(4 * 1024 * 1024));
             // Stale generations are ignored.
-            view.alert.message = "Kept".into();
             view.handle_app_update_progress(3 * 1024 * 1024, None, 3, cx);
-            assert_eq!(view.alert.message, "Kept");
+            assert_eq!(view.app_update_downloaded, 1024 * 1024);
+            assert_eq!(view.app_update_total, Some(4 * 1024 * 1024));
+            assert!(!view.alert.open);
             cx.notify();
         });
     });
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find("alert-cancel").is_some());
-        window.click("alert-cancel", cx);
+        assert!(window.try_find("about-update-progress").is_some());
+        assert!(window.try_find("about-update-cancel").is_some());
+        window.click("about-update-cancel", cx);
         window.render_frame(cx);
     })
     .unwrap();
@@ -986,7 +990,8 @@ fn update_progress_handles_unknown_size_and_cancel_action(cx: &mut TestAppContex
         view.update(cx, |view, cx| {
             assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
             assert!(!view.is_updating_app);
-            assert!(!view.alert.open);
+            assert_eq!(view.app_update_downloaded, 0);
+            assert_eq!(view.app_update_total, None);
             assert!(view.app_update_cancel.is_none());
             view.handle_app_update_installed(Ok(Some("/tmp/ignored".into())), 4, cx);
             assert!(view.pending_restart_at.is_none());
@@ -1002,11 +1007,6 @@ fn installed_update_remembers_restart_program(cx: &mut TestAppContext) {
         view.update(cx, |view, cx| {
             view.is_updating_app = true;
             view.app_update_install_generation = 9;
-            view.alert = AlertState {
-                open: true,
-                progress: Some(100.0),
-                ..AlertState::default()
-            };
             view.handle_app_update_installed(
                 Ok(Some(
                     "/home/user/Downloads/OpenScrcpy_2.5.1_amd64.AppImage".into(),
@@ -1022,20 +1022,21 @@ fn installed_update_remembers_restart_program(cx: &mut TestAppContext) {
             );
             assert!(view.pending_restart_at.is_some());
             assert!(!view.is_updating_app);
+            assert!(!view.alert.open);
             cx.notify();
         });
     });
 }
 
 #[gpui_kit::test]
-fn installable_update_modal_offers_signed_install_action(cx: &mut TestAppContext) {
+fn installable_update_renders_inline_actions_in_about_modal(cx: &mut TestAppContext) {
     let (handle, view) = test_view(cx);
     let release_url =
         "https://github.com/yanhenrique-dev/OpenScrcpy/releases/tag/v2.1.0".to_string();
     let update = openscrcpy_platform::updater::AppUpdate {
         latest: "2.1.0".into(),
-        notes: "- Fixes".into(),
-        url: release_url.clone(),
+        notes: "### Highlights\n\n- Fixes".into(),
+        url: release_url,
         download_url: Some(
             "https://github.com/yanhenrique-dev/OpenScrcpy/releases/download/v2.1.0/OpenScrcpy_2.1.0_amd64.AppImage"
                 .into(),
@@ -1045,22 +1046,24 @@ fn installable_update_modal_offers_signed_install_action(cx: &mut TestAppContext
     };
     cx.update(|cx| {
         view.update(cx, |view, cx| {
-            view.open_app_update_modal(update);
+            view.open_app_update_view();
+            view.app_update = Some(update);
+            assert!(!view.alert.open);
             cx.notify();
         });
     });
-    assert_eq!(
-        view.read_with(cx, |view, _| view.alert.action.clone()),
-        Some(AlertAction::InstallAppUpdate)
-    );
-    assert_eq!(
-        view.read_with(cx, |view, _| view.alert.secondary_action.clone()),
-        Some(AlertAction::OpenUrl(release_url))
-    );
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find("alert-action").is_some());
-        assert!(window.try_find("alert-secondary").is_some());
+        assert!(window.try_find("alert-panel").is_none());
+        assert!(window.try_find("about-update-panel").is_some());
+        assert_eq!(
+            window.find("about-update-action").label(),
+            Some(view.read(cx).tr("alerts.updateInstallBtn").as_str())
+        );
+        assert_eq!(
+            window.find("about-update-github").label(),
+            Some(view.read(cx).tr("alerts.updateOpenBtn").as_str())
+        );
     })
     .unwrap();
 }
@@ -1289,7 +1292,7 @@ fn color_mode_switch_toggles_theme_and_persists(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn header_update_badge_is_a_focusable_button_that_opens_the_update_modal(cx: &mut TestAppContext) {
+fn header_update_badge_opens_about_with_inline_update(cx: &mut TestAppContext) {
     let (handle, view) = test_view(cx);
     let update = openscrcpy_platform::updater::AppUpdate {
         latest: "9.9.9".into(),
@@ -1310,44 +1313,43 @@ fn header_update_badge_is_a_focusable_button_that_opens_the_update_modal(cx: &mu
         assert!(window.try_find("header-update-badge").is_some());
         window.click("header-update-badge", cx);
         window.render_frame(cx);
-        assert!(window.try_find("alert-panel").is_some());
-        assert!(view.read(cx).alert.open);
+        assert!(window.try_find("about-panel").is_some());
+        assert!(window.try_find("about-update-panel").is_some());
+        assert!(!view.read(cx).alert.open);
     })
     .unwrap();
 }
 
 #[gpui_kit::test]
-fn settings_menu_actions_open_help_and_about_modals(cx: &mut TestAppContext) {
-    let (handle, _view) = test_view(cx);
+fn settings_menu_actions_open_about_modal_without_manual_guide(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.click("settings-btn", cx);
         window.render_frame(cx);
         assert!(window.try_find("settings-menu").is_some());
-        for id in [
-            "engine-select-folder",
-            "engine-reset-path",
-            "engine-help",
-            "engine-about",
-        ] {
+        for id in ["engine-select-folder", "engine-reset-path", "engine-about"] {
             assert!(
                 window.try_find(id).is_some(),
                 "missing {id} in settings menu"
             );
         }
-        window.click("engine-help", cx);
-        window.render_frame(cx);
-        assert!(window.try_find("settings-menu").is_none());
-        assert!(window.try_find("help-panel").is_some());
-        window.click("help-close", cx);
-        window.render_frame(cx);
-        assert!(window.try_find("help-panel").is_none());
-        window.click("settings-btn", cx);
-        window.render_frame(cx);
+        assert!(
+            window.try_find("engine-help").is_none(),
+            "manual setup guide trigger must be removed"
+        );
         window.click("engine-about", cx);
         window.render_frame(cx);
         assert!(window.try_find("settings-menu").is_none());
         assert!(window.try_find("about-panel").is_some());
+        assert!(window.try_find("help-panel").is_none());
+        window.click("about-close", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("about-panel").is_none());
+        assert!(
+            view.read(cx).settings_button_focus.is_focused(window),
+            "closing About opened from settings must restore the gear button focus"
+        );
     })
     .unwrap();
 }
@@ -1717,6 +1719,314 @@ fn desktop_display_name_input_caps_at_64_chars(cx: &mut TestAppContext) {
         assert_eq!(
             view.read(cx).config.vd_name.clone().unwrap(),
             "a".repeat(64)
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn about_update_check_status_and_highlights_render_inline(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    let update = openscrcpy_platform::updater::AppUpdate {
+        latest: "9.9.9".into(),
+        notes: "## OpenScrcpy 9.9.9\n\n### Downloads\n\n| Platform | Assets |\n| --- | --- |\n| Linux | AppImage |\n\n### Highlights\n\n- **Clean** update card\n- Compact notes\n\n### Validation\n\n- tests".into(),
+        url: "https://github.com/yanhenrique-dev/OpenScrcpy/releases/tag/v9.9.9".into(),
+        download_url: None,
+        signature: None,
+        asset_name: None,
+    };
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.show_about = true;
+            view.app_update_check_generation = 3;
+            view.handle_app_update(Ok(Some(update.clone())), false, 3, cx);
+            assert_eq!(
+                view.app_update.as_ref().map(|info| info.latest.as_str()),
+                Some("9.9.9")
+            );
+            assert!(!view.alert.open);
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("about-update-panel").is_some());
+        assert!(window.try_find("about-update-notes").is_some());
+        assert!(window.try_find("alert-panel").is_none());
+    })
+    .unwrap();
+
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.app_update_check_generation = 4;
+            view.handle_app_update(Ok(None), false, 4, cx);
+            assert!(view.app_update.is_none());
+            assert_eq!(
+                view.app_update_feedback,
+                crate::app::AppUpdateFeedback::UpToDate
+            );
+            assert!(!view.alert.open);
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("about-update-status").is_some());
+        assert!(window.try_find("about-update-panel").is_none());
+        assert!(window.try_find("alert-panel").is_none());
+    })
+    .unwrap();
+
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.app_update_check_generation = 5;
+            view.handle_app_update(Err("offline".into()), false, 5, cx);
+            assert_eq!(
+                view.app_update_feedback,
+                crate::app::AppUpdateFeedback::Failed("offline".into())
+            );
+            assert!(!view.alert.open);
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("about-update-status").is_some());
+        assert!(window.try_find("alert-panel").is_none());
+    })
+    .unwrap();
+
+    // A failed manual re-check with a known update stays visible beside the card.
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.app_update_check_generation = 6;
+            view.handle_app_update(Ok(Some(update)), false, 6, cx);
+            view.app_update_check_generation = 7;
+            view.handle_app_update(Err("rate limited".into()), false, 7, cx);
+            assert_eq!(
+                view.app_update_feedback,
+                crate::app::AppUpdateFeedback::Failed("rate limited".into())
+            );
+            assert!(view.app_update.is_some());
+            assert!(!view.alert.open);
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("about-update-panel").is_some());
+        assert!(window.try_find("about-update-status").is_some());
+        assert!(window.try_find("alert-panel").is_none());
+    })
+    .unwrap();
+
+    // A successful silent check clears stale feedback.
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.app_update_check_generation = 8;
+            view.handle_app_update(Ok(None), true, 8, cx);
+            assert_eq!(
+                view.app_update_feedback,
+                crate::app::AppUpdateFeedback::None
+            );
+            assert!(view.app_update.is_none());
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn about_update_notes_support_keyboard_scrolling(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    let notes = (1..=24)
+        .map(|index| format!("- Long release note line number {index}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let update = openscrcpy_platform::updater::AppUpdate {
+        latest: "9.9.9".into(),
+        notes: format!("### Highlights\n\n{notes}"),
+        url: "https://github.com/yanhenrique-dev/OpenScrcpy/releases/tag/v9.9.9".into(),
+        download_url: None,
+        signature: None,
+        asset_name: None,
+    };
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.open_app_update_view();
+            view.app_update = Some(update);
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("about-update-notes", cx);
+        window.render_frame(cx);
+        assert!(
+            view.read(cx).about_update_notes_focus.is_focused(window),
+            "clicking the notes focuses the scrollable preview"
+        );
+        window.press("down", cx);
+        window.render_frame(cx);
+        assert!(
+            view.read(cx).about_update_notes_scroll.offset().y < gpui_kit::px(0.),
+            "Down scrolls the focused release-notes preview"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn about_update_transitions_focus_and_blocks_closing_while_busy(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    let update = openscrcpy_platform::updater::AppUpdate {
+        latest: "9.9.9".into(),
+        notes: "### Highlights\n\n- Faster updates".into(),
+        url: "https://github.com/yanhenrique-dev/OpenScrcpy/releases/tag/v9.9.9".into(),
+        download_url: Some(
+            "https://github.com/yanhenrique-dev/OpenScrcpy/releases/download/v9.9.9/OpenScrcpy_9.9.9_amd64.AppImage"
+                .into(),
+        ),
+        signature: Some("c2ln".into()),
+        asset_name: Some("OpenScrcpy_9.9.9_amd64.AppImage".into()),
+    };
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.open_app_update_view();
+            view.app_update = Some(update);
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            view.read(cx).about_update_action_focus.is_focused(window),
+            "opening About with an available update focuses its primary action"
+        );
+        assert_eq!(
+            window.find("about-close").label(),
+            Some(view.read(cx).tr("header.gotIt").as_str())
+        );
+        view.update(cx, |view, cx| view.install_app_update(cx));
+        window.render_frame(cx);
+        assert_eq!(window.find("about-close").disabled(), Some(true));
+        assert!(window.try_find("about-update-progress").is_some());
+        assert!(window.try_find("about-update-cancel").is_some());
+        assert!(
+            view.read(cx).about_update_cancel_focus.is_focused(window),
+            "installing moves focus to Cancel"
+        );
+        let handled = view.update(cx, |view, cx| view.handle_overlay_key("escape", window, cx));
+        assert!(handled);
+        assert!(view.read(cx).show_about);
+        window.click("about-update-cancel", cx);
+        window.render_frame(cx);
+        assert!(!view.read(cx).is_updating_app);
+        assert!(
+            view.read(cx).about_update_action_focus.is_focused(window),
+            "cancelling returns focus to the update action"
+        );
+        assert!(window.try_find("about-update-progress").is_none());
+
+        view.update(cx, |view, cx| {
+            view.pending_restart_at =
+                Some(std::time::Instant::now() + std::time::Duration::from_millis(1200));
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(window.find("about-close").disabled(), Some(true));
+        assert!(window.try_find("about-update-status").is_some());
+        assert!(window.try_find("about-update-progress").is_none());
+        let handled = view.update(cx, |view, cx| view.handle_overlay_key("escape", window, cx));
+        assert!(handled);
+        assert!(view.read(cx).show_about);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn about_update_install_error_renders_as_status_and_restores_actions(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.open_app_update_view();
+            view.app_update = Some(openscrcpy_platform::updater::AppUpdate {
+                latest: "9.9.9".into(),
+                notes: "### Highlights\n\n- Faster updates".into(),
+                url: "https://github.com/yanhenrique-dev/OpenScrcpy/releases/tag/v9.9.9".into(),
+                download_url: Some(
+                    "https://github.com/yanhenrique-dev/OpenScrcpy/releases/download/v9.9.9/OpenScrcpy_9.9.9_amd64.AppImage"
+                        .into(),
+                ),
+                signature: Some("c2ln".into()),
+                asset_name: Some("OpenScrcpy_9.9.9_amd64.AppImage".into()),
+            });
+            view.is_updating_app = true;
+            view.app_update_install_generation = 3;
+            view.handle_app_update_installed(Err("disk full".into()), 3, cx);
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let error = window.find("about-update-error");
+        assert_eq!(error.role(), Some(gpui_kit::Role::Status));
+        assert!(window.try_find("about-update-action").is_some());
+        assert_ne!(window.find("about-close").disabled(), Some(true));
+        assert!(
+            view.read(cx).about_update_action_focus.is_focused(window),
+            "an install error returns focus to the retry action"
+        );
+        assert!(!view.read(cx).alert.open);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn about_update_focus_waits_while_an_alert_is_on_top(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    let update = openscrcpy_platform::updater::AppUpdate {
+        latest: "9.9.9".into(),
+        notes: String::new(),
+        url: "https://github.com/yanhenrique-dev/OpenScrcpy/releases/tag/v9.9.9".into(),
+        download_url: Some(
+            "https://github.com/yanhenrique-dev/OpenScrcpy/releases/download/v9.9.9/OpenScrcpy_9.9.9_amd64.AppImage"
+                .into(),
+        ),
+        signature: Some("c2ln".into()),
+        asset_name: Some("OpenScrcpy_9.9.9_amd64.AppImage".into()),
+    };
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.open_app_update_view();
+            view.app_update = Some(update);
+            view.alert = AlertState {
+                open: true,
+                title: "Attention".into(),
+                message: "Message".into(),
+                kind: "info".into(),
+                action_label: Some("OK".into()),
+                ..AlertState::default()
+            };
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            view.read(cx).alert_action_focus.is_focused(window),
+            "the alert keeps keyboard focus while it covers About"
+        );
+        assert!(
+            !view.read(cx).about_update_action_focus.is_focused(window),
+            "About must not steal focus from the alert"
+        );
+        view.update(cx, |view, cx| {
+            view.close_alert();
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(
+            view.read(cx).about_update_action_focus.is_focused(window),
+            "focus returns to the About update action after the alert closes"
         );
     })
     .unwrap();

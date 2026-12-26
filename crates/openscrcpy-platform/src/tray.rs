@@ -19,35 +19,65 @@ pub const TRAY_ID: &str = "openscrcpy";
 const TRAY_ICON_PNG: &[u8] = include_bytes!("../../../packaging/appimage/openscrcpy.png");
 
 #[cfg(target_os = "linux")]
+fn write_private_png(path: &PathBuf) -> bool {
+    use std::io::Write as _;
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    if !crate::single_instance::ensure_private_dir(parent) {
+        return false;
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let temp = parent.join(format!(".tray-{nanos}.tmp"));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let Ok(mut file) = options.open(&temp) else {
+        return false;
+    };
+    if file.write_all(TRAY_ICON_PNG).is_err() || file.flush().is_err() {
+        let _ = std::fs::remove_file(&temp);
+        return false;
+    }
+    if std::fs::rename(&temp, path).is_err() {
+        let _ = std::fs::remove_file(&temp);
+        return false;
+    }
+    true
+}
+
+#[cfg(target_os = "linux")]
 fn tray_icon_file() -> Option<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") {
         candidates.push(PathBuf::from(runtime).join("openscrcpy-tray.png"));
     }
     if let Some(cache) = std::env::var_os("XDG_CACHE_HOME") {
-        let dir = PathBuf::from(cache).join("openscrcpy");
-        let _ = std::fs::create_dir_all(&dir);
-        candidates.push(dir.join("tray.png"));
+        candidates.push(PathBuf::from(cache).join("openscrcpy").join("tray.png"));
     }
-    candidates.push(std::env::temp_dir().join(format!(
-        "openscrcpy-tray-{}-{}.png",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0)
-    )));
     for path in candidates {
-        if let Some(parent) = path.parent()
-            && std::fs::create_dir_all(parent).is_err()
-        {
-            continue;
-        }
-        if std::fs::write(&path, TRAY_ICON_PNG).is_ok() {
+        if write_private_png(&path) {
             return Some(path);
         }
     }
-    None
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let fallback = std::env::temp_dir()
+        .join(format!("openscrcpy-{}-{nanos}", std::process::id()))
+        .join("tray.png");
+    if write_private_png(&fallback) {
+        Some(fallback)
+    } else {
+        None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

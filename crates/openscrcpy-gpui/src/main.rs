@@ -172,7 +172,19 @@ fn write_crash_report(app_data_dir: &std::path::Path, message: &str) {
     let result = path
         .parent()
         .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(&path, bytes));
+        .and_then(|()| {
+            use std::io::Write as _;
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt as _;
+                options.mode(0o600);
+            }
+            let mut file = options.open(&path)?;
+            file.write_all(&bytes)?;
+            file.flush()
+        });
     eprintln!(
         "OpenScrcpy crashed: {}",
         openscrcpy_core::storage::redact_diagnostic_text(message)
@@ -253,6 +265,12 @@ pub(crate) fn restart_process(program: Option<&Path>) -> Result<(), String> {
 
 fn main() {
     install_panic_hook();
+    // Acquire the single-instance guard before touching host paths/storage so
+    // a second launch cannot race the primary's config or window-state writes.
+    let single_instance = match SingleInstance::acquire() {
+        Ok(guard) => guard,
+        Err(_) => return,
+    };
     let paths = HostPaths::resolve();
     let app_data_dir = paths.app_data_dir.clone();
     download::init_install_dir(Some(paths.app_data_dir.clone()));
@@ -267,10 +285,6 @@ fn main() {
     let store = Arc::new(FileStore::open(&paths.state_file));
     let state = Arc::new(ScrcpyState::new(paths));
     let saved_window = load_main_window_state(store.as_ref());
-    let single_instance = match SingleInstance::acquire() {
-        Ok(guard) => guard,
-        Err(_) => return,
-    };
 
     #[cfg(target_os = "linux")]
     openscrcpy_platform::kwin::init();

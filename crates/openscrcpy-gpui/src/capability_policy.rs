@@ -78,6 +78,7 @@ impl AppView {
         }
         self.combos_dirty = true;
         self.list_options_generation = self.list_options_generation.wrapping_add(1);
+        self.camera_refresh_in_flight = false;
         self.reconcile_with_capabilities(cx);
         cx.notify();
     }

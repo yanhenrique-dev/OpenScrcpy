@@ -47,9 +47,9 @@ docs/GPUI-COMPONENT-AUDIT.md component-by-component audit and refinements
 
 Validated in the Rust 1.100.0 toolchain on Linux:
 
-- `cargo test --workspace`: **290 tests passing**
-  (159 core + 62 platform [50 unit + 1 device_tools + 7 mock-binary sessions +
-  4 wireless connect] + 69 GPUI UI/unit tests).
+- `cargo test --workspace`: **305 tests passing**
+  (163 core + 68 platform [56 unit + 1 device_tools + 7 mock-binary sessions +
+  4 wireless connect] + 74 GPUI UI/unit tests).
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 - `cargo check -p openscrcpy-gpui` (without test-support) and
   `cargo build -p openscrcpy-gpui`: compile cleanly.
@@ -82,7 +82,8 @@ Validated in the Rust 1.100.0 toolchain on Linux:
 - `download.rs` — platform asset resolution, SHA256SUMS parsing, archive
   extraction, install-dir selection, traversal protection, temp cleanup.
 - `device_caps.rs` — pure Android capability parsers (`getprop`, encoders,
-  cameras/fps/zoom) and version floors (Android 10/11/12/13).
+  cameras/fps/zoom) and version floors (Android 10/11/12/13 and Android 17/API 37
+  for `--vd-desktop-mode`).
 - `session.rs` — `build_scrcpy_args`, Android SDK audio + mode gates, mode/capability
   guard, mirror/mic audio normalization, virtual mic policy, window-position
   tracking/resolution, session generation bookkeeping, retry gate, failure
@@ -164,7 +165,8 @@ Locale JSON files under `crates/openscrcpy-core/locales/` are embedded with
   clear/report/expand, terminal input), `behavior.rs` (app behavior, session
   behavior, shortcuts), `overlays.rs` (alert host with `AlertDialog` and
   indeterminate progress, onboarding, pairing, settings popover with trigger
-  focus restore, help/about, visible external-link errors). Buttons use
+  focus restore, about with inline update status/progress/errors and clean
+  release-notes preview, visible external-link errors). Buttons use
   GPUI Kit `Button` variants consistently: default bordered buttons for neutral
   actions, `primary`/`danger` for main actions, `outline` + `ButtonGroup` for
   the USB/Wi-Fi transport switch, `link` for external links, `ghost` for
@@ -187,7 +189,7 @@ gaps listed in the notes, **Todo** = not started.
 | Component | Reference | GPUI module | Status | Notes |
 | --- | --- | --- | --- | --- |
 | App shell | `src/App.svelte` | `root.rs`, `app.rs` | Done | Config persistence debounce (250 ms), drag/drop, polling, tray sync, modal hosts |
-| Header + title bar | `src/components/Header.svelte`, `WindowButtons.svelte` | `views/header.rs`, `views/overlays.rs`, `main.rs` | Done | Branding/version/update badge and a single settings gear popover containing color mode tabs, scrcpy engine status/actions (download/select folder/reset/help/about) and the language grid, integrated into a GPUI Kit `TitleBar` with client-side decorations (drag, double-click maximize, minimize/maximize/close), falling back to server decorations when the compositor does not support CSD |
+| Header + title bar | `src/components/Header.svelte`, `WindowButtons.svelte` | `views/header.rs`, `views/overlays.rs`, `main.rs` | Done | Branding/version/update badge and a single settings gear popover containing color mode tabs, scrcpy engine status/actions (download/select folder/reset/about) and the searchable language combobox, integrated into a GPUI Kit `TitleBar` with client-side decorations (drag, double-click maximize, minimize/maximize/close), falling back to server decorations when the compositor does not support CSD |
 | Sidebar | `src/components/Sidebar.svelte` | `views/sidebar.rs` | Done | Kill ADB, refresh, USB/wireless TabBar |
 | DeviceList | `src/components/Sidebar/DeviceList.svelte` | `views/sidebar.rs`, `app.rs` | Done | Friendly names/backoff, model fallback, transport selection, Go Wireless, unavailable states; adds best-effort `dumpsys battery` percentage/charging indicator (refreshed every 15 s, pruned with disconnected devices) |
 | WirelessPanel | `src/components/Sidebar/WirelessPanel.svelte` | `views/sidebar.rs` | Done | IP connect, mDNS discovery + pairing modal, history, pair form |
@@ -203,8 +205,8 @@ gaps listed in the notes, **Todo** = not started.
 | ShortcutsPanel | `src/components/ShortcutsPanel.svelte` | `views/behavior.rs` | Done | 8 shortcut tiles with accessible labels |
 | Window chrome | `src/components/WindowButtons.svelte` | GPUI Kit `TitleBar` (CSD) | Partial | Custom title bar renders window controls on client-side decorated Wayland sessions; edge resize relies on GPUI/compositor rather than explicit resize grips |
 | OnboardingModal | `src/components/OnboardingModal.svelte` | `views/overlays.rs` | Done | Download/progress/error, manual fallback link, continue when ready |
-| AlertHost | `src/components/AlertHost.svelte` | `views/overlays.rs` | Done | Title/eyebrow/message/kind colors, progress, primary/secondary/cancel actions |
-| About modal | About section in `Header.svelte` | `views/overlays.rs` | Done | Centered app icon/brand block, version + update action row, centered description and external-link actions, divider footer with license and primary close action |
+| AlertHost | `src/components/AlertHost.svelte` | `views/overlays.rs` | Done | Title/eyebrow/message/kind colors, progress, primary/secondary/cancel actions; app update progress/errors live inline in the About modal |
+| About modal | About section in `Header.svelte` | `views/overlays.rs` | Done | Centered app icon/brand block, version + update check, inline update card/status with keyboard-scrollable Highlights preview, focus-managed install progress/cancel and inline errors, centered description and external-link actions, secondary close action when an update card is visible, divider footer with license |
 
 ### Primitive components
 

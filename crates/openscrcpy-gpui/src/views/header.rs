@@ -34,16 +34,15 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> TitleBar
                     .line_height(px(20.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text_base)
-                    .child("OpenScrcpy"),
+                    .child(crate::widgets::accessible_text("OpenScrcpy")),
             )
             .child(status_tag(
-                format!("V{}", view.app_version),
+                format!("v{}", view.app_version),
                 TagVariant::Secondary,
             )),
     );
     if let Some(update) = &view.app_update {
         let label = view.trf("header.updateBadge", &[("v", &update.latest)]);
-        let info = update.clone();
         let tooltip = label.clone();
         row = row.child(
             Button::new("header-update-badge")
@@ -53,8 +52,8 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> TitleBar
                 .child(status_tag(format!("↑ {label}"), TagVariant::Warning))
                 .tooltip(tooltip)
                 .accessibility_label(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.open_app_update_modal(info.clone());
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.open_app_update_view();
                     cx.notify();
                 })),
         );

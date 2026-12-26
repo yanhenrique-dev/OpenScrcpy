@@ -177,13 +177,21 @@ pub fn redact_diagnostic_text(text: &str) -> String {
         LazyLock::new(|| Regex::new(r"adb-[A-Za-z0-9._-]+").expect("adb serial regex"));
     static EMULATOR: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"emulator-\d+").expect("emulator regex"));
+    static QUOTED_PATH: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"(^|[^A-Za-z0-9])("(?:/(?:home|Users|tmp|var|opt|mnt|media|root|etc|usr|private|sdcard|storage)/|[A-Za-z]:[\\/])[^"\r\n]+"|'(?:/(?:home|Users|tmp|var|opt|mnt|media|root|etc|usr|private|sdcard|storage)/|[A-Za-z]:[\\/])[^'\r\n]+')"#,
+        )
+        .expect("quoted path regex")
+    });
     static WINDOWS_PATH: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?i)[A-Za-z]:[\\/][^"'`\r\n]+|\\\\[A-Za-z0-9_.-]+\\[^"'`\r\n]+"#)
-            .expect("windows path regex")
+        Regex::new(
+            r#"(^|[^A-Za-z0-9])((?:[A-Za-z]:[\\/]|\\\\[A-Za-z0-9_.-]+\\)[^\s"'`\r\n,;]+(?:\s+(?:[^\s"'`\r\n,;]*[\\/._-][^\s"'`\r\n,;]*|[A-Z][^\s"'`\r\n,;]*))*)"#,
+        )
+        .expect("windows path regex")
     });
     static UNIX_PATH: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r#"/(?:home|Users|tmp|var|opt|mnt|media|root|etc|usr|private|sdcard|storage)/[^"'`\r\n]+"#,
+            r#"(^|[^A-Za-z0-9/])(/(?:home|Users|tmp|var|opt|mnt|media|root|etc|usr|private|sdcard|storage)/[^\s"'`\r\n,;]*(?:\s+(?:[^\s"'`\r\n,;]*[\\/._-][^\s"'`\r\n,;]*|[A-Z][^\s"'`\r\n,;]*))*)"#,
         )
         .expect("unix path regex")
     });
@@ -194,8 +202,13 @@ pub fn redact_diagnostic_text(text: &str) -> String {
     let text = replace_all(&IPV6, &text, "<redacted-ip>", |_| true);
     let text = replace_all(&ADB_SERIAL, &text, "<redacted-device>", |_| true);
     let text = replace_all(&EMULATOR, &text, "<redacted-device>", |_| true);
-    let text = replace_all(&WINDOWS_PATH, &text, "<redacted-path>", |_| true);
-    let text = replace_all(&UNIX_PATH, &text, "<redacted-path>", |_| true);
+    let redact_path = |caps: &regex::Captures| {
+        let prefix = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+        format!("{prefix}<redacted-path>")
+    };
+    let text = QUOTED_PATH.replace_all(&text, redact_path).into_owned();
+    let text = WINDOWS_PATH.replace_all(&text, redact_path).into_owned();
+    let text = UNIX_PATH.replace_all(&text, redact_path).into_owned();
     replace_all(&SERIAL, &text, "<redacted-device>", |matched| {
         matched.chars().any(|c| c.is_ascii_digit())
     })
@@ -469,6 +482,36 @@ mod tests {
         assert!(redacted.contains("<redacted-ip>"));
         assert!(redacted.contains("<redacted-device>"));
         assert!(redacted.contains("<redacted-path>"));
+    }
+
+    #[test]
+    fn redaction_preserves_urls_and_text_after_paths() {
+        let url = redact_diagnostic_text("Visit https://github.com/Genymobile/scrcpy for help");
+        assert_eq!(url, "Visit https://github.com/Genymobile/scrcpy for help");
+        let after_unix = redact_diagnostic_text("opened /home/alice/file.mp4 successfully");
+        assert_eq!(after_unix, "opened <redacted-path> successfully");
+        let after_win = redact_diagnostic_text("opened C:\\Users\\alice\\file.txt successfully");
+        assert_eq!(after_win, "opened <redacted-path> successfully");
+        let spaced = redact_diagnostic_text(
+            "path /home/alice/My Documents/secret.txt and C:\\Users\\Alice Smith\\a.txt end",
+        );
+        assert!(!spaced.contains("alice"));
+        assert!(!spaced.contains("Alice"));
+        assert!(!spaced.contains("secret"));
+        assert!(
+            spaced.ends_with("and <redacted-path> end")
+                || spaced.contains("and <redacted-path> end")
+        );
+
+        let multiword = redact_diagnostic_text(
+            "file /home/alice/report HIV-positive.txt and C:\\Users\\Alice\\report HIV-positive.txt",
+        );
+        assert!(!multiword.contains("HIV-positive"), "{multiword}");
+        assert!(!multiword.contains("alice"), "{multiword}");
+        let quoted = redact_diagnostic_text(
+            "report \"/home/alice/My Secret Report.txt\" and 'C:\\Users\\Alice Smith\\a.txt'",
+        );
+        assert_eq!(quoted, "report <redacted-path> and <redacted-path>");
     }
 
     #[test]

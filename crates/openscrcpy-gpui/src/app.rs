@@ -74,15 +74,14 @@ enum LogLocalization {
 }
 
 /// Top-most modal surface, used to route focus trapping and focus restore.
-/// Ordered by overlay render stacking (alert > about > help > test lab >
-/// pairing > onboarding).
+/// Ordered by overlay render stacking (alert > about > test lab > pairing >
+/// onboarding).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModalKind {
     Alert,
     Onboarding,
     Pairing,
     TestLab,
-    Help,
     About,
 }
 
@@ -91,7 +90,6 @@ pub struct ModalFocus {
     onboarding: FocusHandle,
     pairing: FocusHandle,
     test_lab: FocusHandle,
-    help: FocusHandle,
     about: FocusHandle,
 }
 
@@ -102,7 +100,6 @@ impl ModalFocus {
             onboarding: cx.focus_handle(),
             pairing: cx.focus_handle(),
             test_lab: cx.focus_handle(),
-            help: cx.focus_handle(),
             about: cx.focus_handle(),
         }
     }
@@ -113,7 +110,6 @@ impl ModalFocus {
             ModalKind::Onboarding => &self.onboarding,
             ModalKind::Pairing => &self.pairing,
             ModalKind::TestLab => &self.test_lab,
-            ModalKind::Help => &self.help,
             ModalKind::About => &self.about,
         }
     }
@@ -237,9 +233,6 @@ pub enum UiMessage {
 pub enum AlertAction {
     StartSession,
     UpdateScrcpy,
-    OpenUrl(String),
-    InstallAppUpdate,
-    CancelAppUpdate,
 }
 
 #[derive(Debug, Clone)]
@@ -279,6 +272,25 @@ impl Default for AlertState {
             progress_detail: None,
         }
     }
+}
+
+/// Inline feedback for an explicit update check in the About modal.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum AppUpdateFeedback {
+    #[default]
+    None,
+    UpToDate,
+    Failed(String),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum AboutFocusTarget {
+    #[default]
+    None,
+    AboutAction,
+    UpdateAction,
+    CancelUpdate,
+    Modal,
 }
 
 pub struct AppView {
@@ -360,6 +372,10 @@ pub struct AppView {
     pub app_update_install_generation: u64,
     pub app_update_cancel: Option<Arc<AtomicBool>>,
     pub is_updating_app: bool,
+    pub app_update_feedback: AppUpdateFeedback,
+    pub app_update_downloaded: u64,
+    pub app_update_total: Option<u64>,
+    pub app_update_install_error: Option<String>,
     pub pending_restart_at: Option<Instant>,
     pub pending_restart_program: Option<PathBuf>,
     pub scrcpy_update_checked: Option<String>,
@@ -374,7 +390,6 @@ pub struct AppView {
     /// open the state's focus handle points to the popup search input instead.
     language_trigger_focus: FocusHandle,
     pub alert: AlertState,
-    pub show_help: bool,
     pub show_about: bool,
     pub show_settings_menu: bool,
     pub test_lab: TestLabUi,
@@ -411,8 +426,12 @@ pub struct AppView {
     pub settings_button_focus: FocusHandle,
     pub modals: ModalFocus,
     pub alert_action_focus: FocusHandle,
-    pub help_action_focus: FocusHandle,
     pub about_action_focus: FocusHandle,
+    pub about_update_action_focus: FocusHandle,
+    pub about_update_cancel_focus: FocusHandle,
+    pub about_update_notes_focus: FocusHandle,
+    pub about_update_notes_scroll: ScrollHandle,
+    about_focus_target: AboutFocusTarget,
     pub onboarding_action_focus: FocusHandle,
     pub active_modal: Option<ModalKind>,
     pub focus_before_modal: Option<FocusHandle>,
@@ -635,8 +654,10 @@ impl AppView {
         let error_boundary_focused = false;
         let modals = ModalFocus::new(cx);
         let alert_action_focus = cx.focus_handle();
-        let help_action_focus = cx.focus_handle();
         let about_action_focus = cx.focus_handle();
+        let about_update_action_focus = cx.focus_handle();
+        let about_update_cancel_focus = cx.focus_handle();
+        let about_update_notes_focus = cx.focus_handle();
         let onboarding_action_focus = cx.focus_handle();
         let combos = Combos::new(window, cx);
         let language_trigger_focus = combos
@@ -729,6 +750,10 @@ impl AppView {
             app_update_install_generation: 0,
             app_update_cancel: None,
             is_updating_app: false,
+            app_update_feedback: AppUpdateFeedback::None,
+            app_update_downloaded: 0,
+            app_update_total: None,
+            app_update_install_error: None,
             pending_restart_at: None,
             pending_restart_program: None,
             scrcpy_update_checked: None,
@@ -741,7 +766,6 @@ impl AppView {
             combos,
             language_trigger_focus,
             alert: AlertState::default(),
-            show_help: false,
             show_about: false,
             show_settings_menu: false,
             test_lab,
@@ -778,8 +802,12 @@ impl AppView {
             settings_button_focus,
             modals,
             alert_action_focus,
-            help_action_focus,
             about_action_focus,
+            about_update_action_focus,
+            about_update_cancel_focus,
+            about_update_notes_focus,
+            about_update_notes_scroll: ScrollHandle::new(),
+            about_focus_target: AboutFocusTarget::None,
             onboarding_action_focus,
             active_modal: None,
             focus_before_modal: None,
@@ -1351,6 +1379,7 @@ impl AppView {
             self.check_scrcpy_update(true, cx);
         }
         if !self.app_update_checking
+            && !self.is_updating_app
             && self.last_update_check.elapsed() >= Duration::from_secs(6 * 60 * 60)
         {
             self.check_app_update(cx, true);
@@ -1494,6 +1523,7 @@ impl AppView {
             self.combos_dirty = false;
         }
         self.sync_modal_focus(window, cx);
+        self.sync_about_focus(window, cx);
         if self.clear_terminal_input {
             self.clear_terminal_input = false;
             self.terminal_input
@@ -1569,13 +1599,11 @@ impl AppView {
 
     pub fn active_modal(&self) -> Option<ModalKind> {
         // Matches overlay render order in views/overlays.rs:
-        // settings, onboarding, pairing, test lab, help, about, alert.
+        // settings, onboarding, pairing, test lab, about, alert.
         if self.alert.open {
             Some(ModalKind::Alert)
         } else if self.show_about {
             Some(ModalKind::About)
-        } else if self.show_help {
-            Some(ModalKind::Help)
         } else if self.test_lab.open {
             Some(ModalKind::TestLab)
         } else if self.pairing_target.is_some() {
@@ -1602,11 +1630,53 @@ impl AppView {
             ModalKind::Alert if self.alert.open && self.alert.progress.is_none() => {
                 Some(&self.alert_action_focus)
             }
-            ModalKind::Help => Some(&self.help_action_focus),
+            ModalKind::About if self.is_updating_app => Some(&self.about_update_cancel_focus),
+            ModalKind::About if self.pending_restart_at.is_some() || self.app_update_checking => {
+                Some(self.modals.handle(ModalKind::About))
+            }
+            ModalKind::About if self.app_update.is_some() => Some(&self.about_update_action_focus),
             ModalKind::About => Some(&self.about_action_focus),
             ModalKind::Onboarding => Some(&self.onboarding_action_focus),
             _ => None,
         }
+    }
+
+    fn desired_about_focus(&self) -> AboutFocusTarget {
+        if !self.show_about {
+            AboutFocusTarget::None
+        } else if self.is_updating_app {
+            AboutFocusTarget::CancelUpdate
+        } else if self.pending_restart_at.is_some() || self.app_update_checking {
+            AboutFocusTarget::Modal
+        } else if self.app_update.is_some() {
+            AboutFocusTarget::UpdateAction
+        } else {
+            AboutFocusTarget::AboutAction
+        }
+    }
+
+    fn sync_about_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.show_about {
+            self.about_focus_target = AboutFocusTarget::None;
+            return;
+        }
+        if self.active_modal() != Some(ModalKind::About) {
+            // Leave the focus transition pending while an alert covers About.
+            return;
+        }
+        let target = self.desired_about_focus();
+        if target == self.about_focus_target {
+            return;
+        }
+        self.about_focus_target = target;
+        let handle = match target {
+            AboutFocusTarget::AboutAction => self.about_action_focus.clone(),
+            AboutFocusTarget::UpdateAction => self.about_update_action_focus.clone(),
+            AboutFocusTarget::CancelUpdate => self.about_update_cancel_focus.clone(),
+            AboutFocusTarget::Modal => self.modals.handle(ModalKind::About).clone(),
+            AboutFocusTarget::None => return,
+        };
+        handle.focus(window, cx);
     }
 
     /// Moves focus into a newly opened modal (with the focus trap container
@@ -1852,8 +1922,8 @@ impl AppView {
 
     // ── Alerts ───────────────────────────────────────────────────────────
     pub fn show_alert(&mut self, title: String, message: String, kind: &str) {
-        // Update-install progress owns the single alert surface until it ends;
-        // keep the latest concurrent alert instead of dropping it.
+        // Queue alerts triggered while an app update installs so they do not
+        // interrupt the inline progress surface; they reappear when it ends.
         if self.is_updating_app {
             self.queued_alert = Some((title, message, kind.to_string()));
             return;
@@ -1907,9 +1977,6 @@ impl AppView {
         match action {
             AlertAction::StartSession => self.perform_start(cx),
             AlertAction::UpdateScrcpy => self.run_update_scrcpy(cx),
-            AlertAction::OpenUrl(url) => self.open_external_link(&url, cx),
-            AlertAction::InstallAppUpdate => self.install_app_update(cx),
-            AlertAction::CancelAppUpdate => self.cancel_app_update(cx),
         }
         cx.notify();
     }
@@ -3528,10 +3595,12 @@ impl AppView {
     }
 
     pub fn check_app_update(&mut self, cx: &mut Context<Self>, silent: bool) {
-        if self.app_update_checking {
+        if self.app_update_checking || self.is_updating_app || self.pending_restart_at.is_some() {
             return;
         }
         self.app_update_checking = true;
+        self.app_update_feedback = AppUpdateFeedback::None;
+        self.app_update_install_error = None;
         self.last_update_check = Instant::now();
         self.app_update_check_generation = self.app_update_check_generation.wrapping_add(1);
         let generation = self.app_update_check_generation;
@@ -3560,10 +3629,15 @@ impl AppView {
             return;
         }
         self.app_update_checking = false;
+        if self.is_updating_app {
+            return;
+        }
         match result {
             Ok(Some(info)) => {
                 let latest = info.latest.clone();
-                self.app_update = Some(info.clone());
+                self.app_update = Some(info);
+                self.app_update_feedback = AppUpdateFeedback::None;
+                self.app_update_install_error = None;
                 if self.last_notified_update.as_deref() != Some(latest.as_str()) {
                     let ctx = NotifyContext {
                         enabled: self.notifications_enabled,
@@ -3583,80 +3657,29 @@ impl AppView {
                         self.last_notified_update = Some(latest);
                     }
                 }
-                if !silent {
-                    self.open_app_update_modal(info);
-                }
             }
             Ok(None) => {
                 self.app_update = None;
-                if !silent {
-                    self.show_alert(
-                        self.tr("alerts.appUpToDateTitle"),
-                        self.trf("alerts.appUpToDateMsg", &[("v", &self.app_version)]),
-                        "info",
-                    );
-                }
+                self.app_update_install_error = None;
+                self.app_update_feedback = if silent {
+                    AppUpdateFeedback::None
+                } else {
+                    AppUpdateFeedback::UpToDate
+                };
             }
             Err(error) => {
                 if !silent {
-                    self.show_alert(
-                        self.tr("alerts.appCheckFailedTitle"),
-                        format!(
-                            "{}\n{}: {}",
-                            self.tr("alerts.appCheckFailedMsg"),
-                            self.tr("alerts.wirelessConsoleLabel"),
-                            error
-                        ),
-                        "warning",
-                    );
+                    self.app_update_feedback = AppUpdateFeedback::Failed(error);
                 }
             }
         }
         cx.notify();
     }
 
-    pub fn open_app_update_modal(&mut self, info: AppUpdate) {
-        if self.is_updating_app {
-            return;
-        }
-        let notes = updater::clean_release_notes(&info.notes);
-        let message = if notes.is_empty() {
-            self.tr("alerts.newAppVersionMsg")
-        } else {
-            notes
-        };
-        let url = info.url.clone();
-        if info.is_installable() {
-            self.alert = AlertState {
-                open: true,
-                title: self.tr("alerts.newAppVersionTitle"),
-                message,
-                kind: "info".into(),
-                action_label: Some(self.tr("alerts.updateInstallBtn")),
-                action: Some(AlertAction::InstallAppUpdate),
-                secondary_label: Some(self.tr("alerts.updateOpenBtn")),
-                secondary_action: Some(AlertAction::OpenUrl(url)),
-                show_cancel: true,
-                cancel_label: Some(self.tr("alerts.appCloseBtn")),
-                ..AlertState::default()
-            };
-        } else {
-            let (action_label, target) = match info.download_url.clone() {
-                Some(download_url) => (self.tr("alerts.updateDownloadBtn"), download_url),
-                None => (self.tr("alerts.updateOpenBtn"), url),
-            };
-            self.alert = AlertState {
-                open: true,
-                title: self.tr("alerts.newAppVersionTitle"),
-                message,
-                kind: "info".into(),
-                action_label: Some(action_label),
-                action: Some(AlertAction::OpenUrl(target)),
-                show_cancel: true,
-                cancel_label: Some(self.tr("alerts.appCloseBtn")),
-                ..AlertState::default()
-            };
-        }
+    /// Opens the About modal; available updates render inline there instead of
+    /// in a separate popup.
+    pub fn open_app_update_view(&mut self) {
+        self.show_about = true;
     }
 
     pub fn install_app_update(&mut self, cx: &mut Context<Self>) {
@@ -3671,22 +3694,17 @@ impl AppView {
             return;
         }
         self.is_updating_app = true;
+        self.show_about = true;
+        self.app_update_check_generation = self.app_update_check_generation.wrapping_add(1);
+        self.app_update_checking = false;
         self.pending_restart_program = None;
+        self.app_update_downloaded = 0;
+        self.app_update_total = None;
+        self.app_update_install_error = None;
         self.app_update_install_generation = self.app_update_install_generation.wrapping_add(1);
         let generation = self.app_update_install_generation;
         let cancel = Arc::new(AtomicBool::new(false));
         self.app_update_cancel = Some(cancel.clone());
-        self.alert = AlertState {
-            open: true,
-            title: self.tr("header.autoDownloading"),
-            message: self.trf("header.autoProgress", &[("p", "0")]),
-            kind: "info".into(),
-            progress: Some(0.0),
-            show_cancel: true,
-            cancel_label: Some(self.tr("common.cancel")),
-            cancel_action: Some(AlertAction::CancelAppUpdate),
-            ..AlertState::default()
-        };
         let tx = self.ui_tx.clone();
         let rt = self.rt.clone();
         rt.spawn(async move {
@@ -3714,8 +3732,9 @@ impl AppView {
         }
         if self.is_updating_app {
             self.is_updating_app = false;
+            self.app_update_downloaded = 0;
+            self.app_update_total = None;
             self.app_update_install_generation = self.app_update_install_generation.wrapping_add(1);
-            self.alert = AlertState::default();
             if let Some((title, message, kind)) = self.queued_alert.take() {
                 self.show_alert(title, message, &kind);
             }
@@ -3730,41 +3749,12 @@ impl AppView {
         generation: u64,
         cx: &mut Context<Self>,
     ) {
-        if generation != self.app_update_install_generation
-            || !self.is_updating_app
-            || !self.alert.open
-        {
+        if generation != self.app_update_install_generation || !self.is_updating_app {
             return;
         }
-        self.alert.kind = "info".into();
-        self.alert.show_cancel = true;
-        self.alert.cancel_action = Some(AlertAction::CancelAppUpdate);
-        self.alert.title = self.tr("header.autoDownloading");
-        match total.filter(|total| *total > 0) {
-            Some(total) => {
-                let percent = ((downloaded as f64 / total as f64) * 100.0).clamp(0.0, 100.0) as u32;
-                self.alert.message =
-                    self.trf("header.autoProgress", &[("p", &percent.to_string())]);
-                self.alert.progress = Some(percent as f32);
-                self.alert.progress_indeterminate = false;
-                self.alert.progress_detail = Some(self.trf(
-                    "header.autoProgressDetail",
-                    &[
-                        ("done", &format!("{:.1}", downloaded as f64 / 1_048_576.0)),
-                        ("total", &format!("{:.1}", total as f64 / 1_048_576.0)),
-                    ],
-                ));
-            }
-            None => {
-                let done = format!("{:.1}", downloaded as f64 / 1_048_576.0);
-                self.alert.message = self.trf("header.autoProgressUnknown", &[("done", &done)]);
-                // Keep a progress slot so the alert still locks modal
-                // interactions, but render the bar as indeterminate.
-                self.alert.progress = Some(0.0);
-                self.alert.progress_indeterminate = true;
-                self.alert.progress_detail = None;
-            }
-        }
+        self.app_update_downloaded = downloaded;
+        self.app_update_total = total;
+        self.app_update_install_error = None;
         cx.notify();
     }
 
@@ -3787,28 +3777,19 @@ impl AppView {
         match result {
             Ok(Some(path)) => {
                 self.pending_restart_program = Some(PathBuf::from(path));
-                self.alert = AlertState {
-                    open: true,
-                    title: self.tr("header.autoInstalled"),
-                    message: self.tr("header.autoRestarting"),
-                    kind: "success".into(),
-                    ..AlertState::default()
-                };
                 self.pending_restart_at = Some(Instant::now() + Duration::from_millis(1200));
+                self.app_update_install_error = None;
             }
             Ok(None) => {
                 self.pending_restart_program = None;
-                if self.alert.progress.is_some() {
-                    self.alert = AlertState::default();
-                }
+                self.app_update_downloaded = 0;
+                self.app_update_total = None;
             }
             Err(error) => {
                 self.pending_restart_program = None;
-                self.show_alert(
-                    self.tr("alerts.updateInstallFailedTitle"),
-                    self.trf("alerts.updateInstallFailedMsg", &[("error", &error)]),
-                    "error",
-                );
+                self.app_update_downloaded = 0;
+                self.app_update_total = None;
+                self.app_update_install_error = Some(error);
             }
         }
         cx.notify();
@@ -3907,7 +3888,7 @@ impl AppView {
         let text = self
             .visible_logs()
             .iter()
-            .map(|entry| format!("[{}] {}", entry.time, entry.text))
+            .map(|entry| format!("[{}] {}", entry.time, redact_diagnostic_text(&entry.text)))
             .collect::<Vec<_>>()
             .join("\n");
         cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -3917,7 +3898,10 @@ impl AppView {
     }
 
     pub fn copy_log_line(&mut self, time: &str, text: &str, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(format!("[{time}] {text}")));
+        cx.write_to_clipboard(ClipboardItem::new_string(format!(
+            "[{time}] {}",
+            redact_diagnostic_text(text)
+        )));
         self.log_copied = true;
         self.log_copied_at = Some(Instant::now());
         cx.notify();
@@ -4070,15 +4054,12 @@ impl AppView {
             return true;
         }
         // Route Escape in the same stacking order as `active_modal()` and
-        // the overlay renderer: about, help, test lab, pairing, onboarding.
+        // the overlay renderer: about, test lab, pairing, onboarding.
         if self.show_about && key == "escape" {
-            self.show_about = false;
-            cx.notify();
-            return true;
-        }
-        if self.show_help && key == "escape" {
-            self.show_help = false;
-            cx.notify();
+            if !self.is_updating_app && self.pending_restart_at.is_none() {
+                self.show_about = false;
+                cx.notify();
+            }
             return true;
         }
         if self.test_lab.open && key == "escape" {
@@ -4753,22 +4734,27 @@ pub fn device_groups(
 }
 
 pub fn unique_unconnected_mdns(mdns: &[MdnsDevice], connected: &[String]) -> Vec<MdnsDevice> {
-    let mut by_host: Vec<MdnsDevice> = Vec::new();
+    let mut order: Vec<String> = Vec::new();
+    let mut by_host: HashMap<String, MdnsDevice> = HashMap::new();
     for dev in mdns {
         let key = mdns_host_ip(&dev.address);
         let dev_is_pairing = dev.service.contains("_adb-tls-pairing");
-        match by_host.iter_mut().find(|d| mdns_host_ip(&d.address) == key) {
+        match by_host.get_mut(&key) {
             Some(existing) => {
                 let existing_is_pairing = existing.service.contains("_adb-tls-pairing");
                 if dev_is_pairing && !existing_is_pairing {
                     *existing = dev.clone();
                 }
             }
-            None => by_host.push(dev.clone()),
+            None => {
+                order.push(key.clone());
+                by_host.insert(key, dev.clone());
+            }
         }
     }
-    by_host
+    order
         .into_iter()
+        .filter_map(|key| by_host.remove(&key))
         .filter(|dev| !is_mdns_device_connected(dev, connected))
         .collect()
 }

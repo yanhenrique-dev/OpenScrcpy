@@ -246,7 +246,7 @@ pub async fn probe_device_capabilities(
         "-s",
         &device,
         "shell",
-        "getprop ro.build.version.sdk; getprop ro.build.version.release",
+        "echo sdk=$(getprop ro.build.version.sdk); echo release=$(getprop ro.build.version.release)",
     ]);
     if let Ok(output) = output_with_timeout(props, Duration::from_secs(5)).await
         && output.status.success()

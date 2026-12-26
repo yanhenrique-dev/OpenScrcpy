@@ -163,9 +163,21 @@ pub fn resolve_window_pos_to_persist(
     last
 }
 
-/// Only windowed mirror sessions have a persisted window position.
+/// True for mirror sessions that forward only OTG/UHID input and no video or
+/// audio stream. They must not gate on audio support or persist a window.
+pub fn is_pure_hid_mirror(config: &ScrcpyConfig) -> bool {
+    config.session_mode == "mirror"
+        && config.otg_pure.unwrap_or(false)
+        && (config.hid_keyboard.unwrap_or(false) || config.hid_mouse.unwrap_or(false))
+}
+
+/// Only windowed mirror sessions with position memory enabled have a persisted
+/// window position.
 pub fn tracks_window_position(config: &ScrcpyConfig) -> bool {
-    config.session_mode == "mirror" && !config.fullscreen.unwrap_or(false)
+    config.session_mode == "mirror"
+        && !config.fullscreen.unwrap_or(false)
+        && config.remember_window_position.unwrap_or(true)
+        && !is_pure_hid_mirror(config)
 }
 
 pub fn session_mode_label(mode: &str) -> &'static str {
@@ -201,7 +213,13 @@ pub fn android_supports_audio(sdk: u32) -> bool {
 /// microphone bridge is audio-only, so it always does even when the persisted
 /// mirror-oriented `audio_enabled` toggle is false.
 pub fn session_audio_enabled(config: &ScrcpyConfig) -> bool {
-    config.session_mode == "mic" || config.audio_enabled.unwrap_or(true)
+    if config.session_mode == "mic" {
+        return true;
+    }
+    if is_pure_hid_mirror(config) {
+        return false;
+    }
+    config.audio_enabled.unwrap_or(true)
 }
 
 /// Codec selection that drives automatic fallback.
@@ -749,7 +767,7 @@ pub fn build_scrcpy_args(
             if let Some(zoom) = config.camera_zoom
                 && zoom > 1.005
             {
-                args.push(format!("--camera-zoom={:.1}", zoom));
+                args.push(format!("--camera-zoom={zoom}"));
             }
         } else if config.session_mode == "desktop" {
             let w = config.vd_width.unwrap_or(1920);
@@ -1521,6 +1539,17 @@ mod tests {
     }
 
     #[test]
+    fn camera_zoom_preserves_sub_tenth_values() {
+        let mut config = base_config("camera");
+        config.camera_zoom = Some(1.04);
+        let args = build_scrcpy_args(&config, None, None);
+        assert!(args.contains(&"--camera-zoom=1.04".to_string()));
+        config.camera_zoom = Some(1.25);
+        let args = build_scrcpy_args(&config, None, None);
+        assert!(args.contains(&"--camera-zoom=1.25".to_string()));
+    }
+
+    #[test]
     fn window_position_args_and_tracking() {
         let mut config = base_config("mirror");
         config.window_x = Some(100);
@@ -1551,6 +1580,14 @@ mod tests {
         let mut fullscreen = base_config("mirror");
         fullscreen.fullscreen = Some(true);
         assert!(!tracks_window_position(&fullscreen));
+        let mut no_memory = base_config("mirror");
+        no_memory.remember_window_position = Some(false);
+        assert!(!tracks_window_position(&no_memory));
+        let mut pure_hid = base_config("mirror");
+        pure_hid.otg_pure = Some(true);
+        pure_hid.hid_keyboard = Some(true);
+        assert!(!tracks_window_position(&pure_hid));
+        assert!(!session_audio_enabled(&pure_hid));
         for mode in ["camera", "desktop", "mic"] {
             assert!(!tracks_window_position(&base_config(mode)));
         }

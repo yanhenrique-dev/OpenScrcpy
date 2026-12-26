@@ -175,24 +175,43 @@ pub fn parse_adb_devices(output: &str) -> DeviceListResult {
     result
 }
 
-/// Parses `adb mdns services` output into unique discovery records.
+const MAX_MDNS_SERVICES: usize = 64;
+const MAX_MDNS_FIELD_CHARS: usize = 256;
+
+/// Parses `adb mdns services` output into bounded unique discovery records.
 pub fn parse_mdns_services(output: &str) -> Vec<MdnsDevice> {
     let mut services = Vec::new();
     let mut seen = HashSet::new();
     for line in output.lines().skip(1) {
+        if services.len() >= MAX_MDNS_SERVICES {
+            break;
+        }
         let parts: Vec<&str> = line.split('\t').collect();
         if parts.len() < 3 {
             continue;
         }
-        let name = parts[0].trim();
-        let service = parts[1].trim();
-        let address = parts[2].trim();
-        let key = format!("{}|{}|{}", name, service, address);
+        let clean = |value: &str| -> Option<String> {
+            let trimmed = value.trim();
+            if trimmed.is_empty()
+                || trimmed.chars().count() > MAX_MDNS_FIELD_CHARS
+                || trimmed.chars().any(char::is_control)
+            {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        };
+        let (Some(name), Some(service), Some(address)) =
+            (clean(parts[0]), clean(parts[1]), clean(parts[2]))
+        else {
+            continue;
+        };
+        let key = format!("{name}|{service}|{address}");
         if seen.insert(key) {
             services.push(MdnsDevice {
-                name: name.to_string(),
-                service: service.to_string(),
-                address: address.to_string(),
+                name,
+                service,
+                address,
             });
         }
     }
@@ -367,6 +386,26 @@ mod tests {
         assert_eq!(services.len(), 2);
         assert_eq!(services[0].name, "adb-Phone");
         assert_eq!(services[1].address, "192.168.0.5:37099");
+    }
+
+    #[test]
+    fn mdns_parser_caps_entries_and_field_sizes() {
+        let mut output = String::from("List of discovered mdns services\n");
+        for index in 0..100 {
+            output.push_str(&format!(
+                "adb-{index}\t_adb-tls-connect._tcp\t192.168.0.{}:5555\n",
+                index % 250
+            ));
+        }
+        assert_eq!(parse_mdns_services(&output).len(), MAX_MDNS_SERVICES);
+
+        let long = "x".repeat(MAX_MDNS_FIELD_CHARS + 1);
+        let output = format!(
+            "List\n{long}\t_adb-tls-connect._tcp\t192.168.0.5:5555\nok\t_adb-tls-connect._tcp\t192.168.0.6:5555\n"
+        );
+        let parsed = parse_mdns_services(&output);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].name, "ok");
     }
 
     #[test]

@@ -90,13 +90,34 @@ pub fn init_install_dir(app_data_dir: Option<PathBuf>) -> PathBuf {
     let portable = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|p| p.to_path_buf()))
-        .filter(|dir| is_writable(dir))
+        .filter(|dir| is_private_user_dir(dir) && is_writable(dir))
         .map(|dir| dir.join("scrcpy-bin"));
     let chosen = portable
         .or_else(|| app_data_dir.map(|dir| dir.join("scrcpy-bin")))
         .unwrap_or_else(|| unique_private_temp_dir().join("scrcpy-bin"));
-    let _ = INSTALL_DIR.set(chosen.clone());
-    chosen
+    INSTALL_DIR.get_or_init(|| chosen).clone()
+}
+
+/// True when `dir` is a real directory owned by the current user and not
+/// writable by group/other users. Used to keep portable binaries from being
+/// planted by another local user in shared locations such as `/tmp`.
+#[cfg(unix)]
+pub fn is_private_user_dir(dir: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(metadata) = std::fs::symlink_metadata(dir) else {
+        return false;
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return false;
+    }
+    let uid = unsafe { libc::getuid() };
+    metadata.uid() == uid && metadata.mode() & 0o022 == 0
+}
+
+#[cfg(not(unix))]
+pub fn is_private_user_dir(dir: &Path) -> bool {
+    std::fs::symlink_metadata(dir)
+        .is_ok_and(|metadata| !metadata.file_type().is_symlink() && metadata.is_dir())
 }
 
 /// Creates a private per-process directory in the temporary folder instead of

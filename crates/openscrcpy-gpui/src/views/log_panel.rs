@@ -321,7 +321,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 div()
                     .text_size(px(12.))
                     .font_weight(FontWeight::BOLD)
-                    .text_color(t.accent_text)
+                    .text_color(t.log_info)
                     .child("$"),
             )
             .child(

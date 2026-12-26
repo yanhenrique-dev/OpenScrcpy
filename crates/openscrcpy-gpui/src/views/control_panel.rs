@@ -141,7 +141,9 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                     .line_height(px(16.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text_base)
-                    .child(view.tr("controlPanel.engineConfiguration")),
+                    .child(crate::widgets::accessible_text(
+                        view.tr("controlPanel.engineConfiguration"),
+                    )),
             )
             .child(badges.flex_wrap()),
     );

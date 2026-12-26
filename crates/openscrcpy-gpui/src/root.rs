@@ -185,7 +185,9 @@ impl AppView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text_base)
                     .text_center()
-                    .child(self.tr("errorBoundary.title")),
+                    .child(crate::widgets::accessible_text(
+                        self.tr("errorBoundary.title"),
+                    )),
             )
             .child(
                 div()
@@ -193,7 +195,9 @@ impl AppView {
                     .line_height(px(16.))
                     .text_color(t.text_muted)
                     .text_center()
-                    .child(self.tr("errorBoundary.subtitle")),
+                    .child(crate::widgets::accessible_text(
+                        self.tr("errorBoundary.subtitle"),
+                    )),
             )
             .child(
                 Alert::error("error-boundary-error", error_text.clone())
@@ -233,15 +237,12 @@ impl AppView {
                     .text_size(px(11.))
                     .text_color(t.text_muted)
                     .text_center()
-                    .child(status.clone()),
+                    .child(crate::widgets::accessible_text(status.clone())),
             );
         }
-        card = card.child(
-            div()
-                .text_size(px(11.))
-                .text_color(t.text_muted)
-                .child(self.tr("errorBoundary.recoveryEngine")),
-        );
+        card = card.child(div().text_size(px(11.)).text_color(t.text_muted).child(
+            crate::widgets::accessible_text(self.tr("errorBoundary.recoveryEngine")),
+        ));
         div()
             .id("error-boundary-root")
             .size_full()

@@ -82,11 +82,10 @@ pub fn join_fragments(parts: &[String]) -> String {
                 | '”'
                 | '’'
         );
-        let cjk_tight = out
-            .chars()
-            .last()
-            .is_some_and(|last| is_cjk(last) && is_cjk(first));
-        if !out.is_empty() && !no_space_before && !cjk_tight {
+        let last = out.chars().last();
+        let cjk_tight = last.is_some_and(|last| is_cjk(last) && is_cjk(first));
+        let elision_tight = last.is_some_and(|last| matches!(last, '\'' | '’'));
+        if !out.is_empty() && !no_space_before && !cjk_tight && !elision_tight {
             out.push(' ');
         }
         out.push_str(part);
@@ -475,6 +474,13 @@ mod tests {
         assert_eq!(
             join_fragments(&["Select the folder".into(), "scrcpy".into(), ".".into()]),
             "Select the folder scrcpy."
+        );
+        assert_eq!(
+            join_fragments(&[
+                "Essayez de l'exécuter en tant qu'".into(),
+                "Administrateur".into()
+            ]),
+            "Essayez de l'exécuter en tant qu'Administrateur"
         );
     }
 }

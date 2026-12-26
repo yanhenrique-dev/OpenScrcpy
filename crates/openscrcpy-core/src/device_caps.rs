@@ -173,8 +173,7 @@ impl DeviceCapabilities {
     }
 }
 
-/// Parses the output of:
-/// `adb shell "getprop ro.build.version.sdk; getprop ro.build.version.release"`.
+/// Parses labeled or positional output from the SDK/release `getprop` probe.
 pub fn parse_android_props(output: &str) -> (Option<u32>, Option<String>) {
     let lines: Vec<&str> = output
         .lines()

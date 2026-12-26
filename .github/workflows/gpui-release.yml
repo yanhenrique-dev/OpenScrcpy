@@ -70,6 +70,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: "1.100.0"
           components: clippy, rustfmt
 
       - name: Verify tag matches workspace version
@@ -107,8 +108,8 @@ jobs:
 
       - name: Lint and test workspace
         run: |
-          cargo clippy --workspace --all-targets -- -D warnings
-          cargo test --workspace
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo test --locked --workspace
 
       - name: Install minisign
         run: |
@@ -166,6 +167,8 @@ jobs:
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: "1.100.0"
 
       - name: Verify tag matches workspace version
         run: |
@@ -219,6 +222,8 @@ jobs:
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: "1.100.0"
 
       - name: Verify tag matches workspace version
         shell: bash
@@ -319,14 +324,24 @@ jobs:
           fi
           VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           NOTES="docs/RELEASE_NOTES_${VERSION}.md"
+          LATEST_TAG=$(git tag -l 'v*' | sort -V | tail -1)
+          if [ "$LATEST_TAG" = "$RELEASE_TAG" ]; then
+            LATEST_FLAG="--latest=true"
+          else
+            LATEST_FLAG="--latest=false"
+          fi
           if [ -f "$NOTES" ]; then
             gh release create "$RELEASE_TAG" dist/* \
               --repo "$GITHUB_REPOSITORY" \
+              --verify-tag \
+              "$LATEST_FLAG" \
               --title "OpenScrcpy ${RELEASE_TAG}" \
               --notes-file "$NOTES"
           else
             gh release create "$RELEASE_TAG" dist/* \
               --repo "$GITHUB_REPOSITORY" \
+              --verify-tag \
+              "$LATEST_FLAG" \
               --title "OpenScrcpy ${RELEASE_TAG}" \
               --generate-notes
           fi

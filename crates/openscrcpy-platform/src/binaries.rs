@@ -48,15 +48,19 @@ pub fn get_binary_path(name: &str, custom_folder: Option<String>) -> String {
     if let Ok(exe_path) = std::env::current_exe()
         && let Some(exe_dir) = exe_path.parent()
     {
-        let local_bin = exe_dir.join("scrcpy-bin").join(&binary_filename);
-        if is_file(&local_bin) {
+        let local_dir = exe_dir.join("scrcpy-bin");
+        let local_bin = local_dir.join(&binary_filename);
+        if download::is_private_user_dir(exe_dir)
+            && download::is_private_user_dir(&local_dir)
+            && is_trusted_binary(&local_bin)
+        {
             return local_bin.to_string_lossy().to_string();
         }
     }
 
     if let Some(dir) = download::install_dir() {
         let installed = dir.join(&binary_filename);
-        if is_file(&installed) {
+        if download::is_private_user_dir(dir) && is_trusted_binary(&installed) {
             return installed.to_string_lossy().to_string();
         }
     }
@@ -66,6 +70,24 @@ pub fn get_binary_path(name: &str, custom_folder: Option<String>) -> String {
 
 fn is_file(path: &Path) -> bool {
     path.exists() && path.is_file()
+}
+
+#[cfg(unix)]
+fn is_trusted_binary(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if metadata.file_type().is_symlink() || !metadata.file_type().is_file() {
+        return false;
+    }
+    metadata.uid() == unsafe { libc::getuid() }
+}
+
+#[cfg(not(unix))]
+fn is_trusted_binary(path: &Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .is_ok_and(|metadata| !metadata.file_type().is_symlink() && metadata.file_type().is_file())
 }
 
 pub async fn check_scrcpy(custom_path: Option<String>) -> DownloadStatus {
@@ -219,9 +241,14 @@ pub fn save_report(state: &ScrcpyState, content: String, name: String) -> Result
         )
     })?;
     let path = state.paths.download_dir.join(&safe_name);
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = options
         .open(&path)
         .map_err(|e| format!("Could not create report {}: {e}", path.display()))?;
     file.write_all(content.as_bytes())
@@ -457,7 +484,8 @@ pub async fn download_scrcpy(state: &ScrcpyState) -> Result<(), String> {
                                 continue;
                             };
                             let expected_suffix = format!("/{}", name);
-                            if is_expected_asset_name(name, extension)
+                            if crate::http::is_trusted_github_url(url)
+                                && is_expected_asset_name(name, extension)
                                 && url.starts_with(
                                     "https://github.com/Genymobile/scrcpy/releases/download/",
                                 )
@@ -680,17 +708,20 @@ pub async fn download_scrcpy(state: &ScrcpyState) -> Result<(), String> {
     .map_err(|error| format!("Binary extraction task failed: {error}"))??;
 
     let _swap_guard = state.binary_swap.lock().await;
-    let sessions_active = !state
-        .sessions
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .is_empty();
-    let start_pending = !state
-        .starting_devices
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .is_empty();
-    if sessions_active || start_pending {
+    // Canonical lock order: starting_devices -> sessions -> stopping_devices.
+    let busy = {
+        let starting = state
+            .starting_devices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let stopping = state
+            .stopping_devices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        !starting.is_empty() || !sessions.is_empty() || !stopping.is_empty()
+    };
+    if busy {
         return Err("Stop all mirror sessions before updating the scrcpy core".to_string());
     }
 

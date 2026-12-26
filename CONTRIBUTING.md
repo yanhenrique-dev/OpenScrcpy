@@ -26,7 +26,7 @@ sudo apt-get install -y \
   libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xkb-dev \
   libx11-dev libvulkan-dev \
   libayatana-appindicator3-dev libasound2-dev \
-  curl file desktop-file-utils libfuse2
+  curl
 ```
 
 ### Run it
@@ -46,7 +46,7 @@ cargo build --release --locked -p openscrcpy-gpui
 Packaging scripts (they write into `dist/`):
 
 ```bash
-bash scripts/package-appimage.sh   # Linux AppImage (curl, file, desktop-file-utils, libfuse2)
+bash scripts/package-appimage.sh   # Linux AppImage (curl for pinned appimagetool/runtime)
 bash scripts/package-macos.sh      # macOS universal .app/.zip/.dmg (macOS + Xcode CLT)
 bash scripts/package-windows.sh    # Windows .zip + NSIS installer (Git Bash + NSIS)
 ```
@@ -59,9 +59,10 @@ Run the same gates as CI:
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
 cargo build --release --locked -p openscrcpy-gpui
+cargo audit --file Cargo.lock   # requires cargo-audit 0.23.0
 ```
 
 ### What each check covers
@@ -70,7 +71,8 @@ cargo build --release --locked -p openscrcpy-gpui
 | --- | --- | --- |
 | Rust formatting | `cargo fmt --all -- --check` | workspace-wide |
 | Rust lints | `cargo clippy --workspace --all-targets -- -D warnings` | warnings are errors |
-| Rust tests | `cargo test --workspace` | core + platform (fake adb/scrcpy integration) + GPUI headless tests |
+| Rust tests | `cargo test --locked --workspace` | core + platform (fake adb/scrcpy integration) + GPUI headless tests |
+| Dependency audit | `cargo audit --file Cargo.lock` | advisories from the RustSec database |
 | Release build | `cargo build --release --locked -p openscrcpy-gpui` | verifies packaged binary compilation |
 
 ## Code conventions

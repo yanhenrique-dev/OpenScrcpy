@@ -146,6 +146,50 @@ fn restore_target(previous: &str) -> &str {
     }
 }
 
+fn run_pactl_sync_output(args: &[&str], timeout: Duration) -> Option<std::process::Output> {
+    use std::io::Read as _;
+    let mut child = std::process::Command::new("pactl")
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let mut stdout = child.stdout.take()?;
+    let mut stderr = child.stderr.take()?;
+    let out_reader = std::thread::spawn(move || {
+        let mut buffer = Vec::new();
+        let _ = stdout.read_to_end(&mut buffer);
+        buffer
+    });
+    let err_reader = std::thread::spawn(move || {
+        let mut buffer = Vec::new();
+        let _ = stderr.read_to_end(&mut buffer);
+        buffer
+    });
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let stdout = out_reader.join().unwrap_or_default();
+                let stderr = err_reader.join().unwrap_or_default();
+                return Some(std::process::Output {
+                    status,
+                    stdout,
+                    stderr,
+                });
+            }
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
 fn run_pactl_sync(args: &[&str], timeout: Duration) -> Option<bool> {
     let mut child = std::process::Command::new("pactl")
         .args(args)
@@ -239,10 +283,7 @@ pub fn restore_default_source_sync(state: &ScrcpyState) {
     let Some(previous) = previous else {
         return;
     };
-    let current = std::process::Command::new("pactl")
-        .args(["get-default-source"])
-        .output()
-        .ok()
+    let current = run_pactl_sync_output(&["get-default-source"], Duration::from_secs(2))
         .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string());
     if current.as_deref() == Some(MIC_SINK_MONITOR) {
         let _ = run_pactl_sync(
@@ -382,10 +423,9 @@ pub async fn release_mic_sink(state: &ScrcpyState) {
 /// Synchronous sink teardown for process exit.
 pub fn teardown_mic_sink(state: &ScrcpyState) {
     state.mic_sink_users.store(0, Ordering::Relaxed);
-    let Ok(modules) = std::process::Command::new("pactl")
-        .args(["list", "short", "modules"])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+    let Some(modules) =
+        run_pactl_sync_output(&["list", "short", "modules"], Duration::from_secs(2))
+            .map(|out| String::from_utf8_lossy(&out.stdout).to_string())
     else {
         return;
     };

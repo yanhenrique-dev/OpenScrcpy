@@ -36,9 +36,13 @@ tag, otherwise the release job fails on the first platform.
    - **Secrets and variables > Actions**: add the secrets listed below.
    - **Security**: enable **Private vulnerability reporting** so
      [SECURITY.md](../SECURITY.md) works as written.
-   - **Branches**: protect `main` (require the `Pull Request CI` checks, no
-     force pushes). The release workflow trusts the tag, so the tag should
-     only be created from a commit that passed CI.
+   - **Branches**: protect `main` and require the branch checks
+     `verify (ubuntu-22.04)`, `verify (windows-latest)`,
+     `verify (macos-latest)` and `build-check` from `Pull Request CI`, with no
+     force pushes or deletions. `GPUI CI` adds packaging smokes on all three
+     operating systems (Linux packaging changes must also pass it). The release
+     workflow trusts the tag, so the tag should only be created from a commit
+     that passed CI.
    - Add a short description, the website field and topics
      (`android`, `adb`, `scrcpy`, `screen-mirroring`, `desktop-app`, `rust`,
      `gpui`, `linux`, `macos`, `windows`).
@@ -120,7 +124,7 @@ merging that PR validates that the branch suffix matches the version in
    `Cargo.lock` (the three `openscrcpy-*` packages):
 
    ```bash
-   VERSION=2.6.3
+   VERSION=2.7.3
    sed -i "s/^version = \"[^\"]*\"/version = \"$VERSION\"/" Cargo.toml
    for pkg in openscrcpy-core openscrcpy-gpui openscrcpy-platform; do
      sed -i "/^name = \"$pkg\"$/ { n; s/^version = \".*\"/version = \"$VERSION\"/ }" Cargo.lock
@@ -131,9 +135,10 @@ merging that PR validates that the branch suffix matches the version in
 
    ```bash
    cargo fmt --all -- --check
-   cargo clippy --workspace --all-targets -- -D warnings
-   cargo test --workspace
+   cargo clippy --locked --workspace --all-targets -- -D warnings
+   cargo test --locked --workspace
    cargo build --release --locked -p openscrcpy-gpui
+   cargo audit --file Cargo.lock
    ```
 
 3. Commit the bump and push it to `main`:
