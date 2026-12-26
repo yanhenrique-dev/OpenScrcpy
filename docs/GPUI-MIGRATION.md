@@ -47,9 +47,9 @@ docs/GPUI-COMPONENT-AUDIT.md component-by-component audit and refinements
 
 Validated in the Rust 1.100.0 toolchain on Linux:
 
-- `cargo test --workspace`: **287 tests passing**
+- `cargo test --workspace`: **288 tests passing**
   (159 core + 62 platform [50 unit + 1 device_tools + 7 mock-binary sessions +
-  4 wireless connect] + 66 GPUI UI/unit tests).
+  4 wireless connect] + 67 GPUI UI/unit tests).
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 - `cargo check -p openscrcpy-gpui` (without test-support) and
   `cargo build -p openscrcpy-gpui`: compile cleanly.

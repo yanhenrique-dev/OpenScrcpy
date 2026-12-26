@@ -160,6 +160,7 @@ impl ComboBinding {
 /// All combobox states. The fields are public so views can pass each state to
 /// the shared `combo_row`/`combo_select` widgets.
 pub struct Combos {
+    pub language: ComboBinding,
     pub resolution: ComboBinding,
     pub codec: ComboBinding,
     pub fps: ComboBinding,
@@ -178,6 +179,7 @@ pub struct Combos {
 impl Combos {
     pub fn new(window: &mut Window, cx: &mut Context<AppView>) -> Self {
         Self {
+            language: ComboBinding::new(window, cx),
             resolution: ComboBinding::new(window, cx),
             codec: ComboBinding::new(window, cx),
             fps: ComboBinding::new(window, cx),

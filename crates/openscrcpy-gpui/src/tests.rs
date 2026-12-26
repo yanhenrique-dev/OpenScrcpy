@@ -298,8 +298,19 @@ fn switches_and_settings_language_work(cx: &mut TestAppContext) {
         window.click("settings-btn", cx);
         window.render_frame(cx);
         assert!(window.try_find("settings-menu").is_some());
-        window.click("lang-pt-BR", cx);
-        assert_eq!(view.read(cx).i18n.locale(), Locale::PtBr);
+        window.click("language-select", cx);
+        window.render_frame(cx);
+        let combo_id = view.read(cx).combos.language.state.entity_id();
+        assert_eq!(
+            window.find(("multi-combo-box", combo_id)).expanded(),
+            Some(true)
+        );
+    })
+    .unwrap();
+    cx.simulate_input(handle, "pt-BR");
+    cx.simulate_keystrokes(handle, "enter");
+    assert_eq!(cx.update(|cx| view.read(cx).i18n.locale()), Locale::PtBr);
+    cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("settings-menu").is_some());
         assert_eq!(
@@ -1259,6 +1270,118 @@ fn original_theme_palette_is_preserved(cx: &mut TestAppContext) {
         assert_eq!(cx.theme().colors.input, dark.border_base);
         assert_eq!(cx.theme().colors.link, dark.accent_text);
         assert_eq!(cx.theme().colors.info, dark.status_info);
+    });
+}
+
+#[gpui_kit::test]
+fn semantic_button_colors_meet_wcag_aa_contrast(cx: &mut TestAppContext) {
+    use gpui_kit::component::ActiveTheme as _;
+
+    fn relative_luminance(color: gpui_kit::Hsla) -> f32 {
+        let rgb = color.to_rgb();
+        let linear = |channel: f32| {
+            if channel <= 0.04045 {
+                channel / 12.92
+            } else {
+                ((channel + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(rgb.r) + 0.7152 * linear(rgb.g) + 0.0722 * linear(rgb.b)
+    }
+    fn contrast(a: gpui_kit::Hsla, b: gpui_kit::Hsla) -> f32 {
+        let (lighter, darker) = {
+            let (la, lb) = (relative_luminance(a), relative_luminance(b));
+            if la >= lb { (la, lb) } else { (lb, la) }
+        };
+        (lighter + 0.05) / (darker + 0.05)
+    }
+
+    let (_handle, _view) = test_view(cx);
+    cx.update(|cx| {
+        for mode in [ColorMode::Dark, ColorMode::Light] {
+            crate::theme::apply_color_mode(mode, cx);
+            let colors = cx.theme().colors;
+            let variants = [
+                (
+                    "danger",
+                    colors.button_danger,
+                    colors.button_danger_foreground,
+                ),
+                (
+                    "danger hover",
+                    colors.button_danger_hover,
+                    colors.button_danger_foreground,
+                ),
+                (
+                    "danger active",
+                    colors.button_danger_active,
+                    colors.button_danger_foreground,
+                ),
+                (
+                    "success",
+                    colors.button_success,
+                    colors.button_success_foreground,
+                ),
+                (
+                    "success hover",
+                    colors.button_success_hover,
+                    colors.button_success_foreground,
+                ),
+                (
+                    "success active",
+                    colors.button_success_active,
+                    colors.button_success_foreground,
+                ),
+                (
+                    "warning",
+                    colors.button_warning,
+                    colors.button_warning_foreground,
+                ),
+                (
+                    "warning hover",
+                    colors.button_warning_hover,
+                    colors.button_warning_foreground,
+                ),
+                (
+                    "warning active",
+                    colors.button_warning_active,
+                    colors.button_warning_foreground,
+                ),
+                ("info", colors.button_info, colors.button_info_foreground),
+                (
+                    "info hover",
+                    colors.button_info_hover,
+                    colors.button_info_foreground,
+                ),
+                (
+                    "info active",
+                    colors.button_info_active,
+                    colors.button_info_foreground,
+                ),
+                (
+                    "primary",
+                    colors.button_primary,
+                    colors.button_primary_foreground,
+                ),
+                (
+                    "primary hover",
+                    colors.button_primary_hover,
+                    colors.button_primary_foreground,
+                ),
+                (
+                    "primary active",
+                    colors.button_primary_active,
+                    colors.button_primary_foreground,
+                ),
+            ];
+            for (name, background, foreground) in variants {
+                let ratio = contrast(background, foreground);
+                assert!(
+                    ratio >= 4.5,
+                    "{mode:?} {name} button contrast {ratio:.2} is below WCAG AA"
+                );
+            }
+        }
     });
 }
 
@@ -2259,6 +2382,10 @@ fn log_filter_limits_visible_lines_and_per_line_copy_updates_state(cx: &mut Test
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("log-filter-input").is_some());
+        // Per-line copy is revealed on hover; move the pointer to the row
+        // before activating it.
+        window.hover(("log-line-row", copied_id), cx);
+        window.render_frame(cx);
         window.click(("log-copy-line", copied_id), cx);
         window.render_frame(cx);
         assert!(view.read(cx).log_copied);

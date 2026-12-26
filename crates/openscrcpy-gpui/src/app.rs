@@ -842,6 +842,33 @@ impl AppView {
             ));
         }
 
+        // ── Language combobox subscription ───────────────────────────────
+        {
+            let state = view.combos.language.state.clone();
+            let state_for_close = state.clone();
+            view._subs.push(cx.subscribe_in(
+                &state,
+                window,
+                move |this, _, event: &ComboboxEvent<SearchableVec<SelectChoice>>, window, cx| {
+                    match event {
+                        ComboboxEvent::Change(values) => {
+                            if let Some(value) = values.first()
+                                && let Some(locale) = Locale::parse_code(value)
+                                && this.i18n.locale() != locale
+                            {
+                                this.set_locale(locale, window, cx);
+                            }
+                        }
+                        ComboboxEvent::Confirm(_) => {
+                            state_for_close.update(cx, |combo, cx| {
+                                combo.set_query("", window, cx);
+                            });
+                        }
+                    }
+                },
+            ));
+        }
+
         // ── Subscriptions ────────────────────────────────────────────────
         let subs = &mut view._subs;
         subs.push(cx.subscribe_in(
@@ -1366,6 +1393,7 @@ impl AppView {
     /// Keeps each config combobox's options and selected value in sync with
     /// the current locale, config and dynamic lists (cameras/render drivers).
     fn sync_combos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_language_combo(window, cx);
         for field in SelectField::ALL {
             let stored = combos::value_for(self, field);
             let mut options = combos::options_for(self, field);
@@ -1423,6 +1451,30 @@ impl AppView {
             });
             self.combos.binding_mut(field).set_signature(signature);
         }
+    }
+
+    fn sync_language_combo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.i18n.locale().code().to_string();
+        let options = self.available_locales();
+        let labels = options
+            .iter()
+            .map(|(_, label)| label.as_str())
+            .collect::<Vec<_>>()
+            .join("\u{1f}");
+        let signature = format!("{current}|{labels}");
+        if self.combos.language.signature() == signature {
+            return;
+        }
+        let choices: Vec<SelectChoice> = options
+            .into_iter()
+            .map(|(locale, label)| SelectChoice::new(locale.code(), label))
+            .collect();
+        let state = self.combos.language.state.clone();
+        state.update(cx, |combo, cx| {
+            combo.set_items(SearchableVec::new(choices), window, cx);
+            combo.set_selected_values(std::slice::from_ref(&current), window, cx);
+        });
+        self.combos.language.set_signature(signature);
     }
 
     pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {

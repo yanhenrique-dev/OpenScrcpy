@@ -259,6 +259,9 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             let copy_text = entry.text.clone();
             entries = entries.child(
                 div()
+                    .id(("log-line-row", entry.id))
+                    .test_support()
+                    .group("log-line")
                     .flex_row_dir(cx)
                     .items_start()
                     .gap_2()
@@ -285,6 +288,12 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                             .ghost()
                             .compact()
                             .icon(IconName::Copy)
+                            .text_color(t.log_muted)
+                            // Keep the console clean: the action only appears
+                            // when the row is hovered or the button is focused.
+                            .opacity(0.)
+                            .group_hover("log-line", |style| style.opacity(1.))
+                            .focus(|style| style.opacity(1.))
                             .tooltip(copy_label.clone())
                             .accessibility_label(format!("{} — {}", copy_label, entry.time))
                             .on_click(cx.listener(move |this, _, _, cx| {
