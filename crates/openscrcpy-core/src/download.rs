@@ -101,22 +101,23 @@ pub fn init_install_dir(app_data_dir: Option<PathBuf>) -> PathBuf {
 /// True when `dir` is a real directory owned by the current user and not
 /// writable by group/other users. Used to keep portable binaries from being
 /// planted by another local user in shared locations such as `/tmp`.
+#[cfg(unix)]
 pub fn is_private_user_dir(dir: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
     let Ok(metadata) = std::fs::symlink_metadata(dir) else {
         return false;
     };
     if metadata.file_type().is_symlink() || !metadata.is_dir() {
         return false;
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let uid = unsafe { libc::getuid() };
-        if metadata.uid() != uid || metadata.mode() & 0o022 != 0 {
-            return false;
-        }
-    }
-    true
+    let uid = unsafe { libc::getuid() };
+    metadata.uid() == uid && metadata.mode() & 0o022 == 0
+}
+
+#[cfg(not(unix))]
+pub fn is_private_user_dir(dir: &Path) -> bool {
+    std::fs::symlink_metadata(dir)
+        .is_ok_and(|metadata| !metadata.file_type().is_symlink() && metadata.is_dir())
 }
 
 /// Creates a private per-process directory in the temporary folder instead of

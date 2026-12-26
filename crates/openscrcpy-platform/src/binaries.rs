@@ -72,21 +72,22 @@ fn is_file(path: &Path) -> bool {
     path.exists() && path.is_file()
 }
 
+#[cfg(unix)]
 fn is_trusted_binary(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
     let Ok(metadata) = std::fs::symlink_metadata(path) else {
         return false;
     };
     if metadata.file_type().is_symlink() || !metadata.file_type().is_file() {
         return false;
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if metadata.uid() != unsafe { libc::getuid() } {
-            return false;
-        }
-    }
-    true
+    metadata.uid() == unsafe { libc::getuid() }
+}
+
+#[cfg(not(unix))]
+fn is_trusted_binary(path: &Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .is_ok_and(|metadata| !metadata.file_type().is_symlink() && metadata.file_type().is_file())
 }
 
 pub async fn check_scrcpy(custom_path: Option<String>) -> DownloadStatus {
