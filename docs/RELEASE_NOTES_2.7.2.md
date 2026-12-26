@@ -77,9 +77,9 @@ updates manually from this page.
 
 - Rust 1.100.0: `cargo fmt --all -- --check`
 - Rust 1.100.0: `cargo clippy --locked --workspace --all-targets -- -D warnings`
-- Rust 1.100.0: `cargo test --locked --workspace` — **304 tests** (163 core +
+- Rust 1.100.0: `cargo test --locked --workspace` — **305 tests** (163 core +
   68 platform [56 unit + 1 device-tools + 7 mock-binary + 4 wireless-connect] +
-  73 GPUI)
+  74 GPUI)
 - `cargo build --release --locked -p openscrcpy-gpui`
 - `cargo check --locked -p openscrcpy-core -p openscrcpy-platform --target x86_64-pc-windows-gnu`
 - CI matrix: Linux, Windows and macOS

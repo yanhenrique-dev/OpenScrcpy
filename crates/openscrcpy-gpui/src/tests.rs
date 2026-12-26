@@ -1981,6 +1981,58 @@ fn about_update_install_error_renders_as_status_and_restores_actions(cx: &mut Te
 }
 
 #[gpui_kit::test]
+fn about_update_focus_waits_while_an_alert_is_on_top(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    let update = openscrcpy_platform::updater::AppUpdate {
+        latest: "9.9.9".into(),
+        notes: String::new(),
+        url: "https://github.com/yanhenrique-dev/OpenScrcpy/releases/tag/v9.9.9".into(),
+        download_url: Some(
+            "https://github.com/yanhenrique-dev/OpenScrcpy/releases/download/v9.9.9/OpenScrcpy_9.9.9_amd64.AppImage"
+                .into(),
+        ),
+        signature: Some("c2ln".into()),
+        asset_name: Some("OpenScrcpy_9.9.9_amd64.AppImage".into()),
+    };
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.open_app_update_view();
+            view.app_update = Some(update);
+            view.alert = AlertState {
+                open: true,
+                title: "Attention".into(),
+                message: "Message".into(),
+                kind: "info".into(),
+                action_label: Some("OK".into()),
+                ..AlertState::default()
+            };
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            view.read(cx).alert_action_focus.is_focused(window),
+            "the alert keeps keyboard focus while it covers About"
+        );
+        assert!(
+            !view.read(cx).about_update_action_focus.is_focused(window),
+            "About must not steal focus from the alert"
+        );
+        view.update(cx, |view, cx| {
+            view.close_alert();
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(
+            view.read(cx).about_update_action_focus.is_focused(window),
+            "focus returns to the About update action after the alert closes"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn alerts_stack_above_other_modals_and_own_escape(cx: &mut TestAppContext) {
     use crate::app::ModalKind;
 

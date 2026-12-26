@@ -70,11 +70,9 @@ fn tray_icon_file() -> Option<PathBuf> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let fallback = std::env::temp_dir().join(format!(
-        "openscrcpy-tray-{}-{}.png",
-        std::process::id(),
-        nanos
-    ));
+    let fallback = std::env::temp_dir()
+        .join(format!("openscrcpy-{}-{nanos}", std::process::id()))
+        .join("tray.png");
     if write_private_png(&fallback) {
         Some(fallback)
     } else {

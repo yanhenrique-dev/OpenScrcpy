@@ -1656,6 +1656,14 @@ impl AppView {
     }
 
     fn sync_about_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.show_about {
+            self.about_focus_target = AboutFocusTarget::None;
+            return;
+        }
+        if self.active_modal() != Some(ModalKind::About) {
+            // Leave the focus transition pending while an alert covers About.
+            return;
+        }
         let target = self.desired_about_focus();
         if target == self.about_focus_target {
             return;
