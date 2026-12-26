@@ -32,7 +32,7 @@ fn hash_path(path: &Path) -> u64 {
 }
 
 #[cfg(unix)]
-fn ensure_private_dir(path: &Path) -> bool {
+pub(crate) fn ensure_private_dir(path: &Path) -> bool {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 
     if path.as_os_str().is_empty() {
@@ -58,7 +58,7 @@ fn ensure_private_dir(path: &Path) -> bool {
 }
 
 #[cfg(not(unix))]
-fn ensure_private_dir(path: &Path) -> bool {
+pub(crate) fn ensure_private_dir(path: &Path) -> bool {
     std::fs::create_dir_all(path).is_ok()
 }
 
@@ -172,22 +172,31 @@ pub struct AlreadyRunning;
 mod unix {
     use super::*;
     use std::io::{Read, Write};
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt};
     use std::os::unix::net::{UnixListener, UnixStream};
 
     pub(super) fn socket_path(dir: &Path) -> PathBuf {
         let candidate = dir.join("openscrcpy.sock");
         // Unix domain socket paths are limited to ~104 bytes on macOS; keep
-        // long XDG/temp directories from silently failing to bind.
+        // long XDG/temp directories from silently failing to bind. The
+        // fallback lives in a private per-user directory, never in shared /tmp.
         if candidate.as_os_str().len() > 90 {
-            std::env::temp_dir().join(format!("openscrcpy-{:016x}.sock", hash_path(&candidate)))
-        } else {
-            candidate
+            let uid = unsafe { libc::getuid() };
+            let private = std::env::temp_dir().join(format!("openscrcpy-{uid}"));
+            if ensure_private_dir(&private) {
+                return private.join(format!("{:016x}.sock", hash_path(&candidate)));
+            }
         }
+        candidate
     }
 
     pub(super) fn signal_primary(dir: &Path) {
         let path = socket_path(dir);
+        if let Ok(meta) = std::fs::symlink_metadata(&path)
+            && (meta.file_type().is_symlink() || meta.uid() != unsafe { libc::getuid() })
+        {
+            return;
+        }
         let Ok(mut stream) = UnixStream::connect(&path) else {
             return;
         };
@@ -206,7 +215,8 @@ mod unix {
         let _ = std::fs::remove_file(&path);
         let listener = match UnixListener::bind(&path) {
             Ok(listener) => listener,
-            Err(_) => {
+            Err(error) => {
+                eprintln!("OpenScrcpy: could not bind the single-instance socket: {error}");
                 return Ok(SingleInstance {
                     activated: Arc::new(AtomicBool::new(false)),
                     _lock_file: lock_file,

@@ -44,7 +44,9 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                 .line_height(px(16.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t.text_muted)
-                .child(view.tr("sidebar.deviceHub")),
+                .child(crate::widgets::accessible_text(
+                    view.tr("sidebar.deviceHub"),
+                )),
         );
     let refresh_label = if view.is_refreshing {
         view.tr("sidebar.syncing")
@@ -100,7 +102,9 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
                             .with_variant(EmptyMediaVariant::Icon)
                             .child(Icon::new(IconName::Smartphone)),
                     )
-                    .title(EmptyTitle::new().child(view.tr("sidebar.noDevicesDetected"))),
+                    .title(EmptyTitle::new().child(crate::widgets::accessible_text(
+                        view.tr("sidebar.noDevicesDetected"),
+                    ))),
             ),
         );
     } else {
@@ -142,7 +146,7 @@ pub fn render(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
             let mut row = row
                 .id(("device-select", index))
                 .test_support()
-                .role(Role::Button)
+                .role(Role::ListBoxOption)
                 .aria_label(row_label)
                 .aria_selected(is_selected)
                 .cursor_pointer()

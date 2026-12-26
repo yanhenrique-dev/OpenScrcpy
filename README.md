@@ -42,7 +42,7 @@
 - **Background and notifications** — minimize to the system tray on Linux, keep sessions alive, and receive native notifications for device events, session endings and updates.
 - **Test Lab** — header flask button with ADB developer tools for the active device: display/accessibility toggles, font and display scaling, radios, navigation keys, ASCII text input, deep links, screenshots, emulator console actions (network profiles, rotation, GPS, battery/charging, fingerprint, call/SMS, snapshots) and a TalkBack/48 dp accessibility audit with copyable report.
 - **Eight locales with RTL support** — English, Português (Brasil), Français, Русский, 简体中文, 繁體中文, Bahasa Indonesia, and العربية.
-- **Classic compact GPUI interface** — keyboard shortcuts, focus-trapped modals, accessible controls and a settings popover for theme, engine, language, help and about.
+- **Classic compact GPUI interface** — keyboard shortcuts, focus-trapped modals, accessible controls and a settings popover for theme, engine, language and about, with inline update status and downloads inside About.
 
 ---
 
@@ -99,7 +99,7 @@ macOS: open the `.dmg`, drag **OpenScrcpy** to Applications, and allow it in **S
 
 Windows: run `OpenScrcpy_<version>_windows-x64-setup.exe` (per-user install with Start Menu/Desktop shortcuts) or extract the portable `.zip` and run `openscrcpy.exe`. If SmartScreen warns, choose **More info → Run anyway**.
 
-The updater checks GitHub releases on launch and every 6 hours (and from **About → Check for Updates**) without overlapping requests. On Linux it downloads the signed AppImage with throttled progress and a Cancel action, verifies the version-bound Minisign signature and atomically replaces the AppImage before restarting automatically. On macOS and Windows the update dialog links directly to the matching `.dmg`/installer/`.zip` asset for manual installation.
+The updater checks GitHub releases on launch and every 6 hours (and from **About → Check for Updates**) without overlapping requests. On Linux it downloads the signed AppImage with throttled progress and a Cancel action, verifies the version-bound Minisign signature and atomically replaces the AppImage before restarting automatically. On macOS and Windows the inline update card in **About** links directly to the matching `.dmg`/installer/`.zip` asset for manual installation.
 
 ### Build from source
 
@@ -115,7 +115,7 @@ sudo apt-get install -y \
   libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xkb-dev \
   libx11-dev libvulkan-dev \
   libayatana-appindicator3-dev libasound2-dev \
-  curl file desktop-file-utils libfuse2
+  curl
 ```
 
 Build and run the active native GPUI app:
@@ -134,7 +134,7 @@ cargo build --release --locked -p openscrcpy-gpui
 Packaging scripts (they write into `dist/`):
 
 ```bash
-# Linux AppImage (requires curl, file, desktop-file-utils and libfuse2)
+# Linux AppImage (requires curl to fetch checksum-pinned appimagetool/runtime)
 bash scripts/package-appimage.sh
 # macOS universal .app/.zip/.dmg (requires macOS with Xcode command line tools; builds its own slices)
 bash scripts/package-macos.sh

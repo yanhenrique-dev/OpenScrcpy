@@ -181,6 +181,28 @@ fn log_for_current_generation(
     });
 }
 
+/// Emits the terminal session payloads for a replacement start that was
+/// cancelled after the previous session had already been removed/suppressed.
+/// Without them the UI stays stuck on "running" with no registry handle left.
+fn emit_cancelled_replacement(state: &ScrcpyState, device: &str) {
+    let generation = {
+        let mut generations = state
+            .session_generations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        bump_session_generation(&mut generations, device)
+    };
+    with_current_session_generation(state, device, generation, || {
+        state.events.audio_status(device, "off");
+        if let Some(status) =
+            status_from_payload(session_end_payload(device, SessionEndReason::Stopped))
+        {
+            state.events.status(status);
+        }
+        state.events.log("[SYSTEM] Session start cancelled.");
+    });
+}
+
 fn release_starting_device(state: &ScrcpyState, device: &str, token: &Arc<AtomicBool>) {
     let mut starting = state
         .starting_devices
@@ -217,6 +239,12 @@ fn try_register_session(
     }
     let mut sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
     if sessions.contains_key(device) {
+        if starting
+            .get(device)
+            .is_some_and(|current| Arc::ptr_eq(current, token))
+        {
+            starting.remove(device);
+        }
         return false;
     }
     sessions.insert(device.to_string(), handle);
@@ -695,7 +723,7 @@ async fn respawn_session_child(
         child: mut new_child,
         audio_state: new_state,
         startup: new_startup,
-        readers: new_readers,
+        readers: mut new_readers,
     } = match spawned {
         Ok(spawned) => spawned,
         Err(error) => {
@@ -713,6 +741,9 @@ async fn respawn_session_child(
         retry_gate_outcome(retry_gate(ctx.state, ctx.device, ctx.generation, stop_rx))
     {
         let _ = window::terminate_child(&mut new_child, Duration::from_secs(2)).await;
+        for reader in new_readers.drain(..) {
+            reader.abort();
+        }
         return Err(outcome);
     }
 
@@ -1039,6 +1070,14 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
         let mut sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
         let existing = sessions.remove(&config.device);
         if let Some(handle) = &existing {
+            // Keep canonical lock order (sessions -> generations ->
+            // stopping_devices) so the old monitor never observes its
+            // superseded generation as current between removal and bump.
+            let mut generations = state
+                .session_generations
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            bump_session_generation(&mut generations, &config.device);
             let mut stopping = state
                 .stopping_devices
                 .lock()
@@ -1051,7 +1090,6 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
                     done: Arc::clone(&handle.done),
                 },
             );
-            let _ = handle;
         }
         existing
     };
@@ -1060,16 +1098,6 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
         state
             .events
             .log("[SYSTEM] Replacing the previous session for this device.");
-        // Supersede the old generation before asking it to stop, so a slow
-        // monitor cannot keep publishing events or spawn an audio retry while
-        // the replacement is being prepared.
-        {
-            let mut generations = state
-                .session_generations
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            bump_session_generation(&mut generations, &config.device);
-        }
         let pid = existing.pid.load(Ordering::Relaxed);
         let captured_position = if existing.track_position && pid != 0 {
             capture_window_pos_async(pid).await
@@ -1113,7 +1141,7 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
 
     if start_is_cancelled(&start_token) {
         if replacement_pending {
-            state.events.log("[SYSTEM] Session start cancelled.");
+            emit_cancelled_replacement(state, &config.device);
         }
         release_starting_device(state, &config.device, &start_token);
         return Ok(());
@@ -1132,7 +1160,7 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
     }
     if start_is_cancelled(&start_token) {
         if replacement_pending {
-            state.events.log("[SYSTEM] Session start cancelled.");
+            emit_cancelled_replacement(state, &config.device);
         }
         release_starting_device(state, &config.device, &start_token);
         return Ok(());
@@ -1182,7 +1210,7 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
             mic::release_mic_sink(state).await;
         }
         if replacement_pending {
-            state.events.log("[SYSTEM] Session start cancelled.");
+            emit_cancelled_replacement(state, &config.device);
         }
         release_starting_device(state, &config.device, &start_token);
         return Ok(());
@@ -1226,11 +1254,7 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
             }
             if start_is_cancelled(&start_token) {
                 if replacement_pending {
-                    emit_start_failure_payloads(
-                        state,
-                        &config.device,
-                        "The replacement session was cancelled.",
-                    );
+                    emit_cancelled_replacement(state, &config.device);
                 }
                 release_starting_device(state, &config.device, &start_token);
                 return Ok(());
@@ -1260,6 +1284,7 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
         window_samples: Arc::clone(&window_samples),
     };
     if !try_register_session(state, &config.device, &start_token, handle) {
+        let cancelled = start_is_cancelled(&start_token);
         let _ = window::terminate_child(&mut child, Duration::from_secs(2)).await;
         #[cfg(target_os = "linux")]
         if uses_mic_default_source {
@@ -1269,15 +1294,17 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
         if uses_mic_sink {
             mic::release_mic_sink(state).await;
         }
-        if replacement_pending {
-            state.events.log("[SYSTEM] Session start cancelled.");
+        if replacement_pending && cancelled {
+            emit_cancelled_replacement(state, &config.device);
+        } else if cancelled {
+            log_for_current_generation(
+                state,
+                &config.device,
+                session_generation,
+                "[SYSTEM] Session start cancelled.",
+            );
         }
-        log_for_current_generation(
-            state,
-            &config.device,
-            session_generation,
-            "[SYSTEM] Session start cancelled.",
-        );
+        release_starting_device(state, &config.device, &start_token);
         return Ok(());
     }
     #[cfg(target_os = "linux")]
@@ -1544,7 +1571,13 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
                     success,
                 } => {
                     for reader in runtime.readers.drain(..) {
-                        let _ = timeout(Duration::from_millis(500), reader).await;
+                        let mut reader = reader;
+                        if timeout(Duration::from_millis(500), &mut reader)
+                            .await
+                            .is_err()
+                        {
+                            reader.abort();
+                        }
                     }
                     match stop_rx.try_recv() {
                         Ok(request) => {
@@ -1815,24 +1848,30 @@ pub async fn run_scrcpy(state: &Arc<ScrcpyState>, mut config: ScrcpyConfig) -> R
         let _final_pid = runtime.pid.swap(0, Ordering::Relaxed);
         #[cfg(target_os = "linux")]
         let final_tracked_pid = runtime.tracked_pid.take();
-        #[cfg(target_os = "linux")]
-        if uses_mic_default_source {
-            mic::release_default_mic_source(&state_mon).await;
-        }
-        #[cfg(target_os = "linux")]
-        if uses_mic_sink {
-            mic::release_mic_sink(&state_mon).await;
-        }
+        remove_stopping_if_matches(&state_mon, &device_mon, session_generation);
+        // Broadcast: stop_scrcpy, a pending restart and a replacement can all
+        // wait for the same stopping marker. Release the marker before slow
+        // audio cleanup so a slow PulseAudio/PipeWire daemon cannot turn a
+        // stopped process into a false stop/replacement timeout.
+        session_done.notify_waiters();
         #[cfg(target_os = "linux")]
         if let Some(pid) = final_tracked_pid {
             drop(tokio::task::spawn_blocking(move || {
                 kwin::stop_tracking(pid);
             }));
         }
-        remove_stopping_if_matches(&state_mon, &device_mon, session_generation);
-        // Broadcast: stop_scrcpy, a pending restart and a replacement can all
-        // wait for the same stopping marker.
-        session_done.notify_waiters();
+        #[cfg(target_os = "linux")]
+        if uses_mic_default_source || uses_mic_sink {
+            let cleanup_state = Arc::clone(&state_mon);
+            tokio::spawn(async move {
+                if uses_mic_default_source {
+                    mic::release_default_mic_source(&cleanup_state).await;
+                }
+                if uses_mic_sink {
+                    mic::release_mic_sink(&cleanup_state).await;
+                }
+            });
+        }
     });
 
     Ok(())
@@ -1846,6 +1885,14 @@ enum AttemptOutcome {
 pub async fn stop_scrcpy(state: &ScrcpyState, device: &str) -> Result<(), String> {
     let handle = cancel_start_and_take_session(state, device);
     let Some(handle) = handle else {
+        if state
+            .stopping_devices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(device)
+        {
+            return wait_for_stopping_device(state, device).await;
+        }
         return Ok(());
     };
     let generation = handle.generation;
@@ -1908,7 +1955,13 @@ pub fn teardown_sessions(state: &ScrcpyState) {
         {
             let pid = handle.pid.load(Ordering::Relaxed);
             if handle.track_position && pid != 0 {
-                kwin::stop_tracking(pid);
+                // Never let a stuck D-Bus/KWin call block app shutdown.
+                let (done, wait) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    kwin::stop_tracking(pid);
+                    let _ = done.send(());
+                });
+                let _ = wait.recv_timeout(Duration::from_secs(1));
             }
         }
         let _ = handle.stop.send(StopRequest { position: None });
@@ -2049,6 +2102,117 @@ mod tests {
         config.device = "-s".to_string();
         assert!(run_scrcpy(&state, config).await.is_err());
         assert!(state.starting_devices.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn duplicate_registration_releases_starting_token() {
+        let state = empty_state();
+        let token = Arc::new(AtomicBool::new(false));
+        state
+            .starting_devices
+            .lock()
+            .unwrap()
+            .insert("device1".to_string(), token.clone());
+        let (stop, _rx) = oneshot::channel();
+        state.sessions.lock().unwrap().insert(
+            "device1".to_string(),
+            SessionHandle {
+                generation: 1,
+                track_position: false,
+                pid: Arc::new(AtomicU32::new(0)),
+                stop,
+                done: Arc::new(Notify::new()),
+                window_samples: Arc::new(std::sync::Mutex::new(WindowPositionSamples::default())),
+            },
+        );
+        let (stop2, _rx2) = oneshot::channel();
+        let handle = SessionHandle {
+            generation: 2,
+            track_position: false,
+            pid: Arc::new(AtomicU32::new(0)),
+            stop: stop2,
+            done: Arc::new(Notify::new()),
+            window_samples: Arc::new(std::sync::Mutex::new(WindowPositionSamples::default())),
+        };
+        assert!(!try_register_session(&state, "device1", &token, handle));
+        assert!(
+            state
+                .starting_devices
+                .lock()
+                .unwrap()
+                .get("device1")
+                .is_none(),
+            "duplicate registration must not leak the starting token"
+        );
+    }
+
+    #[test]
+    fn cancelled_replacement_emits_terminal_status_and_audio_off() {
+        let state = empty_state();
+        let mut rx = state.events.subscribe();
+        emit_cancelled_replacement(&state, "device1");
+        let mut status_off = false;
+        let mut audio_off = false;
+        let mut cancelled_log = false;
+        while let Ok(event) = rx.try_recv() {
+            match event {
+                AppEvent::Status(status) => {
+                    if status.device.as_deref() == Some("device1") && status.running == Some(false)
+                    {
+                        status_off = true;
+                    }
+                }
+                AppEvent::AudioStatus { device, status } => {
+                    if device == "device1" && status == "off" {
+                        audio_off = true;
+                    }
+                }
+                AppEvent::Log(line) if line == "[SYSTEM] Session start cancelled." => {
+                    cancelled_log = true;
+                }
+                _ => {}
+            }
+        }
+        assert!(
+            status_off,
+            "cancelled replacement must publish running=false"
+        );
+        assert!(audio_off, "cancelled replacement must publish audio off");
+        assert!(
+            cancelled_log,
+            "cancelled replacement must log the cancellation"
+        );
+    }
+
+    #[tokio::test]
+    async fn stop_scrcpy_waits_for_an_existing_stopping_marker() {
+        let state = Arc::new(empty_state());
+        let done = Arc::new(Notify::new());
+        state.stopping_devices.lock().unwrap().insert(
+            "device1".to_string(),
+            StoppingSession {
+                generation: 1,
+                pid: Arc::new(AtomicU32::new(0)),
+                done: Arc::clone(&done),
+            },
+        );
+        let notifier_state = Arc::clone(&state);
+        let notifier_done = Arc::clone(&done);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            remove_stopping_if_matches(&notifier_state, "device1", 1);
+            notifier_done.notify_waiters();
+        });
+        let started = std::time::Instant::now();
+        assert!(stop_scrcpy(&state, "device1").await.is_ok());
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(
+            !state
+                .stopping_devices
+                .lock()
+                .unwrap()
+                .contains_key("device1")
+        );
     }
 
     #[tokio::test]

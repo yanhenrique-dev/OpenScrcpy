@@ -366,7 +366,7 @@ mod tests {
     fn every_locale_covers_every_english_key() {
         let mut english_leaves = std::collections::BTreeMap::new();
         flatten_leaves(english(), "", &mut english_leaves);
-        assert!(english_leaves.len() > 300);
+        assert!(english_leaves.len() >= 500);
 
         for locale in Locale::ALL {
             // Check the raw JSON, not the deep-merged view, so a missing or
@@ -383,6 +383,17 @@ mod tests {
                 assert!(
                     !localized.trim().is_empty(),
                     "{} has an empty {key}",
+                    locale.code()
+                );
+                let open_isolates = localized
+                    .chars()
+                    .filter(|c| matches!(*c, '\u{2066}' | '\u{2067}' | '\u{2068}'))
+                    .count();
+                let close_isolates = localized.chars().filter(|c| *c == '\u{2069}').count();
+                assert_eq!(
+                    open_isolates,
+                    close_isolates,
+                    "{} has unbalanced bidi isolates in {key}",
                     locale.code()
                 );
                 assert_eq!(

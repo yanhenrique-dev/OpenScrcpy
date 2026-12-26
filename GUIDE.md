@@ -1,4 +1,4 @@
-# 📖 OpenScrcpy 2.6 - User Guide
+# 📖 OpenScrcpy 2.7 - User Guide
 
 This guide provides everything you need to know to get started with OpenScrcpy, from initial setup to advanced feature usage.
 
@@ -78,7 +78,7 @@ You must enable **Developer Options** and **USB Debugging** on your phone for Op
 Click the **gear icon in the top-right corner** of the window to open the settings popover:
 
 - **Color mode** — choose Light, Dark, or System; the switch applies immediately.
-- **Scrcpy engine** — see whether the engine is ready, click **Install Core** to download verified `scrcpy`/`adb` builds, click **Select Folder** to choose a custom folder, reset the path, or open setup help and About/update controls.
+- **Scrcpy engine** — see whether the engine is ready, click **Install Core** to download verified `scrcpy`/`adb` builds, click **Select Folder** to choose a custom folder, reset the path, or open About/update controls.
 - **Language** — choose one of the eight bundled locales (English, Português (Brasil), Français, Русский, 简体中文, 繁體中文, Bahasa Indonesia, العربية). The interface updates immediately; Arabic switches the layout to right-to-left.
 
 ---

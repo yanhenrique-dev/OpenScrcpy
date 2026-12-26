@@ -60,7 +60,7 @@ fn base64_to_string(row: &str) -> Result<String, String> {
 }
 
 fn trusted_release_asset_url(url: &str) -> bool {
-    url.starts_with(RELEASE_ASSET_PREFIX)
+    crate::http::is_trusted_github_url(url) && url.starts_with(RELEASE_ASSET_PREFIX)
 }
 
 fn asset_name_and_url(asset: &serde_json::Value) -> Option<(String, String)> {
@@ -276,7 +276,9 @@ pub async fn check_app_update(current_version: &str) -> Result<Option<AppUpdate>
     let notes = json["body"].as_str().unwrap_or("").to_string();
     let url = json["html_url"]
         .as_str()
-        .filter(|url| url.starts_with(RELEASES_PAGE_PREFIX))
+        .filter(|url| {
+            crate::http::is_trusted_github_url(url) && url.starts_with(RELEASES_PAGE_PREFIX)
+        })
         .map(str::to_string)
         .unwrap_or_else(|| RELEASES_LATEST_URL.to_string());
     let assets = json["assets"].as_array().cloned().unwrap_or_default();
@@ -829,7 +831,16 @@ pub fn clean_release_notes(notes: &str) -> String {
                     .strip_prefix(|c: char| c.is_whitespace())
                     .unwrap_or(after);
             }
-            strip_markdown_links(rest)
+            let normalized = rest.trim_start();
+            let rest = if let Some(after) = normalized
+                .strip_prefix("* ")
+                .or_else(|| normalized.strip_prefix("+ "))
+            {
+                format!("- {after}")
+            } else {
+                rest.to_string()
+            };
+            strip_markdown_links(&rest)
                 .replace(['*', '`'], "")
                 .trim()
                 .to_string()
@@ -839,7 +850,12 @@ pub fn clean_release_notes(notes: &str) -> String {
             let lower = line.to_lowercase();
             let whats_changed = lower == "what's changed" || lower == "whats changed";
             let horizontal_rule = line.chars().all(|c| c == '-' || c == '_');
-            !whats_changed && !horizontal_rule && !lower.starts_with("full changelog:")
+            let table_row =
+                line.starts_with('|') && line.ends_with('|') && line.matches('|').count() >= 2;
+            !whats_changed
+                && !horizontal_rule
+                && !table_row
+                && !lower.starts_with("full changelog:")
         })
         .collect();
     let joined = stripped.join("\n");
@@ -850,6 +866,56 @@ pub fn clean_release_notes(notes: &str) -> String {
         String::new()
     } else {
         trimmed.to_string()
+    }
+}
+
+/// Returns a compact preview of release notes for the in-app update card.
+/// When the notes contain a Highlights section, only that section is kept and
+/// Markdown download tables are dropped; otherwise the cleaned notes are used.
+pub fn clean_release_highlights(notes: &str) -> String {
+    let mut section = String::new();
+    let mut section_level = None;
+    for line in notes.lines() {
+        let trimmed = line.trim();
+        let hash_count = trimmed.chars().take_while(|c| *c == '#').count();
+        if hash_count > 0 && hash_count <= 6 {
+            let title = trimmed[hash_count..]
+                .trim()
+                .trim_end_matches(':')
+                .trim()
+                .to_lowercase()
+                .replace('\u{2019}', "'");
+            if let Some(level) = section_level {
+                if hash_count <= level {
+                    break;
+                }
+            } else if matches!(
+                title.as_str(),
+                "highlights"
+                    | "destaques"
+                    | "novidades"
+                    | "what's new"
+                    | "nouveautés"
+                    | "neuerungen"
+            ) {
+                section_level = Some(hash_count);
+                continue;
+            }
+        }
+        if section_level.is_some() {
+            section.push_str(line);
+            section.push('\n');
+        }
+    }
+    let cleaned = if section.trim().is_empty() {
+        clean_release_notes(notes)
+    } else {
+        clean_release_notes(&section)
+    };
+    if cleaned.trim().is_empty() {
+        clean_release_notes(notes)
+    } else {
+        cleaned
     }
 }
 
@@ -872,6 +938,33 @@ mod tests {
             clean_release_notes("see the assets below for the release"),
             ""
         );
+    }
+
+    #[test]
+    fn cleans_release_notes_drops_markdown_tables_and_builds_highlight_preview() {
+        let notes = "## OpenScrcpy 2.7.1\n\nSummary line\n\n### Downloads\n\n| Platform | Assets |\n| --- | --- |\n| Linux | AppImage |\n\n### Highlights\n\n- **First** item\n  - nested detail\n- Second item\n\n### Validation\n\n- tests passed\n";
+        assert_eq!(
+            clean_release_notes(notes),
+            "OpenScrcpy 2.7.1\nSummary line\nDownloads\nHighlights\n- First item\n- nested detail\n- Second item\nValidation\n- tests passed"
+        );
+        assert_eq!(
+            clean_release_highlights(notes),
+            "- First item\n- nested detail\n- Second item"
+        );
+    }
+
+    #[test]
+    fn normalizes_markdown_bullets_and_falls_back_for_empty_highlights() {
+        assert_eq!(
+            clean_release_notes("* **Fix** audio\n+ Add tests\n1. Numbered"),
+            "- Fix audio\n- Add tests\n1. Numbered"
+        );
+        let table_only = "## Release\n\n### Highlights\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n";
+        assert_eq!(clean_release_highlights(table_only), "Release\nHighlights");
+        let curly = "## Release\n\n### What’s New\n\n* Item";
+        assert_eq!(clean_release_highlights(curly), "- Item");
+        let french = "## Sortie\n\n### Nouveautés\n\n- Élément";
+        assert_eq!(clean_release_highlights(french), "- Élément");
     }
 
     #[test]

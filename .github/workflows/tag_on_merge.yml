@@ -9,7 +9,7 @@ on:
 jobs:
   tag:
     # Only run when a version-bump PR is merged (not just closed)
-    if: github.event.pull_request.merged == true && startsWith(github.event.pull_request.head.ref, 'chore/version-bump-v')
+    if: github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.event.pull_request.head.ref, 'chore/version-bump-v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -28,7 +28,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
           fetch-depth: 0
-          token: ${{ secrets.RELEASE_TOKEN }}
+          persist-credentials: false
 
       - name: Validate bump branch and get version from Cargo.toml
         env:
@@ -38,6 +38,12 @@ jobs:
           BRANCH="$HEAD_REF"
           if ! printf '%s' "$BRANCH" | grep -Eq '^chore/version-bump-v[0-9]+\.[0-9]+\.[0-9]+$'; then
             echo "::error::unexpected bump branch name: $BRANCH"
+            exit 1
+          fi
+          CHANGED=$(git diff --name-only HEAD^1 HEAD | sort)
+          if [ "$CHANGED" != "$(printf 'Cargo.lock\nCargo.toml')" ]; then
+            echo "::error::version-bump PR must only change Cargo.toml and Cargo.lock"
+            printf '%s\n' "$CHANGED"
             exit 1
           fi
           EXPECTED="${BRANCH#chore/version-bump-v}"
@@ -61,6 +67,8 @@ jobs:
       - name: Create and Push Tag
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          VERSION: ${{ env.VERSION }}
         run: |
-          git tag "v${{ env.VERSION }}" HEAD
-          git push origin "v${{ env.VERSION }}"
+          set -euo pipefail
+          git tag -a "v${VERSION}" -m "OpenScrcpy ${VERSION}" HEAD
+          git push "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "v${VERSION}"

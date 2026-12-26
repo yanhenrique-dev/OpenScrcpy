@@ -48,7 +48,7 @@ impl Capabilities {
     }
 
     pub fn supports_audio_source(&self, source: &str) -> bool {
-        !self.reliable || self.audio_sources.contains(source)
+        !self.reliable || self.audio_sources.is_empty() || self.audio_sources.contains(source)
     }
 
     pub fn supports_audio_codec(&self, codec: &str) -> bool {
@@ -353,6 +353,13 @@ mod tests {
         let (kept, skipped) = filter_args(args, &caps);
         assert_eq!(kept, vec!["--new-display=100x200"]);
         assert!(skipped.is_empty());
+    }
+
+    #[test]
+    fn empty_audio_source_set_stays_permissive() {
+        let caps = Capabilities::for_test(&["audio-source"], &[]);
+        assert!(caps.supports_audio_source("playback"));
+        assert!(caps.supports_audio_source("mic"));
     }
 
     #[test]

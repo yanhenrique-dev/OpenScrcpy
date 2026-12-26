@@ -808,7 +808,7 @@ pub fn render(
                     .text_size(px(12.))
                     .line_height(px(16.))
                     .text_color(t.text_secondary)
-                    .child(target),
+                    .child(crate::widgets::accessible_text(target)),
             );
         if emulator {
             target_row = target_row.child(status_tag(
@@ -1111,7 +1111,7 @@ fn scale_control(
                         .text_size(px(13.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(t.text_base)
-                        .child(value),
+                        .child(crate::widgets::accessible_text(value)),
                 )
                 .child(
                     Button::new(ElementId::Name(format!("test-lab-{id_prefix}-inc").into()))

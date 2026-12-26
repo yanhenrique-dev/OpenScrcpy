@@ -1,4 +1,4 @@
-//! Overlays: alert host, onboarding, pairing, settings popover, help and about
+//! Overlays: alert host, onboarding, pairing, settings popover and about
 //! modals.
 
 use gpui_kit::assets::IconName;
@@ -13,13 +13,14 @@ use gpui_kit::component::{Sizable as _, Size as ComponentSize};
 use gpui_kit::*;
 use openscrcpy_core::ColorMode;
 
-use crate::app::{AppView, ModalKind};
+use crate::app::{AppUpdateFeedback, AppView, ModalKind};
 use crate::theme::Tokens;
 use crate::theme_switch::ThemeSwitch;
 use crate::views::header::localized_status_message;
 use crate::views::sidebar::render_pairing_modal;
 use crate::views::test_lab;
 use crate::widgets::{caption_text, combo_select, join_fragments, label_text, modal_title};
+use openscrcpy_platform::updater::clean_release_highlights;
 
 fn color_mode_key(mode: ColorMode) -> &'static str {
     match mode {
@@ -55,7 +56,6 @@ where
         ModalKind::Onboarding => "onboarding-panel",
         ModalKind::Pairing => "pairing-panel",
         ModalKind::TestLab => "test-lab-panel",
-        ModalKind::Help => "help-panel",
         ModalKind::About => "about-panel",
     };
     panel
@@ -113,7 +113,6 @@ pub fn render(view: &AppView, t: &Tokens, _window: &mut Window, cx: &mut Context
     let layer = add_onboarding_overlay(layer, view, t, cx);
     let layer = add_pairing_overlay(layer, view, t, cx);
     let layer = add_test_lab_overlay(layer, view, t, cx);
-    let layer = add_help_overlay(layer, view, t, cx);
     let layer = add_about_overlay(layer, view, t, cx);
     add_alert_overlay(layer, view, t, cx)
 }
@@ -195,7 +194,6 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
         };
         let select_folder = view.tr("header.selectFolder");
         let reset_path = view.tr("header.resetPath");
-        let setup_help = view.tr("header.setupHelpTitle");
         let about_title = view.tr("header.aboutTitle");
         let actions = div()
             .flex_row_dir(cx)
@@ -232,21 +230,6 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                     })),
             )
             .child(
-                Button::new("engine-help")
-                    .ghost()
-                    .small()
-                    .compact()
-                    .icon(IconName::CircleQuestionMark)
-                    .tooltip(setup_help.clone())
-                    .accessibility_label(setup_help)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.show_settings_menu = false;
-                        this.focus_handle.focus(window, cx);
-                        this.show_help = true;
-                        cx.notify();
-                    })),
-            )
-            .child(
                 Button::new("engine-about")
                     .ghost()
                     .small()
@@ -256,7 +239,7 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                     .accessibility_label(about_title)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.show_settings_menu = false;
-                        this.focus_handle.focus(window, cx);
+                        this.settings_button_focus.focus(window, cx);
                         this.show_about = true;
                         cx.notify();
                     })),
@@ -290,7 +273,7 @@ fn add_settings_menu(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                                 .text_size(px(13.))
                                 .line_height(px(17.))
                                 .text_color(status_color)
-                                .child(status_text),
+                                .child(crate::widgets::accessible_text(status_text)),
                         ),
                 )
                 .child(actions),
@@ -520,95 +503,507 @@ fn add_test_lab_overlay(
     layer
 }
 
-fn add_help_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
-    // ── Help modal ───────────────────────────────────────────────────────
-    if view.show_help {
-        let mut panel =
-            modal_panel("help-panel", t, 480.).aria_label(view.tr("header.manualSetupGuide"));
-        panel = panel.child(modal_title(view.tr("header.manualSetupGuide"), t));
-        panel = panel.child(caption_text(view.tr("header.manualSetupIntro"), t));
-        panel = panel.child(
+fn update_status_row(
+    id: &'static str,
+    icon_name: IconName,
+    color: Hsla,
+    title: String,
+    message: String,
+    t: &Tokens,
+    cx: &mut Context<AppView>,
+) -> AnyElement {
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Status)
+        .flex_row_dir(cx)
+        .items_center()
+        .gap_2()
+        .w_full()
+        .p_3()
+        .rounded(px(8.))
+        .bg(t.bg_input)
+        .border_1()
+        .border_color(t.border_base)
+        .child(
             div()
+                .flex_none()
+                .child(Icon::new(icon_name).size(px(16.)).text_color(color)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
                 .flex()
                 .flex_col()
-                .gap_1()
-                .child(caption_text(
-                    format!(
-                        "1. {}",
-                        join_fragments(&[
-                            view.tr("header.manualStep1"),
-                            view.tr("header.manualStep1Link"),
-                        ])
+                .gap(px(1.))
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .line_height(px(17.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.text_base)
+                        .child(crate::widgets::accessible_text(title)),
+                )
+                .child(
+                    caption_text(message, t)
+                        .text_size(px(11.5))
+                        .line_height(px(16.)),
+                ),
+        )
+        .into_any_element()
+}
+
+fn about_update_notes(
+    notes: &str,
+    view: &AppView,
+    t: &Tokens,
+    cx: &mut Context<AppView>,
+) -> Option<AnyElement> {
+    let cleaned = clean_release_highlights(notes);
+    if cleaned.trim().is_empty() {
+        return None;
+    }
+    let mut list = div()
+        .id("about-update-notes")
+        .test_support()
+        .track_scroll(&view.about_update_notes_scroll)
+        .focusable()
+        .tab_stop(true)
+        .track_focus(&view.about_update_notes_focus)
+        .focus(|style| style.border_color(t.primary))
+        .max_h(px(120.))
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .p_1()
+        .pe(px(4.), cx)
+        .rounded(px(4.))
+        .border_1()
+        .border_color(t.bg_input)
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+            let max = this.about_update_notes_scroll.max_offset().y;
+            let mut offset = this.about_update_notes_scroll.offset();
+            let step = px(24.);
+            let bounds_height = this.about_update_notes_scroll.bounds().size.height;
+            let page = if bounds_height > step {
+                bounds_height - step
+            } else {
+                step
+            };
+            match event.keystroke.key.as_str() {
+                "up" => offset.y = (offset.y + step).min(px(0.)),
+                "down" => offset.y = (offset.y - step).max(-max),
+                "pageup" => offset.y = (offset.y + page).min(px(0.)),
+                "pagedown" => offset.y = (offset.y - page).max(-max),
+                "home" => offset.y = px(0.),
+                "end" => offset.y = -max,
+                _ => return,
+            }
+            this.about_update_notes_scroll.set_offset(offset);
+            cx.stop_propagation();
+            cx.notify();
+        }));
+    for line in cleaned.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let is_bullet =
+            trimmed.starts_with("- ") || trimmed.starts_with("• ") || trimmed.starts_with("* ");
+        if is_bullet {
+            let text = trimmed
+                .trim_start_matches(['-', '•', '*', ' '])
+                .trim()
+                .to_string();
+            list = list.child(
+                div()
+                    .flex_row_dir(cx)
+                    .items_start()
+                    .gap_2()
+                    .child(
+                        div()
+                            .mt(px(5.))
+                            .size(px(4.))
+                            .flex_none()
+                            .rounded(px(9999.))
+                            .bg(t.accent_text),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(11.5))
+                            .line_height(px(16.))
+                            .text_color(t.text_secondary)
+                            .child(crate::widgets::accessible_text(text)),
                     ),
-                    t,
-                ))
-                .child(caption_text(
-                    format!("2. {}", view.tr("header.manualStep2")),
-                    t,
-                ))
-                .child(caption_text(
-                    format!(
-                        "3. {}",
-                        join_fragments(&[
-                            view.tr("header.manualStep3Before"),
-                            view.tr("header.manualStep3Browse"),
-                            view.tr("header.manualStep3After"),
-                        ])
+            );
+        } else {
+            let starts_numbered = trimmed.split_once('.').is_some_and(|(number, rest)| {
+                !number.is_empty()
+                    && number.chars().all(|c| c.is_ascii_digit())
+                    && rest.starts_with(' ')
+            });
+            let is_heading = !starts_numbered
+                && trimmed.chars().count() <= 48
+                && !trimmed.ends_with(['.', ':', '!', '?', ',']);
+            list = list.child(
+                div()
+                    .text_size(px(if is_heading { 12. } else { 11.5 }))
+                    .line_height(px(16.))
+                    .font_weight(if is_heading {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(if is_heading {
+                        t.text_base
+                    } else {
+                        t.text_secondary
+                    })
+                    .child(crate::widgets::accessible_text(trimmed.to_string())),
+            );
+        }
+    }
+    Some(list.into_any_element())
+}
+
+fn about_update_failed_message(view: &AppView, error: &str) -> String {
+    if error.trim().is_empty() {
+        view.tr("alerts.appCheckFailedMsg")
+    } else {
+        format!("{}: {}", view.tr("alerts.appCheckFailedMsg"), error.trim())
+    }
+}
+
+fn about_update_section(
+    view: &AppView,
+    t: &Tokens,
+    cx: &mut Context<AppView>,
+) -> Option<AnyElement> {
+    if view.pending_restart_at.is_some() {
+        return Some(update_status_row(
+            "about-update-status",
+            IconName::CircleCheck,
+            t.status_ok,
+            view.tr("header.autoInstalled"),
+            view.tr("header.autoRestarting"),
+            t,
+            cx,
+        ));
+    }
+    if let Some(info) = &view.app_update {
+        let mut card = div()
+            .id("about-update-panel")
+            .test_support()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .w_full()
+            .rounded(px(8.))
+            .bg(t.bg_input)
+            .border_1()
+            .border_color(t.border_base);
+        let version_pill = div()
+            .flex_none()
+            .px_2()
+            .py(px(2.))
+            .rounded(px(9999.))
+            .bg(t.primary)
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .line_height(px(15.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.on_primary)
+                    .child(crate::widgets::accessible_text(format!("v{}", info.latest))),
+            );
+        let header = div()
+            .flex_row_dir(cx)
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .w_full()
+            .child(
+                div()
+                    .flex_row_dir(cx)
+                    .items_center()
+                    .gap_2()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(px(28.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(7.))
+                            .bg(t.primary.opacity(0.16))
+                            .child(
+                                Icon::new(IconName::Rocket)
+                                    .size(px(14.))
+                                    .text_color(t.accent_text),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.))
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .line_height(px(17.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(t.text_base)
+                                    .child(crate::widgets::accessible_text(
+                                        view.tr("alerts.newAppVersionTitle"),
+                                    )),
+                            )
+                            .child(
+                                caption_text(
+                                    view.trf(
+                                        "header.versionTransition",
+                                        &[("from", &view.app_version), ("to", &info.latest)],
+                                    ),
+                                    t,
+                                )
+                                .text_size(px(11.)),
+                            ),
                     ),
-                    t,
-                ))
-                .child(caption_text(
-                    format!(
-                        "4. {}",
-                        join_fragments(&[
-                            view.tr("header.manualStep4Before"),
-                            view.tr("header.manualStep4Executable"),
-                            view.tr("header.manualStep4After"),
-                        ])
+            )
+            .child(version_pill);
+        card = card.child(header);
+
+        if view.is_updating_app {
+            let total = view.app_update_total.filter(|total| *total > 0);
+            let indeterminate = total.is_none();
+            let percent_value = total
+                .map(|total| {
+                    ((view.app_update_downloaded as f64 / total as f64) * 100.0).clamp(0.0, 100.0)
+                })
+                .unwrap_or(0.);
+            card = card.child(
+                Progress::new("about-update-progress")
+                    .value(percent_value as f32)
+                    .loading(indeterminate)
+                    .accessibility_label(view.tr("header.autoDownloading")),
+            );
+            let done = format!("{:.1}", view.app_update_downloaded as f64 / 1_048_576.0);
+            let detail = match total {
+                Some(total) => {
+                    let percent = percent_value.round() as u32;
+                    let progress = view.trf("header.autoProgress", &[("p", &percent.to_string())]);
+                    let detail = view.trf(
+                        "header.autoProgressDetail",
+                        &[
+                            ("done", &done),
+                            ("total", &format!("{:.1}", total as f64 / 1_048_576.0)),
+                        ],
+                    );
+                    format!("{progress} · {detail}")
+                }
+                None => view.trf("header.autoProgressUnknown", &[("done", &done)]),
+            };
+            let cancel_label = view.tr("common.cancel");
+            card = card.child(
+                div()
+                    .flex_row_dir(cx)
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .w_full()
+                    .child(caption_text(detail, t))
+                    .child(
+                        Button::new("about-update-cancel")
+                            .ghost()
+                            .small()
+                            .compact()
+                            .label(cancel_label.clone())
+                            .accessibility_label(cancel_label)
+                            .track_focus(&view.about_update_cancel_focus)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.cancel_app_update(cx);
+                            })),
                     ),
-                    t,
-                )),
-        );
-        panel = panel.child(caption_text(view.tr("header.manualNote"), t));
-        panel = panel.child(
-            div()
+            );
+        } else {
+            if let Some(error) = &view.app_update_install_error {
+                card = card.child(
+                    div()
+                        .id("about-update-error")
+                        .test_support()
+                        .role(Role::Status)
+                        .flex_row_dir(cx)
+                        .items_start()
+                        .gap_2()
+                        .w_full()
+                        .child(
+                            div().flex_none().mt(px(1.)).child(
+                                Icon::new(IconName::CircleAlert)
+                                    .size(px(14.))
+                                    .text_color(t.status_err),
+                            ),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(1.))
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .line_height(px(16.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(t.status_err)
+                                        .child(crate::widgets::accessible_text(
+                                            view.tr("alerts.updateInstallFailedTitle"),
+                                        )),
+                                )
+                                .child(
+                                    caption_text(
+                                        view.trf(
+                                            "alerts.updateInstallFailedMsg",
+                                            &[("error", error)],
+                                        ),
+                                        t,
+                                    )
+                                    .text_size(px(11.))
+                                    .line_height(px(15.)),
+                                ),
+                        ),
+                );
+            }
+            card = match about_update_notes(&info.notes, view, t, cx) {
+                Some(notes) => card.child(notes),
+                None => card.child(caption_text(view.tr("alerts.newAppVersionMsg"), t)),
+            };
+            let installable = info.is_installable();
+            let download_url = info.download_url.clone();
+            let release_url = info.url.clone();
+            let actions_disabled = view.app_update_checking;
+            let mut actions = div()
                 .flex_row_dir(cx)
                 .items_center()
                 .justify_flex_end()
+                .flex_wrap()
                 .gap_2()
-                .child(
-                    Button::new("help-releases")
-                        .label(view.tr("header.manualStep1Link"))
-                        .accessibility_label(view.tr("header.manualStep1Link"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.open_external_link(
-                                "https://github.com/Genymobile/scrcpy/releases/latest",
-                                cx,
-                            );
+                .w_full();
+            if installable || download_url.is_some() {
+                let url = release_url.clone();
+                let label = view.tr("alerts.updateOpenBtn");
+                actions = actions.child(
+                    Button::new("about-update-github")
+                        .ghost()
+                        .small()
+                        .compact()
+                        .label(label.clone())
+                        .accessibility_label(label)
+                        .disabled(actions_disabled)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_external_link(&url, cx);
                         })),
-                )
-                .child(
-                    Button::new("help-close")
+                );
+            }
+            if installable {
+                let label = view.tr("alerts.updateInstallBtn");
+                actions = actions.child(
+                    Button::new("about-update-action")
                         .primary()
-                        .label(view.tr("header.gotIt"))
-                        .track_focus(&view.help_action_focus)
+                        .small()
+                        .compact()
+                        .icon(IconName::Download)
+                        .label(label.clone())
+                        .accessibility_label(label)
+                        .disabled(actions_disabled)
+                        .track_focus(&view.about_update_action_focus)
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.show_help = false;
-                            cx.notify();
+                            this.install_app_update(cx);
                         })),
-                ),
-        );
-        layer = layer.child(backdrop().child(trap_modal(view, ModalKind::Help, panel)));
+                );
+            } else if let Some(url) = download_url {
+                let label = view.tr("alerts.updateDownloadBtn");
+                actions = actions.child(
+                    Button::new("about-update-action")
+                        .primary()
+                        .small()
+                        .compact()
+                        .icon(IconName::Download)
+                        .label(label.clone())
+                        .accessibility_label(label)
+                        .disabled(actions_disabled)
+                        .track_focus(&view.about_update_action_focus)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_external_link(&url, cx);
+                        })),
+                );
+            } else {
+                let label = view.tr("alerts.updateOpenBtn");
+                actions = actions.child(
+                    Button::new("about-update-action")
+                        .primary()
+                        .small()
+                        .compact()
+                        .icon(IconName::Link2)
+                        .label(label.clone())
+                        .accessibility_label(label)
+                        .disabled(actions_disabled)
+                        .track_focus(&view.about_update_action_focus)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_external_link(&release_url, cx);
+                        })),
+                );
+            }
+            card = card.child(actions);
+        }
+        let mut section = div().flex().flex_col().gap_2().w_full().child(card);
+        if let AppUpdateFeedback::Failed(error) = &view.app_update_feedback {
+            section = section.child(update_status_row(
+                "about-update-status",
+                IconName::TriangleAlert,
+                t.status_warn,
+                view.tr("alerts.appCheckFailedTitle"),
+                about_update_failed_message(view, error),
+                t,
+                cx,
+            ));
+        }
+        return Some(section.into_any_element());
     }
-
-    layer
+    match &view.app_update_feedback {
+        AppUpdateFeedback::UpToDate => Some(update_status_row(
+            "about-update-status",
+            IconName::CircleCheck,
+            t.status_ok,
+            view.tr("alerts.appUpToDateTitle"),
+            view.trf("alerts.appUpToDateMsg", &[("v", &view.app_version)]),
+            t,
+            cx,
+        )),
+        AppUpdateFeedback::Failed(error) => Some(update_status_row(
+            "about-update-status",
+            IconName::TriangleAlert,
+            t.status_warn,
+            view.tr("alerts.appCheckFailedTitle"),
+            about_update_failed_message(view, error),
+            t,
+            cx,
+        )),
+        AppUpdateFeedback::None => None,
+    }
 }
 
 fn add_about_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div {
     // ── About modal ──────────────────────────────────────────────────────
     if view.show_about {
         let mut panel =
-            modal_panel("about-panel", t, 460.).aria_label(view.tr("header.aboutTitle"));
+            modal_panel("about-panel", t, 480.).aria_label(view.tr("header.aboutTitle"));
         let checking_update = view.app_update_checking;
         let check_label = if checking_update {
             view.tr("header.checkingAppUpdate")
@@ -660,7 +1055,7 @@ fn add_about_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                     .justify_center()
                     .flex_wrap()
                     .gap_2()
-                    .child(caption_text(format!("OpenScrcpy V{}", view.app_version), t))
+                    .child(caption_text(format!("OpenScrcpy v{}", view.app_version), t))
                     .child(
                         Button::new("about-check-update")
                             .ghost()
@@ -670,7 +1065,11 @@ fn add_about_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                             .label(check_label.clone())
                             .accessibility_label(check_label)
                             .loading(checking_update)
-                            .disabled(checking_update)
+                            .disabled(
+                                checking_update
+                                    || view.is_updating_app
+                                    || view.pending_restart_at.is_some(),
+                            )
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.check_app_update(cx, false);
                             })),
@@ -727,6 +1126,23 @@ fn add_about_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                         this.open_external_link("https://liberapay.com/mryofc/donate", cx);
                     })),
             );
+        let update_busy = view.is_updating_app || view.pending_restart_at.is_some();
+        let has_update_card = view.app_update.is_some() || update_busy;
+        let mut close_button = Button::new("about-close")
+            .label(view.tr("header.gotIt"))
+            .disabled(update_busy)
+            .track_focus(&view.about_action_focus)
+            .on_click(cx.listener(|this, _, _, cx| {
+                if !this.is_updating_app && this.pending_restart_at.is_none() {
+                    this.show_about = false;
+                    cx.notify();
+                }
+            }));
+        close_button = if has_update_card {
+            close_button.secondary()
+        } else {
+            close_button.primary()
+        };
         let footer = div()
             .flex_row_dir(cx)
             .items_center()
@@ -739,18 +1155,13 @@ fn add_about_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                     .min_w_0()
                     .child(caption_text(view.tr("header.aboutLicense"), t)),
             )
-            .child(
-                Button::new("about-close")
-                    .primary()
-                    .label(view.tr("header.gotIt"))
-                    .track_focus(&view.about_action_focus)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.show_about = false;
-                        cx.notify();
-                    })),
-            );
+            .child(close_button);
+        let update_section = about_update_section(view, t, cx);
+        panel = panel.child(hero);
+        if let Some(update) = update_section {
+            panel = panel.child(update);
+        }
         panel = panel
-            .child(hero)
             .child(description)
             .child(links)
             .child(div().h(px(1.)).w_full().bg(t.border_base.opacity(0.35)))
@@ -827,9 +1238,7 @@ fn add_alert_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                 let cancel_action = alert.cancel_action.clone();
                 buttons = buttons.child(Button::new("alert-cancel").label(label).on_click(
                     cx.listener(move |this, _, _, cx| {
-                        if this.is_updating_app {
-                            this.cancel_app_update(cx);
-                        } else if let Some(action) = cancel_action.clone() {
+                        if let Some(action) = cancel_action.clone() {
                             this.run_alert_action(action, cx);
                         } else {
                             this.close_alert();

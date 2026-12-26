@@ -1,8 +1,10 @@
 # Third-party notices
 
 OpenScrcpy is licensed under the MIT + NO CLAUDE License (MITNC-1.0) — see
-[LICENSE](LICENSE). Third-party components keep their own licenses, reproduced
-below. This file is included in packaged builds alongside `LICENSE`.
+[LICENSE](LICENSE). Third-party components keep their own licenses. The notice
+for the bundled theme-switch code is reproduced below; the full transitive Rust
+dependency graph and versions are recorded in `Cargo.lock`. This file is
+included in packaged builds alongside `LICENSE`.
 
 ## Uiverse theme switch — `crates/openscrcpy-gpui/src/theme_switch.rs`
 

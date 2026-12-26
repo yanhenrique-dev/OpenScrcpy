@@ -12,8 +12,7 @@
 //! session; on X11 `xdotool` remains the primary path.
 
 use std::collections::HashMap;
-use std::os::unix::fs::DirBuilderExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -138,19 +137,43 @@ fn kwin_proxy() -> Option<Proxy<'static>> {
 
 /// Private directory for the scripts KWin reads.
 fn script_dir() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_RUNTIME_DIR")?;
-    let dir = PathBuf::from(base).join("openscrcpy-kwin");
-    match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
-        Ok(()) => Some(dir),
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Some(dir),
-        Err(error) => {
-            eprintln!(
-                "[kwin] could not create script directory {}: {error}",
-                dir.display()
-            );
-            None
-        }
+    let base = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?);
+    if !crate::single_instance::ensure_private_dir(&base) {
+        eprintln!("[kwin] refusing an unverified XDG_RUNTIME_DIR");
+        return None;
     }
+    let dir = base.join("openscrcpy-kwin");
+    if crate::single_instance::ensure_private_dir(&dir) {
+        Some(dir)
+    } else {
+        eprintln!(
+            "[kwin] could not create a private script directory {}",
+            dir.display()
+        );
+        None
+    }
+}
+
+fn write_script_file(path: &Path, body: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let parent = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("script path has no parent"))?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let temp = parent.join(format!(".kwin-script-{nanos}.tmp"));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&temp)?;
+    file.write_all(body.as_bytes())?;
+    file.flush()?;
+    std::fs::rename(&temp, path)
 }
 
 fn script_path(name: &str) -> Option<PathBuf> {
@@ -167,7 +190,7 @@ fn run_script(name: &str, body: &str) -> bool {
         eprintln!("[kwin] XDG_RUNTIME_DIR is not set; cannot write {name}");
         return false;
     };
-    if let Err(error) = std::fs::write(&path, body) {
+    if let Err(error) = write_script_file(&path, body) {
         eprintln!("[kwin] could not write {}: {error}", path.display());
         return false;
     }
