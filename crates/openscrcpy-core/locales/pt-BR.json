@@ -378,6 +378,8 @@
     "newAppVersionTitle": "Nova Versão Disponível",
     "newAppVersionMsg": "Confira as novidades e baixe a nova versão na página de releases no GitHub.",
     "updateOpenBtn": "Ver no GitHub",
+    "releaseNotesShow": "Notas da versão",
+    "releaseNotesHide": "Ocultar notas",
     "updateDownloadBtn": "Baixar atualização",
     "updateInstallBtn": "Baixar e instalar",
     "updateInstallFailedTitle": "Falha na Atualização",

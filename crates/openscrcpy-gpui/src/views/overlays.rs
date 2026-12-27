@@ -880,10 +880,15 @@ fn about_update_section(
                         ),
                 );
             }
-            card = match about_update_notes(&info.notes, view, t, cx) {
-                Some(notes) => card.child(notes),
-                None => card.child(caption_text(view.tr("alerts.newAppVersionMsg"), t)),
-            };
+            let notes = about_update_notes(&info.notes, view, t, cx);
+            let has_notes = notes.is_some();
+            if let Some(notes) = notes {
+                if view.about_update_notes_expanded {
+                    card = card.child(notes);
+                }
+            } else {
+                card = card.child(caption_text(view.tr("alerts.newAppVersionMsg"), t));
+            }
             let installable = info.is_installable();
             let download_url = info.download_url.clone();
             let release_url = info.url.clone();
@@ -891,14 +896,44 @@ fn about_update_section(
             let mut actions = div()
                 .flex_row_dir(cx)
                 .items_center()
-                .justify_flex_end()
+                .justify_between()
                 .flex_wrap()
                 .gap_2()
                 .w_full();
+            if has_notes {
+                let expanded = view.about_update_notes_expanded;
+                let label = if expanded {
+                    view.tr("alerts.releaseNotesHide")
+                } else {
+                    view.tr("alerts.releaseNotesShow")
+                };
+                actions = actions.child(
+                    Button::new("about-update-notes-toggle")
+                        .ghost()
+                        .small()
+                        .compact()
+                        .icon(IconName::List)
+                        .label(label.clone())
+                        .accessibility_label(label)
+                        .aria_expanded(expanded)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.about_update_notes_expanded = !this.about_update_notes_expanded;
+                            cx.notify();
+                        })),
+                );
+            } else {
+                actions = actions.child(div());
+            }
+            let mut primary_actions = div()
+                .flex_row_dir(cx)
+                .items_center()
+                .justify_flex_end()
+                .flex_wrap()
+                .gap_2();
             if installable || download_url.is_some() {
                 let url = release_url.clone();
                 let label = view.tr("alerts.updateOpenBtn");
-                actions = actions.child(
+                primary_actions = primary_actions.child(
                     Button::new("about-update-github")
                         .ghost()
                         .small()
@@ -913,7 +948,7 @@ fn about_update_section(
             }
             if installable {
                 let label = view.tr("alerts.updateInstallBtn");
-                actions = actions.child(
+                primary_actions = primary_actions.child(
                     Button::new("about-update-action")
                         .primary()
                         .small()
@@ -929,7 +964,7 @@ fn about_update_section(
                 );
             } else if let Some(url) = download_url {
                 let label = view.tr("alerts.updateDownloadBtn");
-                actions = actions.child(
+                primary_actions = primary_actions.child(
                     Button::new("about-update-action")
                         .primary()
                         .small()
@@ -945,7 +980,7 @@ fn about_update_section(
                 );
             } else {
                 let label = view.tr("alerts.updateOpenBtn");
-                actions = actions.child(
+                primary_actions = primary_actions.child(
                     Button::new("about-update-action")
                         .primary()
                         .small()
@@ -960,7 +995,7 @@ fn about_update_section(
                         })),
                 );
             }
-            card = card.child(actions);
+            card = card.child(actions.child(primary_actions));
         }
         let mut section = div().flex().flex_col().gap_2().w_full().child(card);
         if let AppUpdateFeedback::Failed(error) = &view.app_update_feedback {
@@ -1018,7 +1053,7 @@ fn add_about_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
             ))
             .to_vec(),
         ))))
-        .size(px(64.))
+        .size(px(72.))
         .object_fit(ObjectFit::Contain);
         let hero = div()
             .flex()
@@ -1036,11 +1071,6 @@ fn add_about_overlay(mut layer: Div, view: &AppView, t: &Tokens, cx: &mut Contex
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(18.))
-                    .bg(t.bg_input)
-                    .border_1()
-                    .border_color(t.border_base)
-                    .shadow_sm()
                     .child(app_icon),
             )
             .child(

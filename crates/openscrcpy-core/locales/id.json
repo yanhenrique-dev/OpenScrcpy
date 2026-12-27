@@ -378,6 +378,8 @@
     "newAppVersionTitle": "Versi Baru Tersedia",
     "newAppVersionMsg": "Lihat perubahan dan unduh versi baru dari halaman rilis GitHub.",
     "updateOpenBtn": "Buka di GitHub",
+    "releaseNotesShow": "Catatan rilis",
+    "releaseNotesHide": "Sembunyikan catatan",
     "updateDownloadBtn": "Unduh pembaruan",
     "updateInstallBtn": "Unduh dan pasang",
     "updateInstallFailedTitle": "Pembaruan Gagal",

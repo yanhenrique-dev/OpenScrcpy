@@ -378,6 +378,8 @@
     "newAppVersionTitle": "有新版本",
     "newAppVersionMsg": "查看更新內容並從 GitHub 發布頁下載新版本。",
     "updateOpenBtn": "前往 GitHub",
+    "releaseNotesShow": "版本資訊",
+    "releaseNotesHide": "隱藏資訊",
     "updateDownloadBtn": "下載更新",
     "updateInstallBtn": "下載並安裝",
     "updateInstallFailedTitle": "更新失敗",

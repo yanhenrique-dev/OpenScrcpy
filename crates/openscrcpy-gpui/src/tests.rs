@@ -1751,8 +1751,17 @@ fn about_update_check_status_and_highlights_render_inline(cx: &mut TestAppContex
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("about-update-panel").is_some());
-        assert!(window.try_find("about-update-notes").is_some());
+        assert!(
+            window.try_find("about-update-notes").is_none(),
+            "release notes stay collapsed by default"
+        );
         assert!(window.try_find("alert-panel").is_none());
+        window.click("about-update-notes-toggle", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("about-update-notes").is_some());
+        window.click("about-update-notes-toggle", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("about-update-notes").is_none());
     })
     .unwrap();
 
@@ -1857,6 +1866,9 @@ fn about_update_notes_support_keyboard_scrolling(cx: &mut TestAppContext) {
         });
     });
     cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("about-update-notes").is_none());
+        window.click("about-update-notes-toggle", cx);
         window.render_frame(cx);
         window.click("about-update-notes", cx);
         window.render_frame(cx);
