@@ -378,6 +378,8 @@
     "newAppVersionTitle": "Доступна новая версия",
     "newAppVersionMsg": "Посмотрите изменения и скачайте новую версию на странице релизов GitHub.",
     "updateOpenBtn": "Открыть на GitHub",
+    "releaseNotesShow": "Примечания к выпуску",
+    "releaseNotesHide": "Скрыть примечания",
     "updateDownloadBtn": "Скачать обновление",
     "updateInstallBtn": "Скачать и установить",
     "updateInstallFailedTitle": "Ошибка обновления",

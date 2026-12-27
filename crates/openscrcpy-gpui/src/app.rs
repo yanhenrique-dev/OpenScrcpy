@@ -431,6 +431,7 @@ pub struct AppView {
     pub about_update_cancel_focus: FocusHandle,
     pub about_update_notes_focus: FocusHandle,
     pub about_update_notes_scroll: ScrollHandle,
+    pub about_update_notes_expanded: bool,
     about_focus_target: AboutFocusTarget,
     pub onboarding_action_focus: FocusHandle,
     pub active_modal: Option<ModalKind>,
@@ -807,6 +808,7 @@ impl AppView {
             about_update_cancel_focus,
             about_update_notes_focus,
             about_update_notes_scroll: ScrollHandle::new(),
+            about_update_notes_expanded: false,
             about_focus_target: AboutFocusTarget::None,
             onboarding_action_focus,
             active_modal: None,
@@ -1658,6 +1660,7 @@ impl AppView {
     fn sync_about_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.show_about {
             self.about_focus_target = AboutFocusTarget::None;
+            self.about_update_notes_expanded = false;
             return;
         }
         if self.active_modal() != Some(ModalKind::About) {
@@ -3638,6 +3641,7 @@ impl AppView {
                 self.app_update = Some(info);
                 self.app_update_feedback = AppUpdateFeedback::None;
                 self.app_update_install_error = None;
+                self.about_update_notes_expanded = false;
                 if self.last_notified_update.as_deref() != Some(latest.as_str()) {
                     let ctx = NotifyContext {
                         enabled: self.notifications_enabled,
@@ -3679,6 +3683,7 @@ impl AppView {
     /// Opens the About modal; available updates render inline there instead of
     /// in a separate popup.
     pub fn open_app_update_view(&mut self) {
+        self.about_update_notes_expanded = false;
         self.show_about = true;
     }
 
