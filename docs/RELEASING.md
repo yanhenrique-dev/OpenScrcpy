@@ -124,7 +124,7 @@ merging that PR validates that the branch suffix matches the version in
    `Cargo.lock` (the three `openscrcpy-*` packages):
 
    ```bash
-   VERSION=2.7.3
+   VERSION=2.7.4
    sed -i "s/^version = \"[^\"]*\"/version = \"$VERSION\"/" Cargo.toml
    for pkg in openscrcpy-core openscrcpy-gpui openscrcpy-platform; do
      sed -i "/^name = \"$pkg\"$/ { n; s/^version = \".*\"/version = \"$VERSION\"/ }" Cargo.lock
