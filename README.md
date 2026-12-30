@@ -188,7 +188,7 @@ The app version is defined once in `Cargo.toml` (`[workspace.package]`) and kept
 - [docs/GPUI-OPTIONS-AUDIT.md](docs/GPUI-OPTIONS-AUDIT.md): option-by-option audit and device capability gating.
 - [docs/GPUI-COMPONENT-AUDIT.md](docs/GPUI-COMPONENT-AUDIT.md): component-by-component audit and refinements.
 - [docs/RELEASING.md](docs/RELEASING.md): release process and signing keys.
-- Release notes live in `docs/RELEASE_NOTES_<version>.md`; [docs/RELEASE_NOTES_2.7.3.md](docs/RELEASE_NOTES_2.7.3.md) is the current release.
+- Release notes live in `docs/RELEASE_NOTES_<version>.md`; [docs/RELEASE_NOTES_2.7.4.md](docs/RELEASE_NOTES_2.7.4.md) is the current release.
 
 ## Security
 
