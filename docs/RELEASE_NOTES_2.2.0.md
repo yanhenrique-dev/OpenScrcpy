@@ -49,7 +49,8 @@ Microphone modes.
     spawning (`apply_android_mode_gate`) in addition to the audio gate.
   - Microphone RNNoise denoise is Linux-only; camera zoom is clamped to the
     lens-reported maximum and hidden for fixed-zoom lenses.
-  - Full option-by-option audit documented in `docs/GPUI-OPTIONS-AUDIT.md`.
+  - Option-by-option capability gating is enforced by the GPUI shell and core
+    validators.
 
 ### Reliability & accessibility
 

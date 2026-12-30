@@ -1,7 +1,7 @@
-## OpenScrcpy 2.6.0 — Test Lab and repository tooling
+## OpenScrcpy 2.6.0 — Test Lab
 
 Adds a built-in **Test Lab** for ADB developer and emulator actions, plus
-accessibility auditing and versioned Greptile review configuration.
+accessibility auditing.
 
 ### Downloads
 
@@ -41,9 +41,6 @@ updates manually from this page.
   `adb emu` and `adb exec-out` execution lives in
   `openscrcpy-platform::device_tools`; state, messages and UI live in
   `openscrcpy-gpui`.
-- **Repository tooling**: added versioned Greptile configuration under
-  `.greptile/` (`config.json`, `rules.md`, `files.json`) with project-specific
-  review rules, ignore patterns and context files.
 
 ### Validation
 

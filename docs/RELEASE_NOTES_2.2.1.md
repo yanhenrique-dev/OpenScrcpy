@@ -37,7 +37,7 @@ placement) while keeping all functional improvements from v2.2.0.
 - Backend fixes retained: Android mode version gate before spawning, selective
   pure-HID/OTG inputs, no duplicate camera codec, correct Desktop Rotation row,
   Linux-only mic denoise/clamping of camera zoom.
-- Full option matrix in `docs/GPUI-OPTIONS-AUDIT.md`.
+- Capability gating is enforced by the GPUI shell and core validators.
 
 ### Downloads
 

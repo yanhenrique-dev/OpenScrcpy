@@ -374,7 +374,7 @@
     "criticalSystemFailure": "Galat Sistem Kritis",
     "reboot": "Nyalakan Ulang",
     "exportLogs": "Ekspor log",
-    "recoveryEngine": "Mesin Pemulihan Antigravity v1.0",
+    "recoveryEngine": "Mesin Pemulihan v1.0",
     "diagnosticSavedAlert": "Laporan diagnostik disimpan ke Unduhan sebagai: {fileName}"
   },
   "alerts": {

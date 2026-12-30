@@ -33,6 +33,7 @@ Audit and refinement release on the restored classic GPUI front-end.
 - Xvfb visual verification: dark/light main window, Android 10 device
   (disabled Camera/Mic tabs + audio notice), camera/desktop/microphone tabs,
   settings popover, narrow 1000×800 layout and RTL Arabic.
-- Component-by-component audit recorded in `docs/GPUI-COMPONENT-AUDIT.md`.
+- Component refinements and reliability fixes were validated across the GPUI
+  shell and shared crates.
 - The AppImage is signed with the project Minisign key and a version-bound
   trusted comment for in-app updates.

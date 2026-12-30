@@ -374,7 +374,7 @@
     "criticalSystemFailure": "فشل حرج في النظام",
     "reboot": "إعادة التشغيل",
     "exportLogs": "تصدير السجلات",
-    "recoveryEngine": "محرك الاسترداد ⁦Antigravity⁩ الإصدار 1.0",
+    "recoveryEngine": "محرك الاسترداد الإصدار 1.0",
     "diagnosticSavedAlert": "تم حفظ تقرير التشخيص في مجلد التنزيلات باسم: ⁦{fileName}⁩"
   },
   "alerts": {

@@ -374,7 +374,7 @@
     "criticalSystemFailure": "Критический системный сбой",
     "reboot": "Перезапустить",
     "exportLogs": "Экспорт логов",
-    "recoveryEngine": "Движок антигравитационного восстановления v1.0",
+    "recoveryEngine": "Движок восстановления v1.0",
     "diagnosticSavedAlert": "Диагностический отчёт сохранён в Загрузки как: {fileName}"
   },
   "alerts": {
