@@ -126,7 +126,14 @@
     "startPairing": "開始配對",
     "synchronizing": "同步中…",
     "flashPushFiles": "刷入 / 傳送檔案",
-    "flashPushSubtitle": "拖放任何檔案或 APK"
+    "flashPushSubtitle": "拖放任何檔案或 APK",
+    "invalidAddress": "請輸入有效的 IP 位址與連接埠，例如 192.168.0.10:5555。",
+    "invalidPairingCode": "請輸入手機上顯示的 6 位數配對碼。",
+    "connectHintAuth": "解鎖手機，並在提示出現時點選「允許 USB 偵錯」。",
+    "connectHintNetwork": "檢查 IP 位址與連接埠，並確認手機連線到同一個 Wi-Fi 網路。如果仍然失敗，請重新配對裝置或嘗試「終止 ADB」。",
+    "connectHintPairing": "檢查手機「使用配對碼配對裝置」中顯示的 6 位數配對碼，然後再試一次。",
+    "connectHintProtocol": "ADB 伺服器可能卡住了。請嘗試側邊欄中的「終止 ADB」。",
+    "connectHintGeneric": "請在系統控制台查看詳細資訊。"
   },
   "controlPanel": {
     "captureSource": "擷取來源",
@@ -177,6 +184,7 @@
     "pureHid": "純 HID（無畫面）",
     "pureHidTooltip": "隱藏畫面，純作鍵鼠控制。",
     "bitrate": "位元率",
+    "bitrateTooltip": "控制影片位元率，單位為 Mbps（1 到 50）。數值越高畫質越好，但佔用網路越多。",
     "resolution": "解析度",
     "resolutionOriginal": "原始",
     "fps": "幀率",
@@ -210,7 +218,9 @@
     "ratioLock": "鎖定比例",
     "ratioLockTitle": "鎖定畫面比例",
     "width": "寬",
+    "vdWidthTooltip": "虛擬顯示的寬度（像素）。開啟比例鎖定時，修改寬度會同時調整高度。",
     "height": "高",
+    "vdHeightTooltip": "虛擬顯示的高度（像素）。開啟比例鎖定時，修改高度會同時調整寬度。",
     "uiScaling": "UI 縮放 (DPI)",
     "uiScalingTooltip": "低 DPI = 大 UI，高 DPI = 小 UI。",
     "quickPresets": "快速預設",
@@ -306,6 +316,7 @@
     "recordFeed": "錄影",
     "recordFeedTooltip": "錄製畫面。",
     "recordPath": "錄影路徑",
+    "recordPathChangeTooltip": "選擇儲存錄影檔案的資料夾。",
     "change": "變更",
     "defaultVideosFolder": "預設（影片資料夾）",
     "selectRecordingFolderTitle": "選擇錄影資料夾",
@@ -465,7 +476,9 @@
     "micStreamMoved": "[MIC] 音訊串流已移入虛擬接收器。",
     "micLevelUnavailable": "[MIC] 電平表不可用（找不到 parec）。",
     "micPactlMissing": "[MIC] 找不到 pactl；已略過路由（音訊走預設輸出）。",
-    "commandFailed": "[ERROR] 指令失敗：{error}"
+    "commandFailed": "[ERROR] 指令失敗：{error}",
+    "connectionAuthTip": "[TIP] 解鎖手機，並在提示出現時點選「允許 USB 偵錯」。",
+    "pairingCodeTip": "[TIP] 檢查手機「使用配對碼配對裝置」中顯示的 6 位數配對碼。"
   },
   "testLab": {
     "title": "測試實驗室",

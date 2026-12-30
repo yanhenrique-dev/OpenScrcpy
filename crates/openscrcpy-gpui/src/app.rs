@@ -397,6 +397,7 @@ pub struct AppView {
     pub modal_pair_request: Option<(String, u64)>,
     pub pair_request_generation: u64,
     pub modal_code_error: bool,
+    pub modal_code_error_message: Option<String>,
     pub modal_submitting: bool,
     pub connecting: bool,
     pub pairing: bool,
@@ -476,6 +477,80 @@ pub fn connect_target(value: &str) -> String {
     } else {
         format!("{value}:5555")
     }
+}
+
+/// Groups raw `adb connect`/`adb pair` failures into actionable user-facing
+/// categories. Kept pure so classification can be unit-tested without a UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionFailureKind {
+    Auth,
+    Network,
+    PairingCode,
+    ProtocolFault,
+    Generic,
+}
+
+impl ConnectionFailureKind {
+    pub fn hint_key(self) -> &'static str {
+        match self {
+            Self::Auth => "sidebar.connectHintAuth",
+            Self::Network => "sidebar.connectHintNetwork",
+            Self::PairingCode => "sidebar.connectHintPairing",
+            Self::ProtocolFault => "sidebar.connectHintProtocol",
+            Self::Generic => "sidebar.connectHintGeneric",
+        }
+    }
+
+    fn log_tip_key(self) -> Option<&'static str> {
+        match self {
+            Self::Auth => Some("logs.connectionAuthTip"),
+            Self::Network => Some("logs.connectionStaleTip"),
+            Self::PairingCode => Some("logs.pairingCodeTip"),
+            Self::ProtocolFault => Some("logs.pairingProtocolFault"),
+            Self::Generic => None,
+        }
+    }
+}
+
+/// Classifies a raw ADB connection or pairing failure into an actionable
+/// category. Protocol faults and auth prompts are checked first because ADB
+/// sometimes combines them with pairing or connection wording.
+pub fn classify_connection_failure(message: &str) -> ConnectionFailureKind {
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("protocol fault") {
+        return ConnectionFailureKind::ProtocolFault;
+    }
+    if lower.contains("failed to authenticate")
+        || lower.contains("unauthorized")
+        || lower.contains("allow usb debugging")
+    {
+        return ConnectionFailureKind::Auth;
+    }
+    if lower.contains("wrong")
+        || lower.contains("bad code")
+        || lower.contains("failed to pair")
+        || lower.contains("pairing failed")
+        || lower.contains("authentication")
+        || lower.contains("pairing code")
+    {
+        return ConnectionFailureKind::PairingCode;
+    }
+    if lower.contains("failed to connect")
+        || lower.contains("cannot connect")
+        || lower.contains("unable to connect")
+        || lower.contains("could not connect")
+        || lower.contains("connection refused")
+        || lower.contains("refused")
+        || lower.contains("no route to host")
+        || lower.contains("timed out")
+        || lower.contains("timeout")
+        || lower.contains("did not come online")
+        || lower.contains("offline")
+        || lower.contains("not connected")
+    {
+        return ConnectionFailureKind::Network;
+    }
+    ConnectionFailureKind::Generic
 }
 
 fn system_locale_tags() -> Vec<String> {
@@ -774,6 +849,7 @@ impl AppView {
             modal_pair_request: None,
             pair_request_generation: 0,
             modal_code_error: false,
+            modal_code_error_message: None,
             modal_submitting: false,
             connecting: false,
             pairing: false,
@@ -967,7 +1043,7 @@ impl AppView {
             window,
             |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
-                    this.modal_code_error = false;
+                    this.clear_modal_code_error();
                     let value = this.modal_code_input.read(cx).value().to_string();
                     let truncated: String = value
                         .chars()
@@ -1960,9 +2036,19 @@ impl AppView {
         self.modal_pair_request = None;
         self.pair_request_generation = self.pair_request_generation.wrapping_add(1);
         self.modal_submitting = false;
-        self.modal_code_error = false;
+        self.clear_modal_code_error();
         self.clear_modal_code = true;
         cx.notify();
+    }
+
+    fn clear_modal_code_error(&mut self) {
+        self.modal_code_error = false;
+        self.modal_code_error_message = None;
+    }
+
+    fn set_modal_code_error(&mut self, message: String) {
+        self.modal_code_error = true;
+        self.modal_code_error_message = Some(message);
     }
 
     /// Opens an allowlisted external URL and surfaces failures in an alert
@@ -2609,14 +2695,36 @@ impl AppView {
         let _ = cx;
     }
 
+    fn format_connection_failure(
+        &self,
+        summary_key: &str,
+        message: &str,
+        kind: ConnectionFailureKind,
+    ) -> String {
+        let detail = if message.trim().is_empty() {
+            "-"
+        } else {
+            message.trim()
+        };
+        let summary = self.trf(summary_key, &[("message", detail)]);
+        format!("{summary}\n{}", self.tr(kind.hint_key()))
+    }
+
+    fn log_connection_failure_tip(&mut self, kind: ConnectionFailureKind) {
+        if let Some(key) = kind.log_tip_key() {
+            self.logs
+                .add(self.tr(key), Some(openscrcpy_core::logs::LogLevel::System));
+        }
+    }
+
     pub fn connect_device(&mut self, ip: String, cx: &mut Context<Self>) {
         let ip = ip.trim().to_string();
         if ip.is_empty() || self.connecting {
             return;
         }
         let target = connect_target(&ip);
-        if let Err(error) = validate::adb_address(&target) {
-            self.connect_error = Some(self.trf("sidebar.connectFailed", &[("message", &error)]));
+        if validate::adb_address(&target).is_err() {
+            self.connect_error = Some(self.tr("sidebar.invalidAddress"));
             cx.notify();
             return;
         }
@@ -2687,26 +2795,22 @@ impl AppView {
             }
             Ok(res) => {
                 let message = res.message.unwrap_or_default();
+                let kind = classify_connection_failure(&message);
                 let line = self.trf("logs.connectionFailed", &[("message", &message)]);
-                self.connect_error = Some(self.trf(
-                    "sidebar.connectFailed",
-                    &[("message", if message.is_empty() { "—" } else { &message })],
-                ));
+                self.connect_error =
+                    Some(self.format_connection_failure("sidebar.connectFailed", &message, kind));
                 self.logs
                     .add(line, Some(openscrcpy_core::logs::LogLevel::System));
-                if message.contains("failed to connect") || message.contains("cannot connect") {
-                    self.logs.add(
-                        self.tr("logs.connectionStaleTip"),
-                        Some(openscrcpy_core::logs::LogLevel::System),
-                    );
-                }
+                self.log_connection_failure_tip(kind);
             }
             Err(error) => {
+                let kind = classify_connection_failure(&error);
                 let line = self.trf("logs.connectionError", &[("error", &error)]);
                 self.logs
                     .add(line, Some(openscrcpy_core::logs::LogLevel::Err));
                 self.connect_error =
-                    Some(self.trf("sidebar.connectFailed", &[("message", &error)]));
+                    Some(self.format_connection_failure("sidebar.connectFailed", &error, kind));
+                self.log_connection_failure_tip(kind);
             }
         }
         cx.notify();
@@ -2718,13 +2822,13 @@ impl AppView {
         if ip.is_empty() || code.is_empty() || self.pairing || self.is_refreshing {
             return;
         }
-        if let Err(error) = validate::adb_address(&ip) {
-            self.pair_error = Some(self.trf("sidebar.pairFailed", &[("message", &error)]));
+        if validate::adb_address(&ip).is_err() {
+            self.pair_error = Some(self.tr("sidebar.invalidAddress"));
             cx.notify();
             return;
         }
-        if let Err(error) = validate::pairing_code(&code) {
-            self.pair_error = Some(self.trf("sidebar.pairFailed", &[("message", &error)]));
+        if validate::pairing_code(&code).is_err() {
+            self.pair_error = Some(self.tr("sidebar.invalidPairingCode"));
             cx.notify();
             return;
         }
@@ -2775,7 +2879,7 @@ impl AppView {
                 if is_modal {
                     self.pairing_target = None;
                     self.clear_modal_code = true;
-                    self.modal_code_error = false;
+                    self.clear_modal_code_error();
                 } else {
                     self.clear_pair_code_input = true;
                 }
@@ -2783,32 +2887,30 @@ impl AppView {
             }
             Ok(res) => {
                 let message = res.message.unwrap_or_default();
+                let kind = classify_connection_failure(&message);
                 let line = self.trf("logs.pairingFailed", &[("message", &message)]);
                 self.logs
                     .add(line, Some(openscrcpy_core::logs::LogLevel::System));
-                if message.contains("protocol fault") {
-                    self.logs.add(
-                        self.tr("logs.pairingProtocolFault"),
-                        Some(openscrcpy_core::logs::LogLevel::System),
-                    );
-                }
+                self.log_connection_failure_tip(kind);
+                let error_text =
+                    self.format_connection_failure("sidebar.pairFailed", &message, kind);
                 if is_modal {
-                    self.modal_code_error = true;
+                    self.set_modal_code_error(error_text);
                 } else {
-                    self.pair_error = Some(self.trf(
-                        "sidebar.pairFailed",
-                        &[("message", if message.is_empty() { "—" } else { &message })],
-                    ));
+                    self.pair_error = Some(error_text);
                 }
             }
             Err(error) => {
+                let kind = classify_connection_failure(&error);
                 let line = self.trf("logs.pairingError", &[("error", &error)]);
                 self.logs
                     .add(line, Some(openscrcpy_core::logs::LogLevel::Err));
+                self.log_connection_failure_tip(kind);
+                let error_text = self.format_connection_failure("sidebar.pairFailed", &error, kind);
                 if is_modal {
-                    self.modal_code_error = true;
+                    self.set_modal_code_error(error_text);
                 } else {
-                    self.pair_error = Some(self.trf("sidebar.pairFailed", &[("message", &error)]));
+                    self.pair_error = Some(error_text);
                 }
             }
         }
@@ -2822,16 +2924,23 @@ impl AppView {
         let Some(target) = self.pairing_target.clone() else {
             return;
         };
-        if !target.service.contains("_adb-tls-pairing")
-            || validate::pairing_code(&code).is_err()
-            || validate::adb_address(&target.address).is_err()
-        {
-            self.modal_code_error = true;
+        if !target.service.contains("_adb-tls-pairing") {
+            self.set_modal_code_error(self.tr("sidebar.pairModalNotReadyBody"));
+            cx.notify();
+            return;
+        }
+        if validate::pairing_code(&code).is_err() {
+            self.set_modal_code_error(self.tr("sidebar.invalidPairingCode"));
+            cx.notify();
+            return;
+        }
+        if validate::adb_address(&target.address).is_err() {
+            self.set_modal_code_error(self.tr("sidebar.invalidAddress"));
             cx.notify();
             return;
         }
         self.modal_submitting = true;
-        self.modal_code_error = false;
+        self.clear_modal_code_error();
         self.pair_request_generation = self.pair_request_generation.wrapping_add(1);
         let request_generation = self.pair_request_generation;
         self.modal_pair_request = Some((target.address.clone(), request_generation));
@@ -2855,7 +2964,7 @@ impl AppView {
         self.pairing_target = Some(device);
         self.modal_pair_request = None;
         self.pair_request_generation = self.pair_request_generation.wrapping_add(1);
-        self.modal_code_error = false;
+        self.clear_modal_code_error();
         self.modal_submitting = false;
         self.clear_modal_code = true;
         self.last_pair_poll = Instant::now();
@@ -2912,19 +3021,11 @@ impl AppView {
     }
 
     fn diagnose_wireless_failure(&self, message: &str) -> String {
-        let lower = message.to_lowercase();
-        if lower.contains("authenticate") || lower.contains("unauthorized") {
-            return self.tr("alerts.wirelessHintAuth");
+        match classify_connection_failure(message) {
+            ConnectionFailureKind::Auth => self.tr("alerts.wirelessHintAuth"),
+            ConnectionFailureKind::Network => self.tr("alerts.wirelessHintConn"),
+            _ => self.tr("alerts.wirelessHintGeneric"),
         }
-        if lower.contains("timed out")
-            || lower.contains("timeout")
-            || lower.contains("cannot connect")
-            || lower.contains("not connected")
-            || lower.contains("failed to connect")
-        {
-            return self.tr("alerts.wirelessHintConn");
-        }
-        self.tr("alerts.wirelessHintGeneric")
     }
 
     fn handle_wireless(

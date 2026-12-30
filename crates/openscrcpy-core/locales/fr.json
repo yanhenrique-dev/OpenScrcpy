@@ -126,7 +126,14 @@
     "startPairing": "Démarrer l'Appairage",
     "synchronizing": "Synchronisation…",
     "flashPushFiles": "Flasher / Envoyer des Fichiers",
-    "flashPushSubtitle": "Glisser-déposer N'IMPORTE QUEL FICHIER OU APK"
+    "flashPushSubtitle": "Glisser-déposer N'IMPORTE QUEL FICHIER OU APK",
+    "invalidAddress": "Saisissez une adresse IP et un port valides, par exemple 192.168.0.10:5555.",
+    "invalidPairingCode": "Saisissez le code d'appairage à 6 chiffres affiché sur le téléphone.",
+    "connectHintAuth": "Déverrouillez le téléphone et touchez Autoriser le débogage USB lorsque la demande apparaît.",
+    "connectHintNetwork": "Vérifiez l'adresse IP et le port, et assurez-vous que le téléphone est sur le même réseau Wi-Fi. Si cela échoue encore, réappairez l'appareil ou essayez Tuer ADB.",
+    "connectHintPairing": "Vérifiez le code à 6 chiffres affiché sur le téléphone dans Appairer l'appareil avec un code d'appairage, puis réessayez.",
+    "connectHintProtocol": "Le serveur ADB est peut-être bloqué. Essayez Tuer ADB dans la barre latérale.",
+    "connectHintGeneric": "Consultez la console système pour plus de détails."
   },
   "controlPanel": {
     "captureSource": "Source de Capture",
@@ -177,6 +184,7 @@
     "pureHid": "HID Pur (Pas de Miroir)",
     "pureHidTooltip": "Cache la duplication d'écran. Utilisez votre PC purement comme clavier et souris pour votre téléphone.",
     "bitrate": "Débit",
+    "bitrateTooltip": "Contrôle le débit vidéo en Mbps (1 à 50). Des valeurs plus élevées améliorent la qualité et consomment plus de réseau.",
     "resolution": "Résolution",
     "resolutionOriginal": "Originale",
     "fps": "IPS",
@@ -210,7 +218,9 @@
     "ratioLock": "Verrou Format",
     "ratioLockTitle": "Verrouiller le Format",
     "width": "Largeur",
+    "vdWidthTooltip": "Largeur de l'affichage virtuel en pixels. Avec le verrouillage du format activé, la modifier ajuste aussi la hauteur.",
     "height": "Hauteur",
+    "vdHeightTooltip": "Hauteur de l'affichage virtuel en pixels. Avec le verrouillage du format activé, la modifier ajuste aussi la largeur.",
     "uiScaling": "Échelle UI (DPI)",
     "uiScalingTooltip": "DPI plus bas = ambiance Bureau/Tablette (UI plus grande). DPI plus élevé = ambiance Téléphone (UI plus petite, dense).",
     "quickPresets": "Préréglages Rapides",
@@ -306,6 +316,7 @@
     "recordFeed": "Enregistrer le Flux",
     "recordFeedTooltip": "Enregistre le flux écran/caméra dans un fichier.",
     "recordPath": "Chemin d'Enregistrement",
+    "recordPathChangeTooltip": "Choisissez le dossier où les enregistrements sont sauvegardés.",
     "change": "Modifier",
     "defaultVideosFolder": "Par défaut (Dossier Vidéos)",
     "selectRecordingFolderTitle": "Sélectionner le Dossier d'Enregistrement",
@@ -465,7 +476,9 @@
     "micStreamMoved": "[MIC] Flux audio déplacé vers le puits virtuel.",
     "micLevelUnavailable": "[MIC] Vumètre indisponible (parec introuvable).",
     "micPactlMissing": "[MIC] pactl introuvable ; routage ignoré (l’audio passe par la sortie par défaut).",
-    "commandFailed": "[ERROR] La commande a échoué : {error}"
+    "commandFailed": "[ERROR] La commande a échoué : {error}",
+    "connectionAuthTip": "[TIP] Déverrouillez le téléphone et touchez « Autoriser le débogage USB » lorsque la demande apparaît.",
+    "pairingCodeTip": "[TIP] Vérifiez le code à 6 chiffres affiché sur le téléphone dans « Appairer l'appareil avec un code d'appairage »."
   },
   "testLab": {
     "title": "Labo de test",

@@ -126,7 +126,14 @@
     "startPairing": "Start Pairing",
     "synchronizing": "Synchronizing…",
     "flashPushFiles": "Flash / Push Files",
-    "flashPushSubtitle": "Drag & drop ANY FILE OR APK"
+    "flashPushSubtitle": "Drag & drop ANY FILE OR APK",
+    "invalidAddress": "Enter a valid IP address and port, for example 192.168.0.10:5555.",
+    "invalidPairingCode": "Enter the 6-digit pairing code shown on the phone.",
+    "connectHintAuth": "Unlock the phone and tap Allow USB debugging when the prompt appears.",
+    "connectHintNetwork": "Check the IP address and port, and make sure the phone is on the same Wi-Fi network. If it still fails, re-pair the device or try Kill ADB.",
+    "connectHintPairing": "Check the 6-digit code shown on the phone under Pair device with pairing code and try again.",
+    "connectHintProtocol": "The ADB server may be stuck. Try Kill ADB in the sidebar.",
+    "connectHintGeneric": "Check the System Console for more details."
   },
   "controlPanel": {
     "captureSource": "Capture source",
@@ -177,6 +184,7 @@
     "pureHid": "Pure HID (no mirror)",
     "pureHidTooltip": "Hides the screen mirror. Use your PC purely as a keyboard and mouse for your phone.",
     "bitrate": "Bitrate",
+    "bitrateTooltip": "Controls the video bitrate in Mbps (1 to 50). Higher values improve quality and increase network usage.",
     "resolution": "Resolution",
     "resolutionOriginal": "Original",
     "fps": "Frame rate",
@@ -210,7 +218,9 @@
     "ratioLock": "Ratio lock",
     "ratioLockTitle": "Lock aspect ratio",
     "width": "Width",
+    "vdWidthTooltip": "Virtual display width in pixels. With ratio lock on, changing it also adjusts the height.",
     "height": "Height",
+    "vdHeightTooltip": "Virtual display height in pixels. With ratio lock on, changing it also adjusts the width.",
     "uiScaling": "UI scaling (DPI)",
     "uiScalingTooltip": "Lower DPI = Desktop/Tablet feel (larger UI). Higher DPI = Phone feel (smaller, denser UI).",
     "quickPresets": "Quick presets",
@@ -306,6 +316,7 @@
     "recordFeed": "Record feed",
     "recordFeedTooltip": "Record the screen/camera feed to a file.",
     "recordPath": "Record path",
+    "recordPathChangeTooltip": "Choose the folder where recordings are saved.",
     "change": "Change",
     "defaultVideosFolder": "Default (videos folder)",
     "selectRecordingFolderTitle": "Select recording folder",
@@ -465,7 +476,9 @@
     "micStreamMoved": "[MIC] Audio stream moved into the virtual sink.",
     "micLevelUnavailable": "[MIC] Level meter unavailable (parec not found).",
     "micPactlMissing": "[MIC] pactl not found; routing skipped (audio goes to the default output).",
-    "commandFailed": "[ERROR] Command failed: {error}"
+    "commandFailed": "[ERROR] Command failed: {error}",
+    "connectionAuthTip": "[TIP] Unlock the phone and tap \"Allow USB debugging\" when the prompt appears.",
+    "pairingCodeTip": "[TIP] Check the 6-digit code shown on the phone under \"Pair device with pairing code\"."
   },
   "testLab": {
     "title": "Test Lab",

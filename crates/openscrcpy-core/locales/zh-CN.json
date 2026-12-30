@@ -126,7 +126,14 @@
     "startPairing": "开始配对",
     "synchronizing": "同步中…",
     "flashPushFiles": "刷入 / 推送文件",
-    "flashPushSubtitle": "拖放任意文件或 APK"
+    "flashPushSubtitle": "拖放任意文件或 APK",
+    "invalidAddress": "请输入有效的 IP 地址和端口，例如 192.168.0.10:5555。",
+    "invalidPairingCode": "请输入手机上显示的 6 位配对码。",
+    "connectHintAuth": "解锁手机，并在弹出提示时点击“允许 USB 调试”。",
+    "connectHintNetwork": "检查 IP 地址和端口，并确认手机连接同一 Wi-Fi 网络。如果仍然失败，请重新配对设备或尝试“结束 ADB”。",
+    "connectHintPairing": "检查手机“使用配对码配对设备”中显示的 6 位配对码，然后重试。",
+    "connectHintProtocol": "ADB 服务器可能卡住了。请尝试侧边栏中的“结束 ADB”。",
+    "connectHintGeneric": "请在系统控制台查看详细信息。"
   },
   "controlPanel": {
     "captureSource": "捕获来源",
@@ -177,6 +184,7 @@
     "pureHid": "纯 HID（无画面）",
     "pureHidTooltip": "隐藏画面镜像，仅把电脑当作手机键鼠来使用。",
     "bitrate": "码率",
+    "bitrateTooltip": "控制视频码率，单位为 Mbps（1 到 50）。数值越高画质越好，但占用网络越多。",
     "resolution": "分辨率",
     "resolutionOriginal": "原始",
     "fps": "帧率",
@@ -210,7 +218,9 @@
     "ratioLock": "锁定比例",
     "ratioLockTitle": "锁定画面比例",
     "width": "宽",
+    "vdWidthTooltip": "虚拟显示的宽度（像素）。开启比例锁定时，修改宽度会同时调整高度。",
     "height": "高",
+    "vdHeightTooltip": "虚拟显示的高度（像素）。开启比例锁定时，修改高度会同时调整宽度。",
     "uiScaling": "UI 缩放 (DPI)",
     "uiScalingTooltip": "DPI 越低界面越大，DPI 越高界面越小。",
     "quickPresets": "快速预设",
@@ -306,6 +316,7 @@
     "recordFeed": "录制画面",
     "recordFeedTooltip": "将屏幕或摄像头画面录制到文件。",
     "recordPath": "录制路径",
+    "recordPathChangeTooltip": "选择保存录制文件的文件夹。",
     "change": "更改",
     "defaultVideosFolder": "默认（视频文件夹）",
     "selectRecordingFolderTitle": "选择录制文件夹",
@@ -465,7 +476,9 @@
     "micStreamMoved": "[MIC] 音频流已移入虚拟接收器。",
     "micLevelUnavailable": "[MIC] 电平表不可用（未找到 parec）。",
     "micPactlMissing": "[MIC] 未找到 pactl；已跳过路由（音频走默认输出）。",
-    "commandFailed": "[ERROR] 命令执行失败：{error}"
+    "commandFailed": "[ERROR] 命令执行失败：{error}",
+    "connectionAuthTip": "[TIP] 解锁手机，并在弹出提示时点击“允许 USB 调试”。",
+    "pairingCodeTip": "[TIP] 检查手机“使用配对码配对设备”中显示的 6 位配对码。"
   },
   "testLab": {
     "title": "测试实验室",

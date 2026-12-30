@@ -293,8 +293,9 @@ pub fn render_session_behavior(view: &AppView, t: &Tokens, cx: &mut Context<AppV
                         .small()
                         .compact()
                         .label(view.tr("sessionBehavior.change"))
+                        .tooltip(view.tr("sessionBehavior.recordPathChangeTooltip"))
                         .accessibility_label(format!(
-                            "{} — {}",
+                            "{}: {}",
                             view.tr("sessionBehavior.recordPath"),
                             view.tr("sessionBehavior.change")
                         ))

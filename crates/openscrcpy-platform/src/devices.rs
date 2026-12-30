@@ -29,6 +29,28 @@ fn result(success: bool, message: impl Into<String>) -> CommandResult {
     }
 }
 
+/// Builds a non-empty failure message from an adb command's output, preferring
+/// stderr, then stdout, and finally the exit status when both are empty.
+fn failure_message(
+    context: &str,
+    stdout: &str,
+    stderr: &str,
+    status: std::process::ExitStatus,
+) -> String {
+    let stderr = stderr.trim();
+    if !stderr.is_empty() {
+        return format!("{context}: {stderr}");
+    }
+    let stdout = stdout.trim();
+    if !stdout.is_empty() {
+        return format!("{context}: {stdout}");
+    }
+    match status.code() {
+        Some(code) => format!("{context} (exit code {code})"),
+        None => format!("{context} (terminated by signal)"),
+    }
+}
+
 pub async fn get_devices(custom_path: Option<String>) -> DeviceListResult {
     let adb_path = get_binary_path("adb", custom_path);
     let mut cmd = create_command(&adb_path);
@@ -38,9 +60,16 @@ pub async fn get_devices(custom_path: Option<String>) -> DeviceListResult {
             if output.status.success() {
                 parse_adb_devices(&String::from_utf8_lossy(&output.stdout))
             } else {
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                let stderr = String::from_utf8_lossy(&output.stderr);
                 DeviceListResult {
                     error: true,
-                    message: Some("ADB returned error".into()),
+                    message: Some(failure_message(
+                        "ADB returned error",
+                        &stdout,
+                        &stderr,
+                        output.status,
+                    )),
                     ..DeviceListResult::default()
                 }
             }
@@ -66,9 +95,16 @@ pub async fn get_mdns_devices(custom_path: Option<String>) -> MdnsDevicesResult 
                     services: parse_mdns_services(&String::from_utf8_lossy(&output.stdout)),
                 }
             } else {
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                let stderr = String::from_utf8_lossy(&output.stderr);
                 MdnsDevicesResult {
                     error: true,
-                    message: Some("ADB mdns returned error".into()),
+                    message: Some(failure_message(
+                        "ADB mdns returned error",
+                        &stdout,
+                        &stderr,
+                        output.status,
+                    )),
                     services: Vec::new(),
                 }
             }
@@ -434,9 +470,21 @@ pub async fn install_apk(
             let out_text = terminal_output(&output.stdout, stdout_truncated);
             let err_text = terminal_output(&output.stderr, stderr_truncated);
             if output.status.success() {
-                result(true, out_text.trim())
+                let stdout = out_text.trim();
+                let stderr = err_text.trim();
+                let message = if !stdout.is_empty() {
+                    stdout
+                } else if !stderr.is_empty() {
+                    stderr
+                } else {
+                    "APK installed"
+                };
+                result(true, message)
             } else {
-                result(false, err_text.trim())
+                result(
+                    false,
+                    failure_message("APK install failed", &out_text, &err_text, output.status),
+                )
             }
         }
         Err(error) => result(false, error),

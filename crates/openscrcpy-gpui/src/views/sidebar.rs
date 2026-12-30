@@ -727,7 +727,9 @@ pub fn render_pairing_modal(view: &AppView, t: &Tokens, cx: &mut Context<AppView
                 .id("sidebar-modal-code")
                 .aria_label(view.tr("sidebar.pairingCodePlaceholder")),
         );
-        if view.modal_code_error {
+        if let Some(message) = view.modal_code_error_message.as_ref() {
+            body = body.child(inline_error("pair-modal-error", message.clone(), t));
+        } else if view.modal_code_error {
             body = body.child(inline_error(
                 "pair-modal-error",
                 view.tr("sidebar.pairModalError"),
