@@ -374,7 +374,7 @@
     "criticalSystemFailure": "Critical System Failure",
     "reboot": "Reboot",
     "exportLogs": "Export logs",
-    "recoveryEngine": "Antigravity Recovery Engine v1.0",
+    "recoveryEngine": "Recovery Engine v1.0",
     "diagnosticSavedAlert": "Diagnostic report saved to Downloads as: {fileName}"
   },
   "alerts": {

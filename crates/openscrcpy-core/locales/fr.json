@@ -374,7 +374,7 @@
     "criticalSystemFailure": "Défaillance Système Critique",
     "reboot": "Redémarrer",
     "exportLogs": "Exporter les journaux",
-    "recoveryEngine": "Moteur de Récupération Antigravity v1.0",
+    "recoveryEngine": "Moteur de Récupération v1.0",
     "diagnosticSavedAlert": "Rapport de diagnostic enregistré dans Téléchargements sous : {fileName}"
   },
   "alerts": {

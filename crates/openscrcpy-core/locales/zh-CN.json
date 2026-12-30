@@ -374,7 +374,7 @@
     "criticalSystemFailure": "严重系统故障",
     "reboot": "重启",
     "exportLogs": "导出日志",
-    "recoveryEngine": "反重力恢复引擎 v1.0",
+    "recoveryEngine": "恢复引擎 v1.0",
     "diagnosticSavedAlert": "诊断报告已保存到“下载”文件夹：{fileName}"
   },
   "alerts": {

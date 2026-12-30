@@ -156,7 +156,7 @@ crates/
   openscrcpy-gpui/             native GPUI shell (views, app state, theme, widgets, tests)
 packaging/                     AppImage, macOS and Windows packaging assets and updater public key
 scripts/                       AppImage, macOS and Windows packaging and signing scripts
-docs/                          architecture, option and component audits, release docs and release notes
+docs/                          release docs and release notes
 ```
 
 ### Tests and checks
@@ -184,9 +184,6 @@ The app version is defined once in `Cargo.toml` (`[workspace.package]`) and kept
 ## Documentation
 
 - [GUIDE.md](GUIDE.md): installation, Android setup, feature guide and troubleshooting.
-- [docs/GPUI-MIGRATION.md](docs/GPUI-MIGRATION.md): native GPUI architecture and crate responsibilities.
-- [docs/GPUI-OPTIONS-AUDIT.md](docs/GPUI-OPTIONS-AUDIT.md): option-by-option audit and device capability gating.
-- [docs/GPUI-COMPONENT-AUDIT.md](docs/GPUI-COMPONENT-AUDIT.md): component-by-component audit and refinements.
 - [docs/RELEASING.md](docs/RELEASING.md): release process and signing keys.
 - Release notes live in `docs/RELEASE_NOTES_<version>.md`; [docs/RELEASE_NOTES_2.7.4.md](docs/RELEASE_NOTES_2.7.4.md) is the current release.
 

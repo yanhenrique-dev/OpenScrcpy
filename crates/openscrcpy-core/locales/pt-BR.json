@@ -374,7 +374,7 @@
     "criticalSystemFailure": "Falha Crítica do Sistema",
     "reboot": "Reiniciar",
     "exportLogs": "Exportar logs",
-    "recoveryEngine": "Motor de Recuperação Antigravity v1.0",
+    "recoveryEngine": "Motor de Recuperação v1.0",
     "diagnosticSavedAlert": "Relatório de diagnóstico salvo em Downloads como: {fileName}"
   },
   "alerts": {

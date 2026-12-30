@@ -374,7 +374,7 @@
     "criticalSystemFailure": "嚴重系統故障",
     "reboot": "重新啟動",
     "exportLogs": "匯出日誌",
-    "recoveryEngine": "反重力修復引擎 v1.0",
+    "recoveryEngine": "修復引擎 v1.0",
     "diagnosticSavedAlert": "診斷報告已儲存至「下載」資料夾，檔案名稱為：{fileName}"
   },
   "alerts": {
