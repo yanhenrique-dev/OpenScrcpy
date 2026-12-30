@@ -607,7 +607,7 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
     let width_row = vd_slider_row(
         "vd-width",
         view.tr("controlPanel.width"),
-        None,
+        Some(view.tr("controlPanel.vdWidthTooltip")),
         format!(
             "{}px",
             view.config.vd_width.unwrap_or(1920).clamp(480, 3840)
@@ -619,7 +619,7 @@ fn render_desktop(view: &AppView, t: &Tokens, cx: &mut Context<AppView>) -> Div 
     let height_row = vd_slider_row(
         "vd-height",
         view.tr("controlPanel.height"),
-        None,
+        Some(view.tr("controlPanel.vdHeightTooltip")),
         format!(
             "{}px",
             view.config.vd_height.unwrap_or(1080).clamp(360, 2160)
@@ -1199,7 +1199,12 @@ fn bitrate_slider(view: &AppView, t: &Tokens, cx: &mut Context<AppView>, disable
                 .flex_row_dir(cx)
                 .items_center()
                 .justify_between()
-                .child(label_text(view.tr("controlPanel.bitrate"), t))
+                .child(label_with_tooltip(
+                    "bitrate-help",
+                    view.tr("controlPanel.bitrate"),
+                    view.tr("controlPanel.bitrateTooltip"),
+                    t,
+                ))
                 .child(caption_text(format!("{value}M"), t).text_color(t.accent_text)),
         )
         .child(

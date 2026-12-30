@@ -759,6 +759,52 @@ fn desktop_panel_controls_and_all_capture_modes_render(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn config_tooltips_and_record_path_button_render(cx: &mut TestAppContext) {
+    let (handle, view) = test_view(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.try_find("bitrate-help").is_some(),
+            "mirror mode must render the bitrate help button"
+        );
+        assert!(
+            window.try_find("record-path-change").is_some(),
+            "record path change button must stay available"
+        );
+        assert!(window.try_find("vd-width-help").is_none());
+        assert!(window.try_find("vd-height-help").is_none());
+    })
+    .unwrap();
+
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.config.session_mode = "desktop".into();
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.try_find("bitrate-help").is_some(),
+            "desktop mode must keep the bitrate help button"
+        );
+        assert!(
+            window.try_find("vd-width-help").is_some(),
+            "desktop mode must render the virtual display width help button"
+        );
+        assert!(
+            window.try_find("vd-height-help").is_some(),
+            "desktop mode must render the virtual display height help button"
+        );
+        assert!(
+            window.try_find("record-path-change").is_some(),
+            "desktop mode must keep the record path change button"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn saving_main_window_geometry_persists_bounds(cx: &mut TestAppContext) {
     let (handle, view) = test_view(cx);
     cx.update_window(handle, |_, window, cx| {
