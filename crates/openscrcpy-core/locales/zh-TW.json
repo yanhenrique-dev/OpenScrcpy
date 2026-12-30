@@ -126,7 +126,14 @@
     "startPairing": "開始配對",
     "synchronizing": "同步中…",
     "flashPushFiles": "刷入 / 傳送檔案",
-    "flashPushSubtitle": "拖放任何檔案或 APK"
+    "flashPushSubtitle": "拖放任何檔案或 APK",
+    "invalidAddress": "請輸入有效的 IP 位址與連接埠，例如 192.168.0.10:5555。",
+    "invalidPairingCode": "請輸入手機上顯示的 6 位數配對碼。",
+    "connectHintAuth": "解鎖手機，並在提示出現時點選「允許 USB 偵錯」。",
+    "connectHintNetwork": "檢查 IP 位址與連接埠，並確認手機連線到同一個 Wi-Fi 網路。如果仍然失敗，請重新配對裝置或嘗試「終止 ADB」。",
+    "connectHintPairing": "檢查手機「使用配對碼配對裝置」中顯示的 6 位數配對碼，然後再試一次。",
+    "connectHintProtocol": "ADB 伺服器可能卡住了。請嘗試側邊欄中的「終止 ADB」。",
+    "connectHintGeneric": "請在系統控制台查看詳細資訊。"
   },
   "controlPanel": {
     "captureSource": "擷取來源",
@@ -465,7 +472,9 @@
     "micStreamMoved": "[MIC] 音訊串流已移入虛擬接收器。",
     "micLevelUnavailable": "[MIC] 電平表不可用（找不到 parec）。",
     "micPactlMissing": "[MIC] 找不到 pactl；已略過路由（音訊走預設輸出）。",
-    "commandFailed": "[ERROR] 指令失敗：{error}"
+    "commandFailed": "[ERROR] 指令失敗：{error}",
+    "connectionAuthTip": "[TIP] 解鎖手機，並在提示出現時點選「允許 USB 偵錯」。",
+    "pairingCodeTip": "[TIP] 檢查手機「使用配對碼配對裝置」中顯示的 6 位數配對碼。"
   },
   "testLab": {
     "title": "測試實驗室",

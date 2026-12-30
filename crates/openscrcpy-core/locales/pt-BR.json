@@ -126,7 +126,14 @@
     "startPairing": "Iniciar Pareamento",
     "synchronizing": "Sincronizando…",
     "flashPushFiles": "Flashear / Enviar Arquivos",
-    "flashPushSubtitle": "Arraste e solte QUALQUER ARQUIVO OU APK"
+    "flashPushSubtitle": "Arraste e solte QUALQUER ARQUIVO OU APK",
+    "invalidAddress": "Informe um endereço IP e uma porta válidos, por exemplo 192.168.0.10:5555.",
+    "invalidPairingCode": "Informe o código de pareamento de 6 dígitos exibido no telefone.",
+    "connectHintAuth": "Desbloqueie o telefone e toque em Permitir depuração USB quando o aviso aparecer.",
+    "connectHintNetwork": "Confira o IP e a porta, e verifique se o telefone está na mesma rede Wi-Fi. Se ainda falhar, refaça o pareamento ou tente Matar ADB.",
+    "connectHintPairing": "Confira o código de 6 dígitos exibido no telefone em Parear dispositivo com código e tente novamente.",
+    "connectHintProtocol": "O servidor ADB pode estar travado. Tente Matar ADB na barra lateral.",
+    "connectHintGeneric": "Veja mais detalhes no Console do Sistema."
   },
   "controlPanel": {
     "captureSource": "Fonte de Captura",
@@ -465,7 +472,9 @@
     "micStreamMoved": "[MIC] Áudio da sessão roteado para o sink virtual.",
     "micLevelUnavailable": "[MIC] Medidor de nível indisponível (parec não encontrado).",
     "micPactlMissing": "[MIC] pactl não encontrado; roteamento ignorado (áudio vai para a saída padrão).",
-    "commandFailed": "[ERROR] Comando falhou: {error}"
+    "commandFailed": "[ERROR] Comando falhou: {error}",
+    "connectionAuthTip": "[TIP] Desbloqueie o telefone e toque em \"Permitir depuração USB\" quando o aviso aparecer.",
+    "pairingCodeTip": "[TIP] Confira o código de 6 dígitos exibido no telefone em \"Parear dispositivo com código\"."
   },
   "testLab": {
     "title": "Laboratório de testes",

@@ -126,7 +126,14 @@
     "startPairing": "Start Pairing",
     "synchronizing": "Synchronizing…",
     "flashPushFiles": "Flash / Push Files",
-    "flashPushSubtitle": "Drag & drop ANY FILE OR APK"
+    "flashPushSubtitle": "Drag & drop ANY FILE OR APK",
+    "invalidAddress": "Enter a valid IP address and port, for example 192.168.0.10:5555.",
+    "invalidPairingCode": "Enter the 6-digit pairing code shown on the phone.",
+    "connectHintAuth": "Unlock the phone and tap Allow USB debugging when the prompt appears.",
+    "connectHintNetwork": "Check the IP address and port, and make sure the phone is on the same Wi-Fi network. If it still fails, re-pair the device or try Kill ADB.",
+    "connectHintPairing": "Check the 6-digit code shown on the phone under Pair device with pairing code and try again.",
+    "connectHintProtocol": "The ADB server may be stuck. Try Kill ADB in the sidebar.",
+    "connectHintGeneric": "Check the System Console for more details."
   },
   "controlPanel": {
     "captureSource": "Capture source",
@@ -465,7 +472,9 @@
     "micStreamMoved": "[MIC] Audio stream moved into the virtual sink.",
     "micLevelUnavailable": "[MIC] Level meter unavailable (parec not found).",
     "micPactlMissing": "[MIC] pactl not found; routing skipped (audio goes to the default output).",
-    "commandFailed": "[ERROR] Command failed: {error}"
+    "commandFailed": "[ERROR] Command failed: {error}",
+    "connectionAuthTip": "[TIP] Unlock the phone and tap \"Allow USB debugging\" when the prompt appears.",
+    "pairingCodeTip": "[TIP] Check the 6-digit code shown on the phone under \"Pair device with pairing code\"."
   },
   "testLab": {
     "title": "Test Lab",

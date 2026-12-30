@@ -9,7 +9,7 @@ use openscrcpy_core::ColorMode;
 use openscrcpy_core::capabilities::Capabilities;
 use openscrcpy_core::device_caps::{CameraCapability, DeviceCapabilities, parse_camera_list};
 use openscrcpy_core::i18n::Locale;
-use openscrcpy_core::models::MdnsDevice;
+use openscrcpy_core::models::{CommandResult, MdnsDevice};
 use openscrcpy_core::storage::KeyValueStore as _;
 use openscrcpy_platform::storage::FileStore;
 use openscrcpy_platform::{HostPaths, ScrcpyState};
@@ -1523,6 +1523,270 @@ fn inline_connect_and_pair_errors_render_as_alerts(cx: &mut TestAppContext) {
         assert!(window.try_find("pair-error").is_some());
     })
     .unwrap();
+}
+
+#[test]
+fn connection_failure_classifier_maps_raw_adb_messages() {
+    use crate::app::{ConnectionFailureKind, classify_connection_failure};
+
+    assert_eq!(
+        classify_connection_failure("failed to authenticate to 192.168.0.10:5555"),
+        ConnectionFailureKind::Auth
+    );
+    assert_eq!(
+        classify_connection_failure("device unauthorized"),
+        ConnectionFailureKind::Auth
+    );
+    assert_eq!(
+        classify_connection_failure(
+            "adb: failed to connect to 192.168.0.10:5555: Connection refused"
+        ),
+        ConnectionFailureKind::Network
+    );
+    assert_eq!(
+        classify_connection_failure("192.168.0.10:5555 did not come online"),
+        ConnectionFailureKind::Network
+    );
+    assert_eq!(
+        classify_connection_failure("Failed: Wrong password or pairing code"),
+        ConnectionFailureKind::PairingCode
+    );
+    assert_eq!(
+        classify_connection_failure("error: protocol fault (couldn't read status)"),
+        ConnectionFailureKind::ProtocolFault
+    );
+    assert_eq!(
+        classify_connection_failure("unexpected modem glitch"),
+        ConnectionFailureKind::Generic
+    );
+}
+
+#[gpui_kit::test]
+fn connect_auth_failure_shows_localized_hint(cx: &mut TestAppContext) {
+    use openscrcpy_core::i18n::I18n;
+
+    let (_handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.i18n = I18n::new(Locale::PtBr);
+            view.handle_messages(
+                vec![UiMessage::AdbConnect {
+                    ip: "192.168.0.10:5555".into(),
+                    result: Ok(CommandResult {
+                        success: false,
+                        message: Some("failed to authenticate to 192.168.0.10:5555".into()),
+                        ..Default::default()
+                    }),
+                    retried: false,
+                }],
+                cx,
+            );
+            let error = view.connect_error.as_deref().expect("connect error");
+            let hint = view.tr("sidebar.connectHintAuth");
+            assert!(error.contains(&hint), "connect_error missing hint: {error}");
+            assert!(
+                error.contains("failed to authenticate"),
+                "connect_error lost cause: {error}"
+            );
+            let log_hint = view.tr("logs.connectionAuthTip");
+            let logs: Vec<String> = view
+                .logs
+                .logs()
+                .iter()
+                .map(|entry| entry.text.clone())
+                .collect();
+            assert!(logs.contains(&log_hint), "{logs:?}");
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn connect_network_failure_shows_localized_connection_hint(cx: &mut TestAppContext) {
+    use openscrcpy_core::i18n::I18n;
+
+    let (_handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.i18n = I18n::new(Locale::PtBr);
+            view.handle_messages(
+                vec![UiMessage::AdbConnect {
+                    ip: "192.168.0.10:5555".into(),
+                    result: Ok(CommandResult {
+                        success: false,
+                        message: Some(
+                            "adb: failed to connect to 192.168.0.10:5555: Connection refused"
+                                .into(),
+                        ),
+                        ..Default::default()
+                    }),
+                    retried: false,
+                }],
+                cx,
+            );
+            let error = view.connect_error.as_deref().expect("connect error");
+            let hint = view.tr("sidebar.connectHintNetwork");
+            assert!(error.contains(&hint), "connect_error missing hint: {error}");
+            assert!(error.contains("Connection refused"), "{error}");
+            let log_hint = view.tr("logs.connectionStaleTip");
+            let logs: Vec<String> = view
+                .logs
+                .logs()
+                .iter()
+                .map(|entry| entry.text.clone())
+                .collect();
+            assert!(logs.contains(&log_hint), "{logs:?}");
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn inline_pair_failure_with_wrong_code_shows_code_hint(cx: &mut TestAppContext) {
+    use openscrcpy_core::i18n::I18n;
+
+    let (_handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.i18n = I18n::new(Locale::PtBr);
+            view.handle_messages(
+                vec![UiMessage::AdbPair {
+                    ip: "192.168.0.10:37123".into(),
+                    result: Ok(CommandResult {
+                        success: false,
+                        message: Some("Failed: Wrong password or pairing code".into()),
+                        ..Default::default()
+                    }),
+                    request_generation: 0,
+                }],
+                cx,
+            );
+            let error = view.pair_error.as_deref().expect("pair error");
+            let hint = view.tr("sidebar.connectHintPairing");
+            assert!(error.contains(&hint), "pair_error missing hint: {error}");
+            assert!(error.contains("Wrong password or pairing code"), "{error}");
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn pairing_modal_protocol_fault_shows_kill_adb_hint(cx: &mut TestAppContext) {
+    use openscrcpy_core::i18n::I18n;
+
+    let (_handle, view) = test_view(cx);
+    let target = MdnsDevice {
+        name: "adb-phone".into(),
+        service: "_adb-tls-pairing._tcp".into(),
+        address: "192.168.0.10:37123".into(),
+    };
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.i18n = I18n::new(Locale::PtBr);
+            view.pairing_target = Some(target.clone());
+            view.modal_pair_request = Some((target.address.clone(), 7));
+            view.handle_messages(
+                vec![UiMessage::AdbPair {
+                    ip: target.address.clone(),
+                    result: Ok(CommandResult {
+                        success: false,
+                        message: Some("error: protocol fault (couldn't read status)".into()),
+                        ..Default::default()
+                    }),
+                    request_generation: 7,
+                }],
+                cx,
+            );
+            assert!(view.modal_code_error);
+            let message = view
+                .modal_code_error_message
+                .as_deref()
+                .expect("modal error message");
+            let hint = view.tr("sidebar.connectHintProtocol");
+            assert!(
+                message.contains(&hint),
+                "modal_error missing hint: {message}"
+            );
+            assert!(message.contains("protocol fault"), "{message}");
+
+            view.open_pairing(target, cx);
+            assert!(!view.modal_code_error);
+            assert!(view.modal_code_error_message.is_none());
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn invalid_connect_address_shows_localized_validation_error(cx: &mut TestAppContext) {
+    use openscrcpy_core::i18n::I18n;
+
+    let (_handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.i18n = I18n::new(Locale::PtBr);
+            view.connect_device("not a valid address".into(), cx);
+            let error = view.connect_error.as_deref().expect("connect error");
+            let expected = view.tr("sidebar.invalidAddress");
+            assert_eq!(error, expected);
+            assert!(!error.contains("Invalid ADB address"), "{error}");
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn pair_validation_errors_are_localized(cx: &mut TestAppContext) {
+    use openscrcpy_core::i18n::I18n;
+
+    let (_handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.i18n = I18n::new(Locale::PtBr);
+            view.pair_device("192.168.0.10:37123".into(), "123".into(), cx);
+            let expected_code = view.tr("sidebar.invalidPairingCode");
+            assert_eq!(view.pair_error.as_deref(), Some(expected_code.as_str()));
+
+            view.pair_device("bad address".into(), "123456".into(), cx);
+            let expected_address = view.tr("sidebar.invalidAddress");
+            assert_eq!(view.pair_error.as_deref(), Some(expected_address.as_str()));
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn generic_connect_failure_keeps_cause_and_localized_fallback_hint(cx: &mut TestAppContext) {
+    use openscrcpy_core::i18n::I18n;
+
+    let (_handle, view) = test_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.i18n = I18n::new(Locale::PtBr);
+            view.handle_messages(
+                vec![UiMessage::AdbConnect {
+                    ip: "192.168.0.10:5555".into(),
+                    result: Ok(CommandResult {
+                        success: false,
+                        message: Some("unexpected modem glitch".into()),
+                        ..Default::default()
+                    }),
+                    retried: false,
+                }],
+                cx,
+            );
+            let error = view.connect_error.as_deref().expect("connect error");
+            let hint = view.tr("sidebar.connectHintGeneric");
+            assert!(error.contains(&hint), "connect_error missing hint: {error}");
+            assert!(error.contains("unexpected modem glitch"), "{error}");
+
+            view.handle_messages(
+                vec![UiMessage::AdbConnect {
+                    ip: "192.168.0.10:5555".into(),
+                    result: Err("adb binary crashed".into()),
+                    retried: false,
+                }],
+                cx,
+            );
+            let error = view.connect_error.as_deref().expect("connect error");
+            assert!(error.contains(&hint), "connect_error missing hint: {error}");
+            assert!(error.contains("adb binary crashed"), "{error}");
+        });
+    });
 }
 
 #[gpui_kit::test]
