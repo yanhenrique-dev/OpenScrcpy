@@ -18,7 +18,9 @@ pub fn split_args(s: &str) -> Result<Vec<String>, String> {
         match quote {
             Some(q) if c == q => quote = None,
             Some('"') if c == '\\' && chars.clone().next() == Some('"') => {
-                current.push(chars.next().unwrap());
+                if let Some(next) = chars.next() {
+                    current.push(next);
+                }
             }
             Some(_) => current.push(c),
             None if c == '"' || c == '\'' => {
@@ -32,7 +34,9 @@ pub fn split_args(s: &str) -> Result<Vec<String>, String> {
                 ) =>
             {
                 token_started = true;
-                current.push(chars.next().unwrap());
+                if let Some(next) = chars.next() {
+                    current.push(next);
+                }
             }
             None if c.is_whitespace() => {
                 if token_started {
@@ -155,6 +159,54 @@ mod tests {
             vec!["push", r"\\server\share\foto.jpg", "/sdcard/"]
         );
         assert!(split_args("push 'Minha Foto.jpg").is_err());
+    }
+
+    #[test]
+    fn split_args_handles_escaped_quotes_inside_double_quotes() {
+        assert_eq!(
+            split_args(r#"push "C:\dir\a \"quoted\" file.jpg" /sdcard/"#).unwrap(),
+            vec!["push", r#"C:\dir\a "quoted" file.jpg"#, "/sdcard/"]
+        );
+    }
+
+    #[test]
+    fn split_args_escapes_unquoted_whitespace_and_quotes() {
+        assert_eq!(
+            split_args(r"push C:\Program\ Files\app").unwrap(),
+            vec!["push", r"C:\Program Files\app"]
+        );
+        assert_eq!(
+            split_args(r#"say \"hi\" and \'bye\'"#).unwrap(),
+            vec!["say", r#""hi""#, "and", "'bye'"]
+        );
+    }
+
+    #[test]
+    fn split_args_preserves_trailing_backslash() {
+        assert_eq!(
+            split_args(r"push C:\dir\").unwrap(),
+            vec!["push", r"C:\dir\"]
+        );
+        assert_eq!(
+            split_args(r"push \\server\share\").unwrap(),
+            vec!["push", r"\\server\share\"]
+        );
+    }
+
+    #[test]
+    fn split_args_preserves_windows_and_unc_paths() {
+        assert_eq!(
+            split_args(r"push C:\Users\me\foto.jpg /sdcard/").unwrap(),
+            vec!["push", r"C:\Users\me\foto.jpg", "/sdcard/"]
+        );
+        assert_eq!(
+            split_args(r#"push "\\server\share\Minha Foto.jpg" /sdcard/"#).unwrap(),
+            vec!["push", r"\\server\share\Minha Foto.jpg", "/sdcard/"]
+        );
+        assert_eq!(
+            split_args(r"push \\server\share\foto.jpg /sdcard/").unwrap(),
+            vec!["push", r"\\server\share\foto.jpg", "/sdcard/"]
+        );
     }
 
     #[test]

@@ -902,9 +902,7 @@ pub fn with_current_generation(
     generation: u64,
     action: impl FnOnce(),
 ) -> bool {
-    let generations = generations
-        .lock()
-        .expect("session generation lock poisoned");
+    let generations = generations.lock().unwrap_or_else(|e| e.into_inner());
     if !session_generation_is_current(&generations, device, generation) {
         return false;
     }
@@ -1091,6 +1089,37 @@ mod tests {
             || ran += 1
         ));
         assert_eq!(ran, 2);
+    }
+
+    #[test]
+    fn with_current_generation_recovers_from_poisoned_lock() {
+        let mut generations = HashMap::new();
+        let current = bump_session_generation(&mut generations, "device1");
+        let generations = std::sync::Arc::new(Mutex::new(generations));
+
+        let poisoner = std::sync::Arc::clone(&generations);
+        let handle = std::thread::spawn(move || {
+            let _guard = poisoner.lock().expect("lock starts unpoisoned");
+            panic!("intentional panic to poison session generation lock");
+        });
+        assert!(handle.join().is_err());
+        assert!(generations.is_poisoned());
+
+        let mut ran = 0;
+        assert!(!with_current_generation(
+            &generations,
+            "device1",
+            current + 1,
+            || ran += 1
+        ));
+        assert_eq!(ran, 0);
+        assert!(with_current_generation(
+            &generations,
+            "device1",
+            current,
+            || ran += 1
+        ));
+        assert_eq!(ran, 1);
     }
 
     #[test]
